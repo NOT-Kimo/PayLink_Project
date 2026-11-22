@@ -1,0 +1,76 @@
+# AGENTS.md — PayLink Project Context
+
+> **Purpose**: shared context for all AI tools (Copilot, Antigravity, OpenCode, etc.).
+> Every AI-assisted session must read this file first.
+
+## Project summary
+
+PayLink is a bill-payment and wallet backend for the Egyptian market.
+Customers pay utility bills (electricity, water, mobile, internet) from a
+digital wallet. The system charges service fees and pays agent commissions.
+
+## Stack (fixed)
+
+- Java 21 (LTS), Spring Boot 4.2.0, Maven
+- PostgreSQL, Spring Data JPA, Flyway (migrations)
+- springdoc-openapi (API docs)
+- JUnit 5 + Mockito + Testcontainers (tests), JaCoCo (coverage)
+- Spotless with Google Java Format (lint)
+- Docker, Docker Compose, GitHub Actions
+
+## Module map
+
+| Module              | Package                      | Responsibility                                                       |
+|---------------------|------------------------------|----------------------------------------------------------------------|
+| Accounts & Wallet   | `com.paylink.wallet`         | Customers, agents, verification, wallets, ledger, holds, top-ups     |
+| Biller Catalog      | `com.paylink.biller`         | Billers, services, required fields, min/max amounts, active/disabled |
+| Payment Processing  | `com.paylink.payment`        | Payment life cycle, idempotency, orchestration                       |
+| Biller Integration  | `com.paylink.integration`    | One adapter per biller; timeout, retry, callback                     |
+| Fees & Commissions  | `com.paylink.fee`            | Fixed, percentage, tiered, promo fees; agent commission              |
+| Notifications       | `com.paylink.notification`   | SMS, email, push; retry; templates                                   |
+| Fraud Checks        | `com.paylink.fraud`          | Daily limit, velocity, blocked-account checks                        |
+| Reconciliation      | `com.paylink.reconciliation` | Nightly settlement-file comparison and difference report             |
+
+## Architecture
+
+- Layered/hexagonal modular monolith (Phase 1 & early Phase 2).
+- Each module has `api/`, `domain/`, `infrastructure/` sub-packages.
+- Modules communicate only through public interfaces (ports), never
+  by accessing another module's repositories or tables directly.
+- Notifications and Reconciliation evolve to event-driven in Phase 2.
+
+## Context files
+
+| File                                   | Content                                           |
+|----------------------------------------|---------------------------------------------------|
+| `docs/context/business-rules.md`       | Section 2.6 — fees, limits, timeouts, rounding    |
+| `docs/context/payment-lifecycle.md`    | Section 2.5 — state transitions                   |
+| `docs/context/hard-cases.md`           | Section 2.7 — edge cases and required outcomes    |
+| `docs/context/billers.md`              | Section 2.4 — biller protocols and behaviours     |
+| `docs/context/requirements-list.md`    | Section 3 — full requirements                     |
+
+## Workflow files
+
+| File                               | Purpose                                        |
+|------------------------------------|-------------------------------------------------|
+| `docs/workflows/new-feature.md`    | TDD workflow: failing test → code → refactor   |
+| `docs/workflows/log-prompt.md`     | How to append to the prompt log                |
+| `docs/workflows/update-context.md` | How to keep AGENTS.md and context files in sync |
+
+## Non-negotiable rules
+
+1. **Money uses exact decimals, never floats.** Use `BigDecimal` with
+   scale 2 and `RoundingMode.HALF_UP`.
+2. **Balances are derived from ledger entries, never overwritten.**
+3. **Payment state transitions follow section 2.5 of the brief only.**
+   See `docs/context/payment-lifecycle.md`.
+4. **Business-rule numbers** (limits, fees, timeouts) **live in
+   configuration**, not hard-coded.
+5. **Adding a biller touches only `biller_integration` + config.**
+6. **TDD**: failing test first, then minimal code, then refactor —
+   as separate commits.
+7. **Name the AI tool** in the commit message when AI wrote >50% of
+   a change.
+8. **Never put secrets or real personal data in the repo.**
+9. **Do not implement beyond the task asked**; one small task per
+   session.

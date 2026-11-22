@@ -1,0 +1,1 @@
+-- Baseline migration (empty). Add tables in subsequent versioned migrations.
