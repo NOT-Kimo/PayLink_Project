@@ -36,3 +36,11 @@ and generates a JaCoCo coverage report in `target/site/jacoco/`.
 
 See [AGENTS.md](AGENTS.md) for the full module map, architecture rules,
 and pointers to context and workflow files.
+
+## Contributing / pushing changes
+
+`main` is protected. Work on a short-lived task branch, sync with `origin/main`,
+and open a pull request; do not push directly to `main`. Follow the
+[Git and PR workflow](docs/workflows/git-and-pull-requests.md) for new tasks,
+existing edits, review fixes, conflict resolution and cleanup. Merge PRs with a
+merge commit to preserve the [TDD commits](docs/workflows/new-feature.md).

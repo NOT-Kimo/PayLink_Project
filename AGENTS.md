@@ -57,6 +57,7 @@ digital wallet. The system charges service fees and pays agent commissions.
 
 | File                               | Purpose                                        |
 |------------------------------------|-------------------------------------------------|
+| `docs/workflows/git-and-pull-requests.md` | Protected-main branching, syncing, PRs and conflict handling |
 | `docs/workflows/new-feature.md`    | TDD workflow: failing test → code → refactor   |
 | `docs/workflows/log-prompt.md`     | How to append to the prompt log                |
 | `docs/workflows/update-context.md` | How to keep AGENTS.md and context files in sync |
@@ -78,3 +79,7 @@ digital wallet. The system charges service fees and pays agent commissions.
 8. **Never put secrets or real personal data in the repo.**
 9. **Do not implement beyond the task asked**; one small task per
    session.
+10. **Use a task branch and PR for protected `main`.** Before starting work,
+    read `docs/workflows/git-and-pull-requests.md`. Never commit/push new work
+    directly to `main`, bypass its protection, or force-push a shared branch.
+    Preserve TDD commits by merging PRs with a merge commit.
