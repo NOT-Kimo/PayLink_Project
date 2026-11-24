@@ -1,0 +1,48 @@
+@startuml PayLink_ER_Payments
+!include ../er-model/style.iuml
+' Avoid clipped cyclic-reference routing in Smetana for this particular view.
+!pragma layout elk
+title PayLink - Payment Processing and Commission Snapshots
+
+!include ../er-model/payments.iuml
+package "External references" #FAFAFA {
+  entity "accounts" as accounts <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "wallets" as wallets <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "biller_services" as biller_services <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "fee_rules" as fee_rules <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "ledger_transactions" as ledger_transactions <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "wallet_topups" as wallet_topups <<external>> {
+    * id : UUID <<PK>>
+  }
+}
+
+accounts ||--o{ bill_inquiries : customer_account_id / initiated_by_account_id
+biller_services ||--o{ bill_inquiries : service_id
+accounts ||--o{ payments : customer_account_id / initiated_by_account_id
+accounts |o--o{ payments : commission_agent_account_id
+wallets ||--o{ payments : funding_wallet_id
+biller_services ||--o{ payments : service_id
+bill_inquiries |o--o{ payments : bill_inquiry_id
+fee_rules |o--o{ payments : fee_rule_id / promotion_rule_id
+ledger_transactions |o--o| payments : commission_transaction_id
+payments ||--|{ payment_status_history : payment_id
+accounts |o--o{ payment_status_history : actor_account_id
+accounts ||--o{ idempotency_records : initiator_account_id
+payments |o--o| idempotency_records : payment_id
+wallet_topups |o--o| idempotency_records : topup_id
+
+legend bottom left
+  Local tables = full attributes; <<external>> = selected reference attributes.
+  Combined column labels are independent FKs, not composite keys.
+endlegend
+@enduml

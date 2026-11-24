@@ -1,0 +1,23 @@
+@startuml PayLink_ER_Biller_Integration
+!include ../er-model/style.iuml
+title PayLink - Biller Attempts and Asynchronous Callbacks
+
+!include ../er-model/biller-integration.iuml
+package "External references" #FAFAFA {
+  entity "payments" as payments <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "billers" as billers <<external>> {
+    * id : UUID <<PK>>
+  }
+}
+
+payments ||--o{ biller_attempts : payment_id
+billers ||--o{ callback_events : biller_id
+payments |o--o{ callback_events : payment_id
+
+legend bottom left
+  Local tables = full attributes; <<external>> = selected reference attributes.
+  Retry and callback deduplication rules are in er-diagram-notes.md.
+endlegend
+@enduml

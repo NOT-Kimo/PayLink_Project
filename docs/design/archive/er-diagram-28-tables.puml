@@ -1,0 +1,608 @@
+@startuml PayLink_ER_28_Tables_Historical
+!pragma layout smetana
+
+title PayLink - Historical 28-Table Design (Superseded)
+left to right direction
+hide circle
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 12
+skinparam nodesep 35
+skinparam ranksep 70
+
+package "Accounts & Wallet" #E8F3FF {
+  entity "accounts" as accounts {
+    * id : UUID <<PK>>
+    --
+    * account_type : VARCHAR(16)
+    * display_name : VARCHAR(120)
+    phone : VARCHAR(20) <<UQ>>
+    email : VARCHAR(254) <<UQ>>
+    * verification_level : VARCHAR(16)
+    * status : VARCHAR(16)
+    * created_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+  }
+
+  entity "wallets" as wallets {
+    * id : UUID <<PK>>
+    --
+    * owner_account_id : UUID <<FK, UQ>>
+    * currency : CHAR(3)
+    * status : VARCHAR(16)
+    * lock_version : BIGINT
+    * created_at : TIMESTAMPTZ
+    .. Invariants ..
+    One EGP wallet per customer or agent
+    No stored available or held balance
+  }
+
+  entity "ledger_accounts" as ledger_accounts {
+    * id : UUID <<PK>>
+    --
+    wallet_id : UUID <<FK>>
+    biller_id : UUID <<FK>>
+    * code : VARCHAR(100) <<UQ>>
+    * account_kind : VARCHAR(32)
+    * normal_side : VARCHAR(6)
+    * currency : CHAR(3)
+    * created_at : TIMESTAMPTZ
+    .. Constraints ..
+    UQ: wallet_id + account_kind
+    UQ: biller_id + account_kind + currency
+    Exactly two ledger accounts per wallet
+    System ledger accounts have no wallet
+  }
+
+  entity "ledger_transactions" as ledger_transactions {
+    * id : UUID <<PK>>
+    --
+    payment_id : UUID <<FK>>
+    topup_id : UUID <<FK>>
+    * operation_key : VARCHAR(160) <<UQ>>
+    * operation_type : VARCHAR(32)
+    * currency : CHAR(3)
+    * description : TEXT
+    * posted_at : TIMESTAMPTZ
+    .. Invariants ..
+    Exactly one source: payment or top-up
+    At least two entries; debits = credits
+    Posted transactions are append-only
+  }
+
+  entity "ledger_entries" as ledger_entries {
+    * id : UUID <<PK>>
+    --
+    * transaction_id : UUID <<FK>>
+    * ledger_account_id : UUID <<FK>>
+    * line_number : INTEGER
+    * entry_side : VARCHAR(6)
+    * amount : NUMERIC(19,2)
+    .. Constraints ..
+    UQ: transaction_id + line_number
+    amount > 0; entry_side = DEBIT or CREDIT
+    Entries are append-only
+  }
+
+  entity "wallet_holds" as wallet_holds {
+    * id : UUID <<PK>>
+    --
+    * wallet_id : UUID <<FK>>
+    * payment_id : UUID <<FK, UQ>>
+    * hold_transaction_id : UUID <<FK, UQ>>
+    resolution_transaction_id : UUID <<FK, UQ>>
+    * amount : NUMERIC(19,2)
+    * status : VARCHAR(16)
+    * created_at : TIMESTAMPTZ
+    resolved_at : TIMESTAMPTZ
+    .. Invariants ..
+    ACTIVE / CAPTURED / RELEASED
+    Unknown payments keep an ACTIVE hold
+    Hold metadata is not a balance source
+  }
+
+  entity "wallet_topups" as wallet_topups {
+    * id : UUID <<PK>>
+    --
+    * wallet_id : UUID <<FK>>
+    * initiated_by_account_id : UUID <<FK>>
+    completed_transaction_id : UUID <<FK, UQ>>
+    * method : VARCHAR(24)
+    external_reference : VARCHAR(120)
+    * amount : NUMERIC(19,2)
+    * status : VARCHAR(16)
+    * created_at : TIMESTAMPTZ
+    completed_at : TIMESTAMPTZ
+    .. Constraints ..
+    UQ: method + external_reference
+    amount > 0
+    SIMULATED_CARD / AGENT_CASH
+  }
+}
+
+package "Biller Catalog" #E9F7EF {
+  entity "billers" as billers {
+    * id : UUID <<PK>>
+    --
+    * code : VARCHAR(40) <<UQ>>
+    * name : VARCHAR(120)
+    * integration_key : VARCHAR(80)
+    * status : VARCHAR(16)
+    * created_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+    .. Notes ..
+    integration_key selects adapter configuration
+    No protocol-specific biller columns
+  }
+
+  entity "biller_services" as biller_services {
+    * id : UUID <<PK>>
+    --
+    * biller_id : UUID <<FK>>
+    * code : VARCHAR(40)
+    * name : VARCHAR(120)
+    * category : VARCHAR(24)
+    * inquiry_supported : BOOLEAN
+    * min_amount : NUMERIC(19,2)
+    * max_amount : NUMERIC(19,2)
+    * status : VARCHAR(16)
+    * created_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+    .. Constraints ..
+    UQ: biller_id + code
+    0 < min_amount <= max_amount
+  }
+
+  entity "service_input_fields" as service_input_fields {
+    * id : UUID <<PK>>
+    --
+    * service_id : UUID <<FK>>
+    * field_code : VARCHAR(40)
+    * label : VARCHAR(120)
+    * data_type : VARCHAR(16)
+    * required : BOOLEAN
+    validation_pattern : TEXT
+    * display_order : INTEGER
+    .. Constraints ..
+    UQ: service_id + field_code
+  }
+}
+
+package "Payment Processing" #FFF4DE {
+  entity "bill_inquiries" as bill_inquiries {
+    * id : UUID <<PK>>
+    --
+    * customer_account_id : UUID <<FK>>
+    * initiated_by_account_id : UUID <<FK>>
+    * service_id : UUID <<FK>>
+    * input_values : JSONB
+    * status : VARCHAR(16)
+    biller_reference : VARCHAR(120)
+    bill_amount : NUMERIC(19,2)
+    fee_amount : NUMERIC(19,2)
+    total_amount : NUMERIC(19,2)
+    error_code : VARCHAR(80)
+    expires_at : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+    .. Invariants ..
+    Successful inquiries have all quoted amounts
+    total_amount = bill_amount + fee_amount
+  }
+
+  entity "payments" as payments {
+    * id : UUID <<PK>>
+    --
+    * reference : VARCHAR(80) <<UQ>>
+    * customer_account_id : UUID <<FK>>
+    * initiated_by_account_id : UUID <<FK>>
+    * funding_wallet_id : UUID <<FK>>
+    * service_id : UUID <<FK>>
+    bill_inquiry_id : UUID <<FK>>
+    fee_rule_id : UUID <<FK>>
+    promotion_id : UUID <<FK>>
+    * input_values : JSONB
+    * bill_amount : NUMERIC(19,2)
+    * fee_amount : NUMERIC(19,2)
+    * total_amount : NUMERIC(19,2)
+    * status : VARCHAR(16)
+    biller_reference : VARCHAR(120)
+    failure_code : VARCHAR(80)
+    failure_reason : TEXT
+    * query_retry_count : INTEGER
+    next_query_at : TIMESTAMPTZ
+    * version : BIGINT
+    * created_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+    finalized_at : TIMESTAMPTZ
+    .. Invariants ..
+    bill_amount > 0; fee_amount >= 0
+    total_amount = bill_amount + fee_amount
+    Amounts and inputs are historical snapshots
+    Only the lifecycle in brief section 2.5
+  }
+
+  entity "payment_status_history" as payment_status_history {
+    * id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK>>
+    actor_account_id : UUID <<FK>>
+    * sequence_number : INTEGER
+    previous_state : VARCHAR(16)
+    * new_state : VARCHAR(16)
+    * event : VARCHAR(80)
+    reason : TEXT
+    * occurred_at : TIMESTAMPTZ
+    .. Constraints ..
+    UQ: payment_id + sequence_number
+    First row: no previous state, new = Initiated
+    Append-only; latest row matches payment status
+  }
+
+  entity "idempotency_records" as idempotency_records {
+    * id : UUID <<PK>>
+    --
+    * initiator_account_id : UUID <<FK>>
+    payment_id : UUID <<FK, UQ>>
+    topup_id : UUID <<FK, UQ>>
+    * operation : VARCHAR(40)
+    * idempotency_key : VARCHAR(128)
+    * request_hash : VARCHAR(64)
+    * status : VARCHAR(16)
+    response_status : INTEGER
+    response_body : JSONB
+    * created_at : TIMESTAMPTZ
+    completed_at : TIMESTAMPTZ
+    .. Constraints ..
+    UQ: initiator_account_id + operation + idempotency_key
+    At most one target: payment or top-up
+    Same key with different hash is rejected
+  }
+}
+
+package "Biller Integration" #F0EAFF {
+  entity "biller_attempts" as biller_attempts {
+    * id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK>>
+    * attempt_number : INTEGER
+    * operation : VARCHAR(24)
+    * status : VARCHAR(16)
+    normalized_outcome : VARCHAR(24)
+    biller_reference : VARCHAR(120)
+    response_code : VARCHAR(80)
+    error_code : VARCHAR(80)
+    normalized_response : JSONB
+    * created_at : TIMESTAMPTZ
+    started_at : TIMESTAMPTZ
+    finished_at : TIMESTAMPTZ
+    .. Constraints ..
+    UQ: payment_id + attempt_number
+    operation = PAYMENT or STATUS_QUERY
+    Unknown retries query status, not repay
+  }
+
+  entity "callback_events" as callback_events {
+    * id : UUID <<PK>>
+    --
+    * biller_id : UUID <<FK>>
+    payment_id : UUID <<FK>>
+    * event_key : VARCHAR(160)
+    * payment_reference : VARCHAR(80)
+    * result : VARCHAR(16)
+    * processing_status : VARCHAR(16)
+    normalized_payload : JSONB
+    * duplicate_count : INTEGER
+    * first_received_at : TIMESTAMPTZ
+    * last_received_at : TIMESTAMPTZ
+    processed_at : TIMESTAMPTZ
+    .. Constraints ..
+    UQ: biller_id + event_key
+    Unmatched callbacks retain a null payment_id
+    Duplicates are ignored and audited
+  }
+}
+
+package "Fees & Commissions" #FFF0F5 {
+  entity "fee_rules" as fee_rules {
+    * id : UUID <<PK>>
+    --
+    * service_id : UUID <<FK>>
+    * rule_type : VARCHAR(16)
+    fixed_amount : NUMERIC(19,2)
+    percentage_rate : NUMERIC(9,6)
+    minimum_fee : NUMERIC(19,2)
+    * effective_from : TIMESTAMPTZ
+    effective_to : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+    .. Invariants ..
+    FIXED / PERCENTAGE / TIERED
+    Fields must match rule_type
+    Effective intervals do not overlap per service
+  }
+
+  entity "fee_tiers" as fee_tiers {
+    * id : UUID <<PK>>
+    --
+    * fee_rule_id : UUID <<FK>>
+    * lower_bound : NUMERIC(19,2)
+    upper_bound : NUMERIC(19,2)
+    * fee_amount : NUMERIC(19,2)
+    .. Constraints ..
+    UQ: fee_rule_id + lower_bound
+    Interval: lower exclusive, upper inclusive
+    Null upper_bound means no upper limit
+    Tiers do not overlap
+  }
+
+  entity "promotions" as promotions {
+    * id : UUID <<PK>>
+    --
+    * biller_id : UUID <<FK>>
+    * name : VARCHAR(120)
+    * promotional_fee : NUMERIC(19,2)
+    * starts_at : TIMESTAMPTZ
+    * ends_at : TIMESTAMPTZ
+    * enabled : BOOLEAN
+    * created_at : TIMESTAMPTZ
+    .. Invariants ..
+    starts_at < ends_at
+    Current requirement: promotional_fee = 0
+    One chosen biller per promotion
+  }
+
+  entity "agent_commissions" as agent_commissions {
+    * id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK, UQ>>
+    * agent_account_id : UUID <<FK>>
+    credited_transaction_id : UUID <<FK, UQ>>
+    * commission_rate : NUMERIC(9,6)
+    * amount : NUMERIC(19,2)
+    * created_at : TIMESTAMPTZ
+    credited_at : TIMESTAMPTZ
+    .. Invariants ..
+    Created only for a Completed agent payment
+    Rate and amount are historical snapshots
+    One commission per payment; amount >= 0
+    Positive amount requires journal and credit time
+    Zero amount has no commission posting
+  }
+}
+
+package "Notifications" #E5F8F8 {
+  entity "notification_templates" as notification_templates {
+    * id : UUID <<PK>>
+    --
+    * code : VARCHAR(80)
+    * channel : VARCHAR(8)
+    * locale : VARCHAR(16)
+    subject_template : TEXT
+    * body_template : TEXT
+    * enabled : BOOLEAN
+    * version : BIGINT
+    .. Constraints ..
+    UQ: code + channel + locale
+    channel = SMS / EMAIL / PUSH
+  }
+
+  entity "notifications" as notifications {
+    * id : UUID <<PK>>
+    --
+    * template_id : UUID <<FK>>
+    * recipient_account_id : UUID <<FK>>
+    payment_id : UUID <<FK>>
+    * event_key : VARCHAR(160)
+    * channel : VARCHAR(8)
+    * destination : TEXT
+    rendered_subject : TEXT
+    * rendered_body : TEXT
+    * status : VARCHAR(24)
+    * retry_count : INTEGER
+    next_attempt_at : TIMESTAMPTZ
+    last_attempt_at : TIMESTAMPTZ
+    last_error_code : VARCHAR(80)
+    sent_at : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+    .. Constraints ..
+    UQ: event_key + recipient_account_id + channel
+    Rendered content is a snapshot
+    Initial attempt is not counted as a retry
+  }
+}
+
+package "Limits, Blocking & Audit" #F3F3F3 {
+  entity "limit_policies" as limit_policies {
+    * id : UUID <<PK>>
+    --
+    * verification_level : VARCHAR(16)
+    * min_payment : NUMERIC(19,2)
+    * max_payment : NUMERIC(19,2)
+    * daily_payment_limit : NUMERIC(19,2)
+    * velocity_max_payments : INTEGER
+    * velocity_window_seconds : INTEGER
+    * velocity_block_seconds : INTEGER
+    * effective_from : TIMESTAMPTZ
+    effective_to : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+    .. Constraints ..
+    UQ: verification_level + effective_from
+    Effective intervals do not overlap per level
+    Limits and durations must be positive
+  }
+
+  entity "account_blocks" as account_blocks {
+    * id : UUID <<PK>>
+    --
+    * account_id : UUID <<FK>>
+    imposed_by_account_id : UUID <<FK>>
+    revoked_by_account_id : UUID <<FK>>
+    * reason_code : VARCHAR(80)
+    reason : TEXT
+    * starts_at : TIMESTAMPTZ
+    expires_at : TIMESTAMPTZ
+    revoked_at : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+    .. Notes ..
+    Null imposer means an automated block
+    Null expiry means an indefinite block
+    Unblocking records revocation, not deletion
+  }
+
+  entity "audit_events" as audit_events {
+    * id : UUID <<PK>>
+    --
+    actor_account_id : UUID <<FK>>
+    ledger_transaction_id : UUID <<FK>>
+    * actor_type : VARCHAR(16)
+    * action : VARCHAR(80)
+    * subject_type : VARCHAR(40)
+    * subject_id : UUID <<logical reference>>
+    * reason : TEXT
+    correlation_id : VARCHAR(120)
+    metadata : JSONB
+    * occurred_at : TIMESTAMPTZ
+    .. Invariants ..
+    Append-only; sensitive metadata is redacted
+    Every money movement has an audit event
+    USER / SYSTEM / INTEGRATION actor types
+  }
+}
+
+package "Reconciliation" #FFF8C7 {
+  entity "settlement_files" as settlement_files {
+    * id : UUID <<PK>>
+    --
+    * biller_id : UUID <<FK>>
+    * file_name : TEXT
+    * content_hash : VARCHAR(64)
+    * settlement_date : DATE
+    * status : VARCHAR(16)
+    * received_at : TIMESTAMPTZ
+    processed_at : TIMESTAMPTZ
+    error_code : VARCHAR(80)
+    .. Constraints ..
+    UQ: biller_id + content_hash
+    Import/comparison status belongs to the file
+  }
+
+  entity "settlement_records" as settlement_records {
+    * id : UUID <<PK>>
+    --
+    * settlement_file_id : UUID <<FK>>
+    payment_id : UUID <<FK>>
+    * row_number : INTEGER
+    payment_reference : VARCHAR(80)
+    biller_reference : VARCHAR(120)
+    * amount : NUMERIC(19,2)
+    * external_status : VARCHAR(40)
+    * normalized_status : VARCHAR(16)
+    normalized_data : JSONB
+    .. Constraints ..
+    UQ: settlement_file_id + row_number
+    At least one payment or biller reference
+    payment_id is null until matched locally
+  }
+
+  entity "reconciliation_discrepancies" as reconciliation_discrepancies {
+    * id : UUID <<PK>>
+    --
+    * settlement_file_id : UUID <<FK>>
+    settlement_record_id : UUID <<FK>>
+    payment_id : UUID <<FK>>
+    resolved_by_account_id : UUID <<FK>>
+    * discrepancy_type : VARCHAR(32)
+    local_status_snapshot : VARCHAR(16)
+    biller_status_snapshot : VARCHAR(16)
+    local_amount_snapshot : NUMERIC(19,2)
+    biller_amount_snapshot : NUMERIC(19,2)
+    * status : VARCHAR(16)
+    resolution_note : TEXT
+    * detected_at : TIMESTAMPTZ
+    resolved_at : TIMESTAMPTZ
+    .. Constraints ..
+    UQ, nulls not distinct: file + record + payment + type
+    At least one of settlement_record_id or payment_id
+    Final-state conflicts require support review
+  }
+}
+
+' Solid connectors represent physical foreign keys in the modular monolith.
+' Where several FKs share endpoints and nullability, the label lists each role.
+' Exact-two wallet accounts and balanced journals require additional enforcement.
+
+accounts ||--o| wallets : owner_account_id
+wallets |o--|{ ledger_accounts : wallet_id
+billers |o--o{ ledger_accounts : biller_id
+ledger_transactions ||--|{ ledger_entries : transaction_id
+ledger_accounts ||--o{ ledger_entries : ledger_account_id
+payments |o--o{ ledger_transactions : payment_id
+wallet_topups |o--o{ ledger_transactions : topup_id
+wallets ||--o{ wallet_holds : wallet_id
+payments ||--o| wallet_holds : payment_id
+ledger_transactions ||--o| wallet_holds : hold_transaction_id
+ledger_transactions |o--o| wallet_holds : resolution_transaction_id
+wallets ||--o{ wallet_topups : wallet_id
+accounts ||--o{ wallet_topups : initiated_by_account_id
+ledger_transactions |o--o| wallet_topups : completed_transaction_id
+
+billers ||--o{ biller_services : biller_id
+biller_services ||--o{ service_input_fields : service_id
+
+accounts ||--o{ bill_inquiries : customer_account_id / initiated_by_account_id
+biller_services ||--o{ bill_inquiries : service_id
+accounts ||--o{ payments : customer_account_id / initiated_by_account_id
+wallets ||--o{ payments : funding_wallet_id
+biller_services ||--o{ payments : service_id
+bill_inquiries |o--o{ payments : bill_inquiry_id
+fee_rules |o--o{ payments : fee_rule_id
+promotions |o--o{ payments : promotion_id
+payments ||--|{ payment_status_history : payment_id
+accounts |o--o{ payment_status_history : actor_account_id
+accounts ||--o{ idempotency_records : initiator_account_id
+payments |o--o| idempotency_records : payment_id
+wallet_topups |o--o| idempotency_records : topup_id
+
+payments ||--o{ biller_attempts : payment_id
+billers ||--o{ callback_events : biller_id
+payments |o--o{ callback_events : payment_id
+
+biller_services ||--o{ fee_rules : service_id
+fee_rules ||--o{ fee_tiers : fee_rule_id
+billers ||--o{ promotions : biller_id
+payments ||--o| agent_commissions : payment_id
+accounts ||--o{ agent_commissions : agent_account_id
+ledger_transactions |o--o| agent_commissions : credited_transaction_id
+
+notification_templates ||--o{ notifications : template_id
+accounts ||--o{ notifications : recipient_account_id
+payments |o--o{ notifications : payment_id
+
+accounts ||--o{ account_blocks : account_id
+accounts |o--o{ account_blocks : imposed_by_account_id / revoked_by_account_id
+accounts |o--o{ audit_events : actor_account_id
+ledger_transactions |o--|{ audit_events : ledger_transaction_id
+accounts ..> limit_policies : logical policy lookup by verification_level
+
+billers ||--o{ settlement_files : biller_id
+settlement_files ||--o{ settlement_records : settlement_file_id
+payments |o--o{ settlement_records : payment_id
+settlement_files ||--o{ reconciliation_discrepancies : settlement_file_id
+settlement_records |o--o{ reconciliation_discrepancies : settlement_record_id
+payments |o--o{ reconciliation_discrepancies : payment_id
+accounts |o--o{ reconciliation_discrepancies : resolved_by_account_id
+
+legend bottom left
+  |= Symbol |= Meaning |
+  | * | Required / NOT NULL attribute |
+  | PK / FK / UQ | Primary key / foreign key / unique constraint |
+  | Solid crow's-foot connector | Physical FK; endpoint markers express cardinality |
+  | Dotted arrow / logical reference | Application-resolved reference, not a physical FK |
+  | NUMERIC(19,2) | Exact monetary amount; EGP; HALF_UP rounding in application |
+  | NUMERIC(9,6) | Exact fractional rate, not a monetary amount |
+  | Invariants | Some require transaction logic or deferred DB enforcement |
+  See er-diagram-notes.md for lifecycle, accounting, assumptions and deferred features.
+endlegend
+
+@enduml

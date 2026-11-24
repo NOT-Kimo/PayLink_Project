@@ -1,0 +1,30 @@
+@startuml PayLink_ER_Reconciliation
+!include ../er-model/style.iuml
+title PayLink - Settlement Imports and Reconciliation Findings
+
+!include ../er-model/reconciliation.iuml
+package "External references" #FAFAFA {
+  entity "billers" as billers <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "payments" as payments <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "accounts" as accounts <<external>> {
+    * id : UUID <<PK>>
+  }
+}
+
+billers ||--o{ settlement_files : biller_id
+settlement_files ||--o{ settlement_records : settlement_file_id
+payments |o--o{ settlement_records : payment_id
+settlement_files ||--o{ reconciliation_discrepancies : settlement_file_id
+settlement_records |o--o{ reconciliation_discrepancies : settlement_record_id
+payments |o--o{ reconciliation_discrepancies : payment_id
+accounts |o--o{ reconciliation_discrepancies : resolved_by_account_id
+
+legend bottom left
+  Local tables = full attributes; <<external>> = selected reference attributes.
+  Matching, discrepancy uniqueness and final-state rules are in er-diagram-notes.md.
+endlegend
+@enduml

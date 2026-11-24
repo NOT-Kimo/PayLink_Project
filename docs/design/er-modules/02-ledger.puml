@@ -1,0 +1,32 @@
+@startuml PayLink_ER_Ledger
+!include ../er-model/style.iuml
+title PayLink - Double-entry Ledger (Accounts & Wallet Module)
+
+!include ../er-model/ledger.iuml
+package "External references" #FAFAFA {
+  entity "wallets" as wallets <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "billers" as billers <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "payments" as payments <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "wallet_topups" as wallet_topups <<external>> {
+    * id : UUID <<PK>>
+  }
+}
+
+wallets |o--|{ ledger_accounts : wallet_id
+billers |o--o{ ledger_accounts : biller_id
+payments |o--o{ ledger_transactions : payment_id
+wallet_topups |o--o{ ledger_transactions : topup_id
+ledger_transactions ||--|{ ledger_entries : transaction_id
+ledger_accounts ||--o{ ledger_entries : ledger_account_id
+
+legend bottom left
+  Local tables = full attributes; <<external>> = selected reference attributes.
+  Accounting invariants and composite unique keys are in er-diagram-notes.md.
+endlegend
+@enduml

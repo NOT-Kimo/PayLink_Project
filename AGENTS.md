@@ -38,6 +38,10 @@ digital wallet. The system charges service fees and pays agent commissions.
 - Modules communicate only through public interfaces (ports), never
   by accessing another module's repositories or tables directly.
 - Notifications and Reconciliation evolve to event-driven in Phase 2.
+- The target database design has 24 tables. Start with `docs/design/README.md`;
+  `docs/design/er-diagram-notes.md` records ownership, constraints and deferred
+  features. See `docs/adr/0001-database-table-consolidation.md` for the approved
+  consolidations; the schema has not been implemented yet.
 
 ## Context files
 
@@ -53,6 +57,7 @@ digital wallet. The system charges service fees and pays agent commissions.
 
 | File                               | Purpose                                        |
 |------------------------------------|-------------------------------------------------|
+| `docs/workflows/git-and-pull-requests.md` | Protected-main branching, syncing, PRs and conflict handling |
 | `docs/workflows/new-feature.md`    | TDD workflow: failing test → code → refactor   |
 | `docs/workflows/log-prompt.md`     | How to append to the prompt log                |
 | `docs/workflows/update-context.md` | How to keep AGENTS.md and context files in sync |
@@ -74,3 +79,17 @@ digital wallet. The system charges service fees and pays agent commissions.
 8. **Never put secrets or real personal data in the repo.**
 9. **Do not implement beyond the task asked**; one small task per
    session.
+10. **Use a task branch and PR for protected `main`.** Before starting work,
+    read `docs/workflows/git-and-pull-requests.md`. Never commit/push new work
+    directly to `main`, bypass its protection, or force-push a shared branch.
+    Preserve TDD commits by merging PRs with a merge commit.
+11. **Wait for explicit user approval before every commit.** Present the exact
+    files/changes, validation results and a suggested commit message first. The
+    user approves or replaces the message; never choose the final wording on
+    their behalf. Commit only the approved scope with the approved exact message.
+    This also applies to merge commits, amendments and other commit-writing
+    operations. Approval to implement a task is not approval to commit it.
+12. **Wait for separate explicit user approval before every push.** Present the
+    remote, target branch and commits to be pushed. Commit approval is not push
+    approval, and earlier approval does not authorize later commits or pushes.
+    Leave changes local while approval is pending.

@@ -1,0 +1,83 @@
+package "Payment Processing" #FFF4DE {
+  entity "bill_inquiries" as bill_inquiries {
+    * id : UUID <<PK>>
+    --
+    * customer_account_id : UUID <<FK>>
+    * initiated_by_account_id : UUID <<FK>>
+    * service_id : UUID <<FK>>
+    * input_values : JSONB
+    * status : VARCHAR(16)
+    biller_reference : VARCHAR(120)
+    bill_amount : NUMERIC(19,2)
+    fee_amount : NUMERIC(19,2)
+    total_amount : NUMERIC(19,2)
+    error_code : VARCHAR(80)
+    expires_at : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity "payments" as payments {
+    * id : UUID <<PK>>
+    * reference : VARCHAR(80) <<UQ>>
+    .. Parties and service ..
+    * customer_account_id : UUID <<FK>>
+    * initiated_by_account_id : UUID <<FK>>
+    * funding_wallet_id : UUID <<FK>>
+    * service_id : UUID <<FK>>
+    bill_inquiry_id : UUID <<FK>>
+    * input_values : JSONB
+    .. Applied pricing ..
+    fee_rule_id : UUID <<FK>>
+    promotion_rule_id : UUID <<FK>>
+    * bill_amount : NUMERIC(19,2)
+    * fee_amount : NUMERIC(19,2)
+    * total_amount : NUMERIC(19,2)
+    .. Commission snapshot ..
+    commission_agent_account_id : UUID <<FK>>
+    commission_rate : NUMERIC(9,6)
+    commission_amount : NUMERIC(19,2)
+    commission_transaction_id : UUID <<FK, UQ>>
+    commission_credited_at : TIMESTAMPTZ
+    .. Outcome and retries ..
+    * status : VARCHAR(16)
+    biller_reference : VARCHAR(120)
+    failure_code : VARCHAR(80)
+    failure_reason : TEXT
+    * query_retry_count : INTEGER
+    next_query_at : TIMESTAMPTZ
+    * version : BIGINT
+    .. Timestamps ..
+    * created_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+    finalized_at : TIMESTAMPTZ
+  }
+
+  entity "payment_status_history" as payment_status_history {
+    * id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK>>
+    actor_account_id : UUID <<FK>>
+    * sequence_number : INTEGER
+    previous_state : VARCHAR(16)
+    * new_state : VARCHAR(16)
+    * event : VARCHAR(80)
+    reason : TEXT
+    * occurred_at : TIMESTAMPTZ
+  }
+
+  entity "idempotency_records" as idempotency_records {
+    * id : UUID <<PK>>
+    --
+    * initiator_account_id : UUID <<FK>>
+    payment_id : UUID <<FK, UQ>>
+    topup_id : UUID <<FK, UQ>>
+    * operation : VARCHAR(40)
+    * idempotency_key : VARCHAR(128)
+    * request_hash : VARCHAR(64)
+    * status : VARCHAR(16)
+    response_status : INTEGER
+    response_body : JSONB
+    * created_at : TIMESTAMPTZ
+    completed_at : TIMESTAMPTZ
+  }
+}

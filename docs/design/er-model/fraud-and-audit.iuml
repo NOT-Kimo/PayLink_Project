@@ -1,0 +1,31 @@
+package "Fraud Checks & Cross-cutting Audit" #F3F3F3 {
+  entity "limit_policies" as limit_policies {
+    * id : UUID <<PK>>
+    --
+    * verification_level : VARCHAR(16)
+    * min_payment : NUMERIC(19,2)
+    * max_payment : NUMERIC(19,2)
+    * daily_payment_limit : NUMERIC(19,2)
+    * velocity_max_payments : INTEGER
+    * velocity_window_seconds : INTEGER
+    * velocity_block_seconds : INTEGER
+    * effective_from : TIMESTAMPTZ
+    effective_to : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity "audit_events" as audit_events {
+    * id : UUID <<PK>>
+    --
+    actor_account_id : UUID <<FK>>
+    ledger_transaction_id : UUID <<FK>>
+    * actor_type : VARCHAR(16)
+    * action : VARCHAR(80)
+    * subject_type : VARCHAR(40)
+    * subject_id : UUID <<logical reference>>
+    * reason : TEXT
+    correlation_id : VARCHAR(120)
+    metadata : JSONB
+    * occurred_at : TIMESTAMPTZ
+  }
+}

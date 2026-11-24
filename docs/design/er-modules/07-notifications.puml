@@ -1,0 +1,22 @@
+@startuml PayLink_ER_Notifications
+!include ../er-model/style.iuml
+title PayLink - Notification Delivery
+
+!include ../er-model/notifications.iuml
+package "External references" #FAFAFA {
+  entity "accounts" as accounts <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "payments" as payments <<external>> {
+    * id : UUID <<PK>>
+  }
+}
+
+accounts ||--o{ notifications : recipient_account_id
+payments |o--o{ notifications : payment_id
+
+legend bottom left
+  template_code resolves a resource/configuration template, not a database FK.
+  External tables show selected attributes; rendered messages are stored locally.
+endlegend
+@enduml

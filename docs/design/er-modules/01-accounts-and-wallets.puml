@@ -1,0 +1,29 @@
+@startuml PayLink_ER_Accounts_And_Wallets
+!include ../er-model/style.iuml
+title PayLink - Accounts, Wallets, Top-ups and Holds
+
+!include ../er-model/accounts-and-wallets.iuml
+package "External references" #FAFAFA {
+  entity "payments" as payments <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "ledger_transactions" as ledger_transactions <<external>> {
+    * id : UUID <<PK>>
+  }
+}
+
+accounts |o--o{ accounts : blocked_by_account_id
+accounts ||--o| wallets : owner_account_id
+wallets ||--o{ wallet_holds : wallet_id
+payments ||--o| wallet_holds : payment_id
+ledger_transactions ||--o| wallet_holds : hold_transaction_id
+ledger_transactions |o--o| wallet_holds : resolution_transaction_id
+wallets ||--o{ wallet_topups : wallet_id
+accounts ||--o{ wallet_topups : initiated_by_account_id
+ledger_transactions |o--o| wallet_topups : completed_transaction_id
+
+legend bottom left
+  Local tables = full attributes; <<external>> = selected reference attributes.
+  * = required; PK / FK / UQ = primary / foreign / unique key.
+endlegend
+@enduml

@@ -1,0 +1,18 @@
+' Shared presentation only; no tables or relationships are declared here.
+!pragma layout smetana
+left to right direction
+hide circle
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 13
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #64748B
+skinparam ArrowThickness 1
+skinparam classBorderColor #64748B
+skinparam classFontColor #0F172A
+skinparam packageBorderColor #94A3B8
+skinparam packageFontColor #0F172A
+skinparam nodesep 35
+skinparam ranksep 55

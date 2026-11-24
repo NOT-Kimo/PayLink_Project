@@ -1,0 +1,26 @@
+package "Fees & Commissions - Rules" #FFF0F5 {
+  entity "fee_rules" as fee_rules {
+    * id : UUID <<PK>>
+    --
+    service_id : UUID <<FK>>
+    biller_id : UUID <<FK>>
+    name : VARCHAR(120)
+    * rule_type : VARCHAR(16)
+    * enabled : BOOLEAN
+    fixed_amount : NUMERIC(19,2)
+    percentage_rate : NUMERIC(9,6)
+    minimum_fee : NUMERIC(19,2)
+    * effective_from : TIMESTAMPTZ
+    effective_to : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity "fee_tiers" as fee_tiers {
+    * id : UUID <<PK>>
+    --
+    * fee_rule_id : UUID <<FK>>
+    * lower_bound : NUMERIC(19,2)
+    upper_bound : NUMERIC(19,2)
+    * fee_amount : NUMERIC(19,2)
+  }
+}

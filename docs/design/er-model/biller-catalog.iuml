@@ -1,0 +1,39 @@
+package "Biller Catalog" #E9F7EF {
+  entity "billers" as billers {
+    * id : UUID <<PK>>
+    --
+    * code : VARCHAR(40) <<UQ>>
+    * name : VARCHAR(120)
+    * integration_key : VARCHAR(80)
+    * status : VARCHAR(16)
+    * created_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+  }
+
+  entity "biller_services" as biller_services {
+    * id : UUID <<PK>>
+    --
+    * biller_id : UUID <<FK>>
+    * code : VARCHAR(40)
+    * name : VARCHAR(120)
+    * category : VARCHAR(24)
+    * inquiry_supported : BOOLEAN
+    * min_amount : NUMERIC(19,2)
+    * max_amount : NUMERIC(19,2)
+    * status : VARCHAR(16)
+    * created_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+  }
+
+  entity "service_input_fields" as service_input_fields {
+    * id : UUID <<PK>>
+    --
+    * service_id : UUID <<FK>>
+    * field_code : VARCHAR(40)
+    * label : VARCHAR(120)
+    * data_type : VARCHAR(16)
+    * required : BOOLEAN
+    validation_pattern : TEXT
+    * display_order : INTEGER
+  }
+}
