@@ -1,0 +1,26 @@
+@startuml
+title Payment State Diagram
+
+[*] --> Initiated
+
+Initiated --> FundsHeld : Fraud checks pass\nand sufficient funds
+Initiated --> Rejected : Fraud checks fail\nor insufficient funds
+
+FundsHeld --> SentToBiller : Request sent to biller
+
+SentToBiller --> Completed : Biller confirms
+SentToBiller --> Failed : Biller refuses
+SentToBiller --> Unknown : Timeout (10 seconds)
+
+Unknown --> Completed : Biller later confirms
+Unknown --> Failed : Biller later refuses\nor reconciliation finds no payment
+
+Failed --> Refunded : Hold released to wallet
+
+note right of Unknown
+  Funds remain held.
+  Retry after 1, 5 and 15 minutes.
+  Never refund automatically.
+end note
+
+@enduml

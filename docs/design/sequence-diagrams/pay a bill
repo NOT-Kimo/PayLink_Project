@@ -1,0 +1,57 @@
+@startuml
+title Pay a Bill
+
+actor Customer
+participant "Payment Service" as PS
+participant "Biller" as B
+participant "Fraud Check" as FC
+participant Wallet
+database Ledger
+participant "Notification Service" as NS
+
+Customer -> PS : Request bill inquiry
+PS -> B : Send inquiry (account details)
+B --> PS : Return bill amount
+
+PS -> PS : Calculate service fee and total
+PS --> Customer : Display amount, fee and total
+
+Customer -> PS : Confirm payment
+PS -> FC : Check limits, velocity and account status
+FC --> PS : Return validation result
+
+alt Fraud check fails
+    PS --> Customer : Payment Rejected
+else Fraud check passes
+    PS -> Wallet : Hold payment amount
+    Wallet -> Ledger : Record hold
+    Ledger --> Wallet : Hold recorded
+    Wallet --> PS : Hold successful
+
+    PS -> B : Send payment request
+
+    alt Payment successful
+        B --> PS : Payment confirmed
+        PS -> Wallet : Confirm payment and charge
+        Wallet -> Ledger : Record transaction
+        PS -> NS : Send receipt
+        NS --> Customer : Payment confirmation
+
+    else Payment failed
+        B --> PS : Payment refused
+        PS -> Wallet : Release held funds
+        Wallet -> Ledger : Record release
+        PS -> NS : Send failure notification
+        NS --> Customer : Payment failed
+
+    else Timeout (10 seconds)
+        B --> PS : No response
+        PS -> PS : Set status to Unknown
+        note right of PS
+          Funds remain held.
+          Re-query after 1, 5 and 15 minutes.
+        end note
+        PS --> Customer : Payment is being processed
+    end
+end
+@enduml
