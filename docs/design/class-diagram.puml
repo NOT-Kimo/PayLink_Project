@@ -1,0 +1,316 @@
+@startuml PayLink_Class_Diagram
+title PayLink - Domain Class Diagram
+
+left to right direction
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+hide empty members
+
+skinparam package {
+  BackgroundColor<<accounts>>    #E8F1FB
+  BackgroundColor<<catalog>>     #EAF7EA
+  BackgroundColor<<payment>>     #FFF4DD
+  BackgroundColor<<fees>>        #F6EAF9
+  BackgroundColor<<fraud>>       #FDE9E9
+  BackgroundColor<<integration>> #E6F7F7
+  BackgroundColor<<notif>>       #EFEFEF
+  BackgroundColor<<recon>>       #FDF3E3
+  BackgroundColor<<shared>>      #FFFFFF
+}
+
+' ================= PAYMENT PROCESSING =================
+package "Payment Processing" <<payment>> {
+  class PaymentOrchestrator {
+    + inquire(service, inputs) : BillQuote
+    + pay(request, idempotencyKey) : Payment
+    + handleBillerResult(payment, result)
+  }
+  class BillQuote {
+    - amount : Money
+    - fee : Money
+    - total : Money
+  }
+  class Payment {
+    - reference
+    - idempotencyKey
+    - amount : Money
+    - fee : Money
+    - failureReason
+    - createdAt
+    + applyEvent(event)
+    + getStatus()
+  }
+  interface PaymentState <<State>> {
+    + handle(payment, event)
+  }
+  class InitiatedState {
+    + handle(payment, event)
+  }
+  class FundsHeldState {
+    + handle(payment, event)
+  }
+  class SentToBillerState {
+    + handle(payment, event)
+  }
+  class UnknownState {
+    + handle(payment, event)
+  }
+  class FailedState {
+    + handle(payment, event)
+  }
+  class CompletedState <<final>> {
+    + handle(payment, event)
+  }
+  class RejectedState <<final>> {
+    + handle(payment, event)
+  }
+  class RefundedState <<final>> {
+    + handle(payment, event)
+  }
+  interface PaymentEventListener <<Observer>> {
+    + onPaymentEvent(payment)
+  }
+
+  PaymentOrchestrator ..> Payment : creates / updates
+  PaymentOrchestrator ..> BillQuote : returns
+  Payment --> PaymentState : currentState
+  PaymentState <|.. InitiatedState
+  PaymentState <|.. FundsHeldState
+  PaymentState <|.. SentToBillerState
+  PaymentState <|.. UnknownState
+  PaymentState <|.. FailedState
+  PaymentState <|.. CompletedState
+  PaymentState <|.. RejectedState
+  PaymentState <|.. RefundedState
+}
+
+' ================= ACCOUNTS AND WALLET =================
+package "Accounts and Wallet" <<accounts>> {
+  class User {
+    - name
+    - phone
+    - role : CUSTOMER / AGENT / ADMIN / SUPPORT / PLATFORM
+    - verificationLevel : BASIC / VERIFIED
+    - blocked : boolean
+    - blockedUntil : DateTime
+  }
+  class Wallet {
+    + getAvailableBalance() : Money
+    + getHeldBalance() : Money
+    + hold(amount, reference)
+    + release(reference)
+    + charge(reference)
+    + credit(amount, reference, type)
+  }
+  class LedgerEntry {
+    - type : TOPUP / HOLD / RELEASE / CHARGE / REFUND / FEE / COMMISSION
+    - amount : Money
+    - paymentReference
+    - reason
+    - createdAt
+  }
+  class RefundRequest {
+    - paymentReference
+    - reason
+    - status : PENDING / APPROVED / REJECTED
+  }
+
+  User "1" -- "1" Wallet : owns
+  Wallet "1" *-- "0..*" LedgerEntry
+  RefundRequest "0..*" --> "1" User : requested by
+}
+
+' ================= BILLER CATALOG =================
+package "Biller Catalog" <<catalog>> {
+  class Biller {
+    - code : ELECTROCO / AQUACO / TOPUPNET / NETCO
+    - name
+    - active : boolean
+  }
+  class BillerService {
+    - name
+    - minAmount : Money
+    - maxAmount : Money
+    - feeType : FIXED / PERCENTAGE / TIERED
+    - active : boolean
+    + isAmountAllowed(amount) : boolean
+  }
+  class InputField {
+    - name : meterNumber / phoneNumber ...
+    - label
+    - required : boolean
+  }
+
+  Biller "1" *-- "1..*" BillerService : offers
+  BillerService "1" *-- "0..*" InputField : requires
+}
+
+' ================= FRAUD CHECKS =================
+package "Fraud Checks" <<fraud>> {
+  interface FraudRule <<Chain of Responsibility>> {
+    + setNext(next)
+    + check(payment) : boolean
+  }
+  class DailyLimitRule
+  class VelocityRule
+  class BlockedAccountRule
+
+  FraudRule <|.. DailyLimitRule
+  FraudRule <|.. VelocityRule
+  FraudRule <|.. BlockedAccountRule
+}
+
+' ================= FEES AND COMMISSIONS =================
+package "Fees and Commissions" <<fees>> {
+  class FeeCalculator {
+    + calculateFee(service, amount) : Money
+  }
+  interface FeeStrategy <<Strategy>> {
+    + calculate(amount) : Money
+  }
+  class FixedFee
+  class PercentageFee
+  class TieredFee
+  class PromotionFee {
+    - billerCode
+    - startDate
+    - endDate
+    + isActive(billerCode, date) : boolean
+  }
+  class CommissionPolicy {
+    - agentShare : 40% from config
+    + calculate(fee) : Money
+  }
+
+  FeeCalculator --> FeeStrategy : picks by feeType
+  FeeCalculator ..> PromotionFee : checks active promo
+  FeeStrategy <|.. FixedFee
+  FeeStrategy <|.. PercentageFee
+  FeeStrategy <|.. TieredFee
+  FeeStrategy <|.. PromotionFee
+}
+
+' ================= BILLER INTEGRATION =================
+package "Biller Integration" <<integration>> {
+  class BillerAdapterFactory <<Factory>> {
+    + getAdapter(billerCode) : BillerAdapter
+  }
+  interface BillerAdapter <<Adapter>> {
+    + inquire(inputs) : BillInquiryResult
+    + pay(payment) : BillerResult
+    + queryStatus(reference) : BillerResult
+  }
+  class ElectroCoAdapter
+  class AquaCoAdapter
+  class TopUpNetAdapter {
+    + handleCallback(callback)
+  }
+  class BillInquiryResult {
+    - amountDue : Money
+  }
+  class BillerResult {
+    - status
+    - errorCode
+    - message
+  }
+  interface RetryCommand <<Command>> {
+    + execute()
+  }
+  class QueryUnknownPaymentCommand {
+    - attempt : 1 / 5 / 15 min
+  }
+
+  BillerAdapterFactory ..> BillerAdapter : creates
+  BillerAdapter <|.. ElectroCoAdapter
+  BillerAdapter <|.. AquaCoAdapter
+  BillerAdapter <|.. TopUpNetAdapter
+  BillerAdapter ..> BillInquiryResult
+  BillerAdapter ..> BillerResult
+  RetryCommand <|.. QueryUnknownPaymentCommand
+  QueryUnknownPaymentCommand ..> BillerAdapter : re-queries
+}
+
+' ================= NOTIFICATIONS =================
+package "Notifications" <<notif>> {
+  class NotificationService {
+    + send(payment)
+    + retry(notification)
+  }
+  class Notification {
+    - channel : SMS / EMAIL / PUSH
+    - message
+    - status : PENDING / SENT / UNDELIVERED
+    - retryCount
+  }
+  class RetryNotificationCommand
+
+  NotificationService --> "0..*" Notification : creates
+  RetryNotificationCommand ..> NotificationService
+}
+
+' ================= RECONCILIATION =================
+package "Reconciliation" <<recon>> {
+  class ReconciliationService {
+    + reconcile(settlementFile)
+  }
+  class ReconciliationReport {
+    - billerCode
+    - reportDate
+  }
+  class ReconciliationItem {
+    - paymentReference
+    - paylinkStatus
+    - billerStatus
+    - reviewed : boolean
+  }
+
+  ReconciliationService ..> ReconciliationReport : produces
+  ReconciliationReport "1" *-- "0..*" ReconciliationItem
+}
+
+' ================= SHARED =================
+package "Shared" <<shared>> {
+  class Money <<value object>> {
+    - amount : BigDecimal
+    - currency : String
+  }
+  class AuditLog {
+    - actor
+    - action
+    - reason
+    - createdAt
+  }
+  class ConfigSetting {
+    - key
+    - value
+  }
+  Money -[hidden]down-> AuditLog
+  AuditLog -[hidden]down-> ConfigSetting
+}
+
+' ================= STEPS 1-9 OF SECTION 2.2 =================
+PaymentOrchestrator ..> User : 1. identify user + level
+PaymentOrchestrator ..> BillerAdapterFactory : 2. inquiry / 6. call biller
+PaymentOrchestrator ..> FeeCalculator : 3. fee + total
+PaymentOrchestrator ..> FraudRule : 4. fraud checks
+PaymentOrchestrator ..> Wallet : 5. hold / 7. charge
+PaymentOrchestrator ..> CommissionPolicy : 7. agent commission
+PaymentOrchestrator ..> PaymentEventListener : 8. receipt
+ReconciliationService ..> Payment : 9. compare with
+
+' ================= OTHER LINKS =================
+Payment --> "1" User : customer
+Payment --> "0..1" User : agent
+Payment --> BillerService : pays for
+FeeCalculator ..> BillerService : reads feeType
+FeeCalculator ..> ConfigSetting : reads rates
+FraudRule ..> Payment : checks
+PaymentOrchestrator ..> AuditLog : logs
+PaymentEventListener <|.. NotificationService
+RetryCommand <|.. RetryNotificationCommand
+Notification --> User : recipient
+
+@enduml
