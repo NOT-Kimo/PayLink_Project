@@ -16,6 +16,37 @@ integration point without preventing conflicts.
 - Keep `main` green. A red-test-only commit may exist on a task branch/draft PR,
   but the final PR head and its integration with `main` must pass checks.
 
+## Mandatory user approval gates for AI-assisted work
+
+**Do not commit or push automatically.** A request to implement, fix, document,
+or prepare a PR does not authorize either action. Git commands below describe
+the workflow, not standing permission for an AI agent to execute them.
+
+Before **each commit**, including a merge commit or amendment:
+
+1. Show the branch, exact files/change scope and validation results, including
+   known failures or skips.
+2. **Suggest** a complete commit message without AI tool names or attribution
+   footers; record the tool/model in `docs/prompt-log.md` instead.
+   The user approves that exact wording or supplies a replacement; the agent
+   must not finalize it independently.
+3. Ask explicitly: "May I commit these changes with this message?" and **wait**.
+   A message edit without permission to commit is not authorization.
+4. Commit only the approved scope with the approved exact message. If the scope
+   or message changes, ask again. Each later TDD/review-fix/merge commit needs
+   its own approval; do not infer it from approval of the previous commit.
+
+Before **each push**, show the remote, target branch and exact commits that would
+be published. Ask explicitly: "May I push these commits to this branch?" and
+**wait for separate approval**. Approval to commit does not authorize a push;
+approval for one push does not authorize later pushes. Do not use an API, IDE,
+script or background job to bypass either gate. An AI agent must also request
+explicit permission before merging a PR, which publishes a commit to `main`.
+
+While waiting, leave edits/commits local and report their status. Never treat
+silence, a general "continue", or an approved implementation plan as approval
+to commit or push.
+
 ## Protection settings
 
 Verified on **2026-11-24** (recheck GitHub settings if these change):
@@ -84,26 +115,38 @@ git diff
 git add -- src/main/java/com/paylink/wallet src/test/java/com/paylink/wallet
 git diff --cached --check
 git diff --cached
-git commit -m "feat: wallet top-up (OpenCode)"
 ```
 
-Those paths and the commit message are examples for the implementation step;
-use your actual changed files and `test:`, `feat:`, `refactor:`, `fix:` or `docs:`
-as appropriate. Name the AI tool when it authored more than 50% of the change.
-Append the prompt-log row for this task, and update context only when necessary.
+Those paths are examples for the implementation step; use your actual changed
+files. Append the prompt-log row for this task and update context only when
+necessary before presenting the proposed commit scope.
+
+Suggested implementation-step message: `feat: wallet top-up`. Use `test:`,
+`feat:`, `refactor:`, `fix:` or `docs:` as appropriate. Keep AI attribution in
+`docs/prompt-log.md`, not commit messages. **Wait for explicit commit
+and message approval**, then run `git commit -m` using the user's approved exact
+message, not the example automatically. Do not push at this step.
 
 ## 3. Push and open a PR
 
-Commit the task's changes first; ensure the working tree is clean. Synchronize
-with `main` before the first push and again before requesting final review:
+After the user approves the task commit and it is created, ensure the working
+tree is clean. Synchronize with `main` before the first push and again before
+requesting final review, without automatically creating a merge commit:
 
 ```sh
 git fetch origin
-git merge --no-edit origin/main
+git merge --no-commit origin/main
 ```
 
-If there are conflicts, use the conflict procedure below. Validate the resulting
-branch, including any merge resolutions:
+`--no-commit` pauses a true merge before its commit; an up-to-date or fast-forward
+result creates no new commit. If a merge is staged, review `git diff --cached`,
+run `git diff --cached --check` and relevant validation, then propose its scope
+and merge message and wait for explicit commit approval before completing it
+with `git commit -m` and the approved exact message. Never substitute
+`git merge --no-edit`, which can create a commit without the approval pause.
+
+If there are conflicts, use the conflict procedure below. After any approved
+merge commit, validate the resulting branch, including the merge resolutions:
 
 ```sh
 git diff --check origin/main...HEAD
@@ -120,6 +163,9 @@ On Linux/macOS use `./mvnw verify -B`. Record failures and skipped tests accurat
 The current application-context test skips itself when Docker is unavailable;
 a successful build with that skip is not full PostgreSQL integration validation.
 CI also builds the Docker image and must pass before merge.
+
+Present the exact commits and target `origin/feat/wallet-top-up` to the user.
+**Wait for explicit push approval**, separately from commit approval, before:
 
 ```sh
 git push -u origin feat/wallet-top-up
@@ -143,8 +189,11 @@ files. Review the PR's **Files changed** tab for unintended changes.
 
 ## 4. Continue the same task and merge
 
-For review fixes on the same branch, make focused commits, sync and revalidate
-using step 3, then use normal `git push`. Do not open another PR for the same task.
+For review fixes on the same branch, propose each focused commit and its message
+and wait for approval. Sync and revalidate using step 3; separately request
+approval for the next normal `git push`. Neither the previous commit approval
+nor the previous push approval covers these new actions. Do not open another PR
+for the same task.
 On another computer, fetch and track the existing branch instead of creating a
 second branch with the same purpose. If somebody else pushed to your task branch,
 start clean and run `git pull --ff-only`; if it diverged, stop and coordinate a
@@ -153,11 +202,15 @@ normal merge rather than force-pushing.
 Before merge:
 
 1. Confirm the PR has only the intended task, no conflicts, and green CI.
-2. Sync with the latest `origin/main` if it advanced; rerun validation and push.
+2. Sync with the latest `origin/main` if it advanced; obtain approval for any
+   merge commit/message, rerun validation and separately obtain push approval.
 3. Request/renew the required approval **after the final push**. Stale approvals
    are dismissed even for a conflict-resolution or synchronization commit.
 4. Resolve review feedback. The maintainer chooses **Create a merge commit** in
-   GitHub. Never bypass protection, merge a red-test-only PR, or push to `main`.
+   GitHub and controls its message. If an AI agent is asked to perform the merge,
+   it must first present the PR/commit scope and suggested merge message and wait
+   for explicit approval of both the commit and its publication to `main`.
+   Never bypass protection, merge a red-test-only PR, or push directly to `main`.
 
 If you are the only contributor, arrange an eligible second reviewer rather
 than trying to self-approve. Changing the approval policy is a separate explicit
@@ -191,11 +244,13 @@ task branch; Git retains the working files:
 git switch -c docs/my-existing-changes
 ```
 
-Review/stage/commit the intended files there, then use step 3 to fetch, merge
-`origin/main`, validate, push and open the PR. This also preserves any accidental
-local commits on `main`. If local `main` has unique commits or has diverged, do
-not reset it; ask for a safe cleanup plan. A clean new task can be branched
-directly from freshly fetched `origin/main` while that cleanup is pending.
+Review/stage the intended files there, propose the commit scope/message and wait
+for explicit approval before committing. Then use step 3 to fetch, prepare any
+merge with `origin/main`, validate and request separate push approval before
+publishing/opening the PR. This also preserves any accidental local commits on
+`main`. If local `main` has unique commits or has diverged, do not reset it; ask
+for a safe cleanup plan. A clean new task can be branched directly from freshly
+fetched `origin/main` while that cleanup is pending.
 
 ### A merge reports conflicts
 
@@ -205,8 +260,12 @@ directly from freshly fetched `origin/main` while that cleanup is pending.
    Never accept all of "ours"/"theirs" indiscriminately.
 3. Stage the resolved files explicitly: `git add -- <resolved-paths>` (replace the
    placeholder). Review `git diff --cached` and run `git diff --cached --check`.
-4. Run the relevant tests/validation, then `git merge --continue`. Rerun the full
-   validation in step 3 and push normally; obtain renewed review afterward.
+4. Run the relevant tests/validation. Present the resolution scope and suggested
+   merge message, then wait for explicit commit approval. Complete the merge
+   with `git commit -m` and the approved exact message; do not let
+   `git merge --continue` choose a message/create a commit without this gate.
+5. Rerun the full validation in step 3, request separate push approval and only
+   then push normally; obtain renewed reviewer approval afterward.
 
 If the merge started with a clean tree and you want to cancel just that merge,
 use `git merge --abort`. Never use a hard reset as a conflict-resolution method.

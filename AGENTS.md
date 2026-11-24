@@ -74,8 +74,10 @@ digital wallet. The system charges service fees and pays agent commissions.
 5. **Adding a biller touches only `biller_integration` + config.**
 6. **TDD**: failing test first, then minimal code, then refactor —
    as separate commits.
-7. **Name the AI tool** in the commit message when AI wrote >50% of
-   a change.
+7. **Do not add AI tool names to commit messages**, including suffixes or
+   attribution footers. Record the tool and model in `docs/prompt-log.md` instead.
+   This user-approved convention supersedes the brief's commit-message
+   attribution guidance.
 8. **Never put secrets or real personal data in the repo.**
 9. **Do not implement beyond the task asked**; one small task per
    session.
@@ -83,3 +85,13 @@ digital wallet. The system charges service fees and pays agent commissions.
     read `docs/workflows/git-and-pull-requests.md`. Never commit/push new work
     directly to `main`, bypass its protection, or force-push a shared branch.
     Preserve TDD commits by merging PRs with a merge commit.
+11. **Wait for explicit user approval before every commit.** Present the exact
+    files/changes, validation results and a suggested commit message first. The
+    user approves or replaces the message; never choose the final wording on
+    their behalf. Commit only the approved scope with the approved exact message.
+    This also applies to merge commits, amendments and other commit-writing
+    operations. Approval to implement a task is not approval to commit it.
+12. **Wait for separate explicit user approval before every push.** Present the
+    remote, target branch and commits to be pushed. Commit approval is not push
+    approval, and earlier approval does not authorize later commits or pushes.
+    Leave changes local while approval is pending.
