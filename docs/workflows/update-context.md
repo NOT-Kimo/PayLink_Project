@@ -18,7 +18,7 @@ When the project evolves (new module, changed rule, new decision), keep
 3. If you added a new context file, add it to the table in `AGENTS.md`.
 4. Run a quick grep to make sure no other file references stale names.
 5. Present the proposed files, validation and suggested message:
-   `docs: update context — <what changed>` without an AI tool name or footer.
+   `docs: update context — <what changed>` (include the AI tool when required).
    Wait for explicit user approval of the commit and exact message. Request
    separate approval before any push, following
    [git-and-pull-requests.md](git-and-pull-requests.md).

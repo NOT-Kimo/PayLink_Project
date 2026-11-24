@@ -53,6 +53,5 @@ and start the next task on a new branch.
 - Never skip the failing-test step.
 - Each commit must leave the build green (except the first, which is red on
   purpose on the task branch only). Never merge a failing PR into `main`.
-- Do not add AI tool names or attribution footers to commit messages; record the
-  tool and model in `docs/prompt-log.md` instead.
+- If AI wrote >50 % of the change, add the tool name to the commit message.
 - Log the prompt in `docs/prompt-log.md` (see `docs/workflows/log-prompt.md`).

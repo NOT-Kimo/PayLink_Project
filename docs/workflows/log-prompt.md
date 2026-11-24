@@ -20,7 +20,7 @@ After every significant AI interaction, append one row to `docs/prompt-log.md`.
 3. Leave the **Verdict** column blank if you haven't decided yet;
    a human fills it in after reviewing.
 4. Save the entry locally. If it needs a standalone commit, suggest
-   `docs: add prompt-log entry for <topic>` without an AI tool name or footer,
+   `docs: add prompt-log entry for <topic>` (include the AI tool when required)
    and wait for the user's explicit approval of the scope and exact message.
    Otherwise include the row in the task's proposed commit scope. Logging a
    prompt does not authorize a commit or push; follow the separate approval

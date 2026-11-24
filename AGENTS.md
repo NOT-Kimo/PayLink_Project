@@ -74,10 +74,8 @@ digital wallet. The system charges service fees and pays agent commissions.
 5. **Adding a biller touches only `biller_integration` + config.**
 6. **TDD**: failing test first, then minimal code, then refactor —
    as separate commits.
-7. **Do not add AI tool names to commit messages**, including suffixes or
-   attribution footers. Record the tool and model in `docs/prompt-log.md` instead.
-   This user-approved convention supersedes the brief's commit-message
-   attribution guidance.
+7. **Name the AI tool** in the commit message when AI wrote >50% of
+   a change.
 8. **Never put secrets or real personal data in the repo.**
 9. **Do not implement beyond the task asked**; one small task per
    session.

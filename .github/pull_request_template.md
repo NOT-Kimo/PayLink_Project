@@ -20,7 +20,7 @@
 - [ ] Validation results above are accurate; CI is green before merge.
 - [ ] For features: separate red/green/refactor commits (or refactor noted as unnecessary).
 - [ ] No secrets, real personal data, or unrelated generated/build output.
-- [ ] Context/ADR/prompt log updated where needed; AI tool/model recorded in the prompt log, not commit messages.
+- [ ] Context/ADR/prompt log updated where needed; AI tool named in applicable commits.
 - [ ] User explicitly approved each AI-assisted commit's scope and exact message.
 - [ ] User separately approved each AI-assisted push's target and included commits.
 - [ ] Required approval obtained after the final push; review feedback resolved.

@@ -26,8 +26,7 @@ Before **each commit**, including a merge commit or amendment:
 
 1. Show the branch, exact files/change scope and validation results, including
    known failures or skips.
-2. **Suggest** a complete commit message without AI tool names or attribution
-   footers; record the tool/model in `docs/prompt-log.md` instead.
+2. **Suggest** a complete commit message, including the AI tool when required.
    The user approves that exact wording or supplies a replacement; the agent
    must not finalize it independently.
 3. Ask explicitly: "May I commit these changes with this message?" and **wait**.
@@ -121,9 +120,9 @@ Those paths are examples for the implementation step; use your actual changed
 files. Append the prompt-log row for this task and update context only when
 necessary before presenting the proposed commit scope.
 
-Suggested implementation-step message: `feat: wallet top-up`. Use `test:`,
-`feat:`, `refactor:`, `fix:` or `docs:` as appropriate. Keep AI attribution in
-`docs/prompt-log.md`, not commit messages. **Wait for explicit commit
+Suggested implementation-step message: `feat: wallet top-up (OpenCode)`. Use
+`test:`, `feat:`, `refactor:`, `fix:` or `docs:` as appropriate, and name the AI
+tool when it authored more than 50% of the change. **Wait for explicit commit
 and message approval**, then run `git commit -m` using the user's approved exact
 message, not the example automatically. Do not push at this step.
 
