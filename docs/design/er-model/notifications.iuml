@@ -1,0 +1,21 @@
+package "Notifications" #E5F8F8 {
+  entity "notifications" as notifications {
+    * id : UUID <<PK>>
+    --
+    * template_code : VARCHAR(80) <<config reference>>
+    * recipient_account_id : UUID <<FK>>
+    payment_id : UUID <<FK>>
+    * event_key : VARCHAR(160)
+    * channel : VARCHAR(8)
+    * destination : TEXT
+    rendered_subject : TEXT
+    * rendered_body : TEXT
+    * status : VARCHAR(24)
+    * retry_count : INTEGER
+    next_attempt_at : TIMESTAMPTZ
+    last_attempt_at : TIMESTAMPTZ
+    last_error_code : VARCHAR(80)
+    sent_at : TIMESTAMPTZ
+    * created_at : TIMESTAMPTZ
+  }
+}

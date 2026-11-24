@@ -1,0 +1,61 @@
+' Authoritative full attributes for these four Accounts & Wallet tables.
+package "Accounts & Wallet - Ownership and Reservations" #E8F3FF {
+  entity "accounts" as accounts {
+    * id : UUID <<PK>>
+    --
+    * account_type : VARCHAR(16)
+    * display_name : VARCHAR(120)
+    phone : VARCHAR(20) <<UQ>>
+    email : VARCHAR(254) <<UQ>>
+    * verification_level : VARCHAR(16)
+    * status : VARCHAR(16)
+    .. Current block ..
+    * is_blocked : BOOLEAN
+    block_source : VARCHAR(16)
+    block_reason_code : VARCHAR(80)
+    block_reason : TEXT
+    blocked_by_account_id : UUID <<FK>>
+    blocked_at : TIMESTAMPTZ
+    blocked_until : TIMESTAMPTZ
+    .. Timestamps ..
+    * created_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+  }
+
+  entity "wallets" as wallets {
+    * id : UUID <<PK>>
+    --
+    * owner_account_id : UUID <<FK, UQ>>
+    * currency : CHAR(3)
+    * status : VARCHAR(16)
+    * lock_version : BIGINT
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity "wallet_holds" as wallet_holds {
+    * id : UUID <<PK>>
+    --
+    * wallet_id : UUID <<FK>>
+    * payment_id : UUID <<FK, UQ>>
+    * hold_transaction_id : UUID <<FK, UQ>>
+    resolution_transaction_id : UUID <<FK, UQ>>
+    * amount : NUMERIC(19,2)
+    * status : VARCHAR(16)
+    * created_at : TIMESTAMPTZ
+    resolved_at : TIMESTAMPTZ
+  }
+
+  entity "wallet_topups" as wallet_topups {
+    * id : UUID <<PK>>
+    --
+    * wallet_id : UUID <<FK>>
+    * initiated_by_account_id : UUID <<FK>>
+    completed_transaction_id : UUID <<FK, UQ>>
+    * method : VARCHAR(24)
+    external_reference : VARCHAR(120)
+    * amount : NUMERIC(19,2)
+    * status : VARCHAR(16)
+    * created_at : TIMESTAMPTZ
+    completed_at : TIMESTAMPTZ
+  }
+}

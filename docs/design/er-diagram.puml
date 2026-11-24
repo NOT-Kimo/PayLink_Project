@@ -1,0 +1,169 @@
+@startuml PayLink_ER_Overview
+!include er-model/style.iuml
+top to bottom direction
+
+title PayLink - Database Overview (24 Tables)
+caption Selected business relationships; full attributes and every FK are in the detailed views.
+
+package "Accounts & Wallet" #E8F3FF {
+  entity "accounts" as accounts {
+    * id : UUID <<PK>>
+    * account_type : VARCHAR(16)
+  }
+  entity "wallets" as wallets {
+    * id : UUID <<PK>>
+    * currency : CHAR(3)
+  }
+  entity "ledger_accounts" as ledger_accounts {
+    * id : UUID <<PK>>
+    * account_kind : VARCHAR(32)
+  }
+  entity "ledger_transactions" as ledger_transactions {
+    * id : UUID <<PK>>
+    * operation_type : VARCHAR(32)
+  }
+  entity "ledger_entries" as ledger_entries {
+    * id : UUID <<PK>>
+    * entry_side : VARCHAR(6)
+    * amount : NUMERIC(19,2)
+  }
+  entity "wallet_holds" as wallet_holds {
+    * id : UUID <<PK>>
+    * status : VARCHAR(16)
+  }
+  entity "wallet_topups" as wallet_topups {
+    * id : UUID <<PK>>
+    * amount : NUMERIC(19,2)
+  }
+}
+
+package "Biller Catalog" #E9F7EF {
+  entity "billers" as billers {
+    * id : UUID <<PK>>
+    * code : VARCHAR(40) <<UQ>>
+  }
+  entity "biller_services" as biller_services {
+    * id : UUID <<PK>>
+    * name : VARCHAR(120)
+  }
+  entity "service_input_fields" as service_input_fields {
+    * id : UUID <<PK>>
+    * field_code : VARCHAR(40)
+  }
+}
+
+package "Payment Processing" #FFF4DE {
+  entity "bill_inquiries" as bill_inquiries {
+    * id : UUID <<PK>>
+    * status : VARCHAR(16)
+  }
+  entity "payments" as payments {
+    * id : UUID <<PK>>
+    * reference : VARCHAR(80) <<UQ>>
+    * status : VARCHAR(16)
+  }
+  entity "payment_status_history" as payment_status_history {
+    * id : UUID <<PK>>
+    * new_state : VARCHAR(16)
+  }
+  entity "idempotency_records" as idempotency_records {
+    * id : UUID <<PK>>
+    * idempotency_key : VARCHAR(128)
+  }
+}
+
+package "Biller Integration" #F0EAFF {
+  entity "biller_attempts" as biller_attempts {
+    * id : UUID <<PK>>
+    * operation : VARCHAR(24)
+  }
+  entity "callback_events" as callback_events {
+    * id : UUID <<PK>>
+    * event_key : VARCHAR(160)
+  }
+}
+
+package "Fees & Commissions" #FFF0F5 {
+  entity "fee_rules" as fee_rules {
+    * id : UUID <<PK>>
+    * rule_type : VARCHAR(16)
+  }
+  entity "fee_tiers" as fee_tiers {
+    * id : UUID <<PK>>
+    * fee_amount : NUMERIC(19,2)
+  }
+}
+
+package "Notifications" #E5F8F8 {
+  entity "notifications" as notifications {
+    * id : UUID <<PK>>
+    * channel : VARCHAR(8)
+  }
+}
+
+package "Fraud Checks & Audit" #F3F3F3 {
+  entity "limit_policies" as limit_policies {
+    * id : UUID <<PK>>
+    * verification_level : VARCHAR(16)
+  }
+  entity "audit_events" as audit_events {
+    * id : UUID <<PK>>
+    * action : VARCHAR(80)
+  }
+}
+
+package "Reconciliation" #FFF8C7 {
+  entity "settlement_files" as settlement_files {
+    * id : UUID <<PK>>
+    * settlement_date : DATE
+  }
+  entity "settlement_records" as settlement_records {
+    * id : UUID <<PK>>
+    * amount : NUMERIC(19,2)
+  }
+  entity "reconciliation_discrepancies" as reconciliation_discrepancies {
+    * id : UUID <<PK>>
+    * discrepancy_type : VARCHAR(32)
+  }
+}
+
+' Selected FKs only: actor, commission-credit and journal-resolution links are omitted.
+accounts ||--o| wallets : owns
+wallets |o--|{ ledger_accounts : balance accounts
+ledger_accounts ||--o{ ledger_entries : postings
+ledger_transactions ||--|{ ledger_entries : journal lines
+wallets ||--o{ wallet_topups : receives
+wallets ||--o{ wallet_holds : reserves
+wallets ||--o{ payments : funds
+payments ||--o| wallet_holds : reservation
+payments |o--o{ ledger_transactions : money movements
+wallet_topups |o--o{ ledger_transactions : top-up postings
+
+billers ||--o{ biller_services : offers
+biller_services ||--o{ service_input_fields : requires
+biller_services ||--o{ payments : paid service
+bill_inquiries |o--o{ payments : quote
+payments ||--|{ payment_status_history : transitions
+payments |o--o| idempotency_records : duplicate protection
+payments ||--o{ biller_attempts : integration calls
+payments |o--o{ callback_events : async results
+
+biller_services |o--o{ fee_rules : base pricing
+billers |o--o{ fee_rules : promotion overrides
+fee_rules ||--o{ fee_tiers : tiered prices
+fee_rules |o--o{ payments : applied rules
+payments |o--o{ notifications : receipts and outcomes
+ledger_transactions |o--|{ audit_events : money audit
+accounts ..> limit_policies : verification policy
+
+billers ||--o{ settlement_files : settlement imports
+settlement_files ||--o{ settlement_records : imported rows
+settlement_files ||--o{ reconciliation_discrepancies : comparison findings
+payments |o--o{ reconciliation_discrepancies : local comparison
+
+legend bottom left
+  * = required; PK = primary key; UQ = unique.
+  Solid lines = selected physical FKs; dotted line = application policy lookup.
+  Read module views next; use er-diagram-full.puml only as the full appendix.
+endlegend
+@enduml

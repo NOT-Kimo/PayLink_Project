@@ -38,6 +38,10 @@ digital wallet. The system charges service fees and pays agent commissions.
 - Modules communicate only through public interfaces (ports), never
   by accessing another module's repositories or tables directly.
 - Notifications and Reconciliation evolve to event-driven in Phase 2.
+- The target database design has 24 tables. Start with `docs/design/README.md`;
+  `docs/design/er-diagram-notes.md` records ownership, constraints and deferred
+  features. See `docs/adr/0001-database-table-consolidation.md` for the approved
+  consolidations; the schema has not been implemented yet.
 
 ## Context files
 

@@ -1,0 +1,29 @@
+@startuml PayLink_ER_Fees_And_Commissions
+!include ../er-model/style.iuml
+title PayLink - Fee Rules, Promotion Overrides and Commission Calculation
+
+!include ../er-model/fees.iuml
+package "External references" #FAFAFA {
+  entity "billers" as billers <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "biller_services" as biller_services <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "payments" as payments <<external>> {
+    * id : UUID <<PK>>
+    commission_rate : NUMERIC(9,6)
+    commission_amount : NUMERIC(19,2)
+  }
+}
+
+biller_services |o--o{ fee_rules : service_id
+billers |o--o{ fee_rules : biller_id
+fee_rules ||--o{ fee_tiers : fee_rule_id
+fee_rules |o--o{ payments : fee_rule_id / promotion_rule_id
+
+legend bottom left
+  Full fee attributes are local; applied commission snapshots belong to payments.
+  Promotion scope, precedence and tier boundaries are in er-diagram-notes.md.
+endlegend
+@enduml

@@ -1,0 +1,52 @@
+' Appendix-only presentation. No schema declarations or relationship changes.
+' Use PlantUML's default Graphviz renderer: ELK ignores several visual settings
+' and creates very long cross-package routes for this particular full graph.
+top to bottom direction
+hide circle
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam nodesep 28
+skinparam ranksep 45
+skinparam roundcorner 6
+
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #64748B
+  FontName "Segoe UI"
+  FontColor #0F172A
+  FontSize 13
+  FontStyle bold
+  AttributeFontName Consolas
+  AttributeFontColor #334155
+  AttributeFontSize 11
+  StereotypeFontSize 10
+}
+
+skinparam package {
+  BorderColor #94A3B8
+  FontName "Segoe UI"
+  FontColor #334155
+  FontSize 13
+  FontStyle bold
+}
+
+skinparam ArrowColor #94A3B8
+skinparam ArrowThickness 1
+skinparam ArrowFontName "Segoe UI"
+skinparam ArrowFontColor #475569
+skinparam ArrowFontSize 10
+skinparam titleFontColor #0F172A
+skinparam titleFontSize 22
+skinparam captionFontColor #64748B
+skinparam captionFontSize 11
+
+skinparam legend {
+  BackgroundColor #F8FAFC
+  BorderColor #E2E8F0
+  FontColor #475569
+  FontSize 10
+}

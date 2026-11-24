@@ -1,0 +1,46 @@
+package "Reconciliation" #FFF8C7 {
+  entity "settlement_files" as settlement_files {
+    * id : UUID <<PK>>
+    --
+    * biller_id : UUID <<FK>>
+    * file_name : TEXT
+    * content_hash : VARCHAR(64)
+    * settlement_date : DATE
+    * status : VARCHAR(16)
+    * received_at : TIMESTAMPTZ
+    processed_at : TIMESTAMPTZ
+    error_code : VARCHAR(80)
+  }
+
+  entity "settlement_records" as settlement_records {
+    * id : UUID <<PK>>
+    --
+    * settlement_file_id : UUID <<FK>>
+    payment_id : UUID <<FK>>
+    * row_number : INTEGER
+    payment_reference : VARCHAR(80)
+    biller_reference : VARCHAR(120)
+    * amount : NUMERIC(19,2)
+    * external_status : VARCHAR(40)
+    * normalized_status : VARCHAR(16)
+    normalized_data : JSONB
+  }
+
+  entity "reconciliation_discrepancies" as reconciliation_discrepancies {
+    * id : UUID <<PK>>
+    --
+    * settlement_file_id : UUID <<FK>>
+    settlement_record_id : UUID <<FK>>
+    payment_id : UUID <<FK>>
+    resolved_by_account_id : UUID <<FK>>
+    * discrepancy_type : VARCHAR(32)
+    local_status_snapshot : VARCHAR(16)
+    biller_status_snapshot : VARCHAR(16)
+    local_amount_snapshot : NUMERIC(19,2)
+    biller_amount_snapshot : NUMERIC(19,2)
+    * status : VARCHAR(16)
+    resolution_note : TEXT
+    * detected_at : TIMESTAMPTZ
+    resolved_at : TIMESTAMPTZ
+  }
+}

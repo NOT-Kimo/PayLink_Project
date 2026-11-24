@@ -1,0 +1,23 @@
+@startuml PayLink_ER_Full_Appendix
+!include er-model/appendix-style.iuml
+
+title PayLink - Full Database ER Diagram
+caption Appendix | 24 tables | Complete attribute and foreign-key inventory
+
+!include er-model/accounts-and-wallets.iuml
+!include er-model/ledger.iuml
+!include er-model/biller-catalog.iuml
+!include er-model/payments.iuml
+!include er-model/biller-integration.iuml
+!include er-model/fees.iuml
+!include er-model/notifications.iuml
+!include er-model/fraud-and-audit.iuml
+!include er-model/reconciliation.iuml
+!include er-model/relationships.iuml
+
+legend bottom left
+  * = required; PK / FK / UQ = primary / foreign / unique key.
+  Solid lines = physical FKs; dotted line = logical lookup.
+  Composite keys, lifecycle rules and accounting constraints: er-diagram-notes.md.
+endlegend
+@enduml

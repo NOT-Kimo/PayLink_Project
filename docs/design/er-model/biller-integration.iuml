@@ -1,0 +1,34 @@
+package "Biller Integration" #F0EAFF {
+  entity "biller_attempts" as biller_attempts {
+    * id : UUID <<PK>>
+    --
+    * payment_id : UUID <<FK>>
+    * attempt_number : INTEGER
+    * operation : VARCHAR(24)
+    * status : VARCHAR(16)
+    normalized_outcome : VARCHAR(24)
+    biller_reference : VARCHAR(120)
+    response_code : VARCHAR(80)
+    error_code : VARCHAR(80)
+    normalized_response : JSONB
+    * created_at : TIMESTAMPTZ
+    started_at : TIMESTAMPTZ
+    finished_at : TIMESTAMPTZ
+  }
+
+  entity "callback_events" as callback_events {
+    * id : UUID <<PK>>
+    --
+    * biller_id : UUID <<FK>>
+    payment_id : UUID <<FK>>
+    * event_key : VARCHAR(160)
+    * payment_reference : VARCHAR(80)
+    * result : VARCHAR(16)
+    * processing_status : VARCHAR(16)
+    normalized_payload : JSONB
+    * duplicate_count : INTEGER
+    * first_received_at : TIMESTAMPTZ
+    * last_received_at : TIMESTAMPTZ
+    processed_at : TIMESTAMPTZ
+  }
+}

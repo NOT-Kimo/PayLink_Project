@@ -1,0 +1,36 @@
+' Authoritative full attributes for the remaining three Accounts & Wallet tables.
+package "Accounts & Wallet - Ledger" #E8F3FF {
+  entity "ledger_accounts" as ledger_accounts {
+    * id : UUID <<PK>>
+    --
+    wallet_id : UUID <<FK>>
+    biller_id : UUID <<FK>>
+    * code : VARCHAR(100) <<UQ>>
+    * account_kind : VARCHAR(32)
+    * normal_side : VARCHAR(6)
+    * currency : CHAR(3)
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity "ledger_transactions" as ledger_transactions {
+    * id : UUID <<PK>>
+    --
+    payment_id : UUID <<FK>>
+    topup_id : UUID <<FK>>
+    * operation_key : VARCHAR(160) <<UQ>>
+    * operation_type : VARCHAR(32)
+    * currency : CHAR(3)
+    * description : TEXT
+    * posted_at : TIMESTAMPTZ
+  }
+
+  entity "ledger_entries" as ledger_entries {
+    * id : UUID <<PK>>
+    --
+    * transaction_id : UUID <<FK>>
+    * ledger_account_id : UUID <<FK>>
+    * line_number : INTEGER
+    * entry_side : VARCHAR(6)
+    * amount : NUMERIC(19,2)
+  }
+}

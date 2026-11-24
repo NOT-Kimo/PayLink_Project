@@ -1,0 +1,27 @@
+@startuml PayLink_ER_Fraud_And_Audit
+!include ../er-model/style.iuml
+title PayLink - Limit Policies and Cross-cutting Audit
+
+!include ../er-model/fraud-and-audit.iuml
+package "External references" #FAFAFA {
+  entity "accounts" as accounts <<external>> {
+    * id : UUID <<PK>>
+    * verification_level : VARCHAR(16)
+    * is_blocked : BOOLEAN
+    block_source : VARCHAR(16)
+    blocked_until : TIMESTAMPTZ
+  }
+  entity "ledger_transactions" as ledger_transactions <<external>> {
+    * id : UUID <<PK>>
+  }
+}
+
+accounts |o--o{ audit_events : actor_account_id
+ledger_transactions |o--|{ audit_events : ledger_transaction_id
+accounts ..> limit_policies : policy lookup by verification_level
+
+legend bottom left
+  Current blocking state belongs to accounts; block/unblock history is audited.
+  Dotted policy lookup is logical, not a foreign key to one policy row.
+endlegend
+@enduml

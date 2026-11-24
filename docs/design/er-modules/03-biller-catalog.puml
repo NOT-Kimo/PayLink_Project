@@ -1,0 +1,25 @@
+@startuml PayLink_ER_Biller_Catalog
+!include ../er-model/style.iuml
+title PayLink - Biller Catalog
+
+!include ../er-model/biller-catalog.iuml
+package "External references" #FAFAFA {
+  entity "payments" as payments <<external>> {
+    * id : UUID <<PK>>
+  }
+  entity "fee_rules" as fee_rules <<external>> {
+    * id : UUID <<PK>>
+  }
+}
+
+billers ||--o{ biller_services : biller_id
+biller_services ||--o{ service_input_fields : service_id
+biller_services ||--o{ payments : service_id
+biller_services |o--o{ fee_rules : service_id
+billers |o--o{ fee_rules : biller_id
+
+legend bottom left
+  Local tables = full attributes; <<external>> = selected reference attributes.
+  * = required; PK / FK / UQ = primary / foreign / unique key.
+endlegend
+@enduml

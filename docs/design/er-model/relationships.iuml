@@ -1,0 +1,58 @@
+' Complete physical FK inventory. Labels name the referencing table's column.
+' Combined labels are independent FKs with the same endpoints/cardinalities.
+accounts |o--o{ accounts : blocked_by_account_id
+accounts ||--o| wallets : owner_account_id
+wallets |o--|{ ledger_accounts : wallet_id
+billers |o--o{ ledger_accounts : biller_id
+ledger_transactions ||--|{ ledger_entries : transaction_id
+ledger_accounts ||--o{ ledger_entries : ledger_account_id
+payments |o--o{ ledger_transactions : payment_id
+wallet_topups |o--o{ ledger_transactions : topup_id
+wallets ||--o{ wallet_holds : wallet_id
+payments ||--o| wallet_holds : payment_id
+ledger_transactions ||--o| wallet_holds : hold_transaction_id
+ledger_transactions |o--o| wallet_holds : resolution_transaction_id
+wallets ||--o{ wallet_topups : wallet_id
+accounts ||--o{ wallet_topups : initiated_by_account_id
+ledger_transactions |o--o| wallet_topups : completed_transaction_id
+
+billers ||--o{ biller_services : biller_id
+biller_services ||--o{ service_input_fields : service_id
+
+accounts ||--o{ bill_inquiries : customer_account_id / initiated_by_account_id
+biller_services ||--o{ bill_inquiries : service_id
+accounts ||--o{ payments : customer_account_id / initiated_by_account_id
+accounts |o--o{ payments : commission_agent_account_id
+wallets ||--o{ payments : funding_wallet_id
+biller_services ||--o{ payments : service_id
+bill_inquiries |o--o{ payments : bill_inquiry_id
+fee_rules |o--o{ payments : fee_rule_id / promotion_rule_id
+ledger_transactions |o--o| payments : commission_transaction_id
+payments ||--|{ payment_status_history : payment_id
+accounts |o--o{ payment_status_history : actor_account_id
+accounts ||--o{ idempotency_records : initiator_account_id
+payments |o--o| idempotency_records : payment_id
+wallet_topups |o--o| idempotency_records : topup_id
+
+payments ||--o{ biller_attempts : payment_id
+billers ||--o{ callback_events : biller_id
+payments |o--o{ callback_events : payment_id
+
+biller_services |o--o{ fee_rules : service_id
+billers |o--o{ fee_rules : biller_id
+fee_rules ||--o{ fee_tiers : fee_rule_id
+
+accounts ||--o{ notifications : recipient_account_id
+payments |o--o{ notifications : payment_id
+
+accounts |o--o{ audit_events : actor_account_id
+ledger_transactions |o--|{ audit_events : ledger_transaction_id
+accounts ..> limit_policies : policy lookup by verification_level
+
+billers ||--o{ settlement_files : biller_id
+settlement_files ||--o{ settlement_records : settlement_file_id
+payments |o--o{ settlement_records : payment_id
+settlement_files ||--o{ reconciliation_discrepancies : settlement_file_id
+settlement_records |o--o{ reconciliation_discrepancies : settlement_record_id
+payments |o--o{ reconciliation_discrepancies : payment_id
+accounts |o--o{ reconciliation_discrepancies : resolved_by_account_id
