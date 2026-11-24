@@ -1,0 +1,37 @@
+@startuml
+title Refund a Failed Payment
+
+actor Customer
+participant "Payment Service" as PS
+participant Biller
+participant Wallet
+database Ledger
+participant "Notification Service" as NS
+
+PS -> PS : Receive payment failure
+
+alt Payment status is Failed
+    PS -> Wallet : Request release of held funds
+
+else Payment status is Unknown
+    PS -> Biller : Re-query payment status
+    Biller --> PS : Return payment result
+
+    alt Biller confirms failure
+        PS -> PS : Change status to Failed
+        PS -> Wallet : Request release of held funds
+    else Payment still Unknown or successful
+        PS --> Customer : Payment still processing or completed
+    end
+end
+
+opt Payment status is Failed
+    Wallet -> Ledger : Record refund / release entry
+    Ledger --> Wallet : Entry recorded
+    Wallet --> PS : Funds released
+    PS -> PS : Change status to Refunded
+    PS -> NS : Send refund confirmation
+    NS --> Customer : Refund successful
+end
+
+@enduml
