@@ -48,7 +48,7 @@ to commit or push.
 
 ## Protection settings
 
-Verified on **2026-11-24** (recheck GitHub settings if these change):
+Verified on **2026-11-25** (recheck GitHub settings if these change):
 
 | Setting | Current state / team action |
 |---|---|
@@ -57,16 +57,15 @@ Verified on **2026-11-24** (recheck GitHub settings if these change):
 | Dismiss stale approvals | Enabled; new pushes require renewed review. |
 | Force-push / deletion of `main` | Blocked. |
 | Allowed PR merge methods | Merge, squash and rebase; use merge commits by team convention. |
-| Required CI checks | **No check is selected** in the active ruleset, despite strict/up-to-date checks being enabled. CI runs, but is not currently a required merge gate. |
+| Required CI checks | The GitHub Actions `build` check is required; the branch must be up to date before merging. |
 | Auto-delete merged task branches | Off; delete them after merge, or enable the repository setting. |
 
-**Recommended maintainer follow-up:** select the `build` status check produced by
-`.github/workflows/ci.yml` (shown under CI in GitHub) as required, keep the branch
-up-to-date requirement enabled, and require resolved review conversations. Check
-the exact check name in a completed PR before selecting it. These recommendations
-do not change repository settings by themselves. Until configured, manually
-confirm CI passed before merging. Do not skip checks for documentation-only PRs:
-the existing CI intentionally runs for them too.
+The active `Protect Main` ruleset requires one approving review and the `build`
+check from `.github/workflows/ci.yml`. The approval requirement was restored from
+zero to one on 2026-11-25 with explicit user authorization. Resolved review
+conversations are not currently enforced; enabling that is a separate maintainer
+decision. Do not skip checks for documentation-only PRs: CI intentionally runs
+for them too.
 
 ## 1. Start a new task
 
@@ -159,9 +158,10 @@ Run the Maven Wrapper, **without skipping tests or Spotless**:
 ```
 
 On Linux/macOS use `./mvnw verify -B`. Record failures and skipped tests accurately.
-The current application-context test skips itself when Docker is unavailable;
-a successful build with that skip is not full PostgreSQL integration validation.
-CI also builds the Docker image and must pass before merge.
+Docker is mandatory: the application startup tests fail rather than skip when
+Docker is unavailable or incompatible. They check PostgreSQL-backed startup,
+Flyway, health and OpenAPI. CI also builds the Docker image and smoke-tests the
+Compose stack; it must pass before merge.
 
 Present the exact commits and target `origin/feat/wallet-top-up` to the user.
 **Wait for explicit push approval**, separately from commit approval, before:
