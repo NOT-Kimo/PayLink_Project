@@ -1,19 +1,38 @@
 package com.paylink;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Arrays;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest
-@Testcontainers(disabledWithoutDocker = true)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Testcontainers
 class PaylinkApplicationTests {
 
-  @Container
-  static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+  @Container static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
+
+  @LocalServerPort private int port;
+
+  @Autowired private Flyway flyway;
+
+  @Autowired private ObjectMapper objectMapper;
 
   @DynamicPropertySource
   static void configureProperties(DynamicPropertyRegistry registry) {
@@ -23,8 +42,36 @@ class PaylinkApplicationTests {
   }
 
   @Test
-  void contextLoads() {
-    // Verifies that the Spring application context starts successfully
-    // with a real PostgreSQL database (via Testcontainers).
+  void baselineMigrationIsApplied() {
+    boolean baselineApplied =
+        Arrays.stream(flyway.info().applied())
+            .filter(migration -> migration.getVersion() != null)
+            .anyMatch(migration -> "1".equals(migration.getVersion().getVersion()));
+    assertTrue(baselineApplied, "The baseline migration must run at startup");
+  }
+
+  @Test
+  void healthEndpointIsAvailable() throws Exception {
+    HttpResponse<String> response = get("/actuator/health");
+    assertEquals(200, response.statusCode(), response.body());
+    assertEquals("UP", objectMapper.readTree(response.body()).path("status").asString());
+  }
+
+  @Test
+  void openApiEndpointIsAvailable() throws Exception {
+    HttpResponse<String> response = get("/v3/api-docs");
+    assertEquals(200, response.statusCode(), response.body());
+    JsonNode document = objectMapper.readTree(response.body());
+    assertEquals("3", document.path("openapi").asString().split("\\.")[0]);
+  }
+
+  private HttpResponse<String> get(String path) throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+            .timeout(Duration.ofSeconds(10))
+            .build();
+    try (HttpClient client = HttpClient.newHttpClient()) {
+      return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
   }
 }

@@ -3,12 +3,16 @@ name: CI
 on:
   push:
     branches: ["**"]
+    tags: ["**"]
   pull_request:
     branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: paylink-ci-${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
       - name: Checkout
@@ -21,6 +25,11 @@ jobs:
           distribution: temurin
           cache: maven
 
+      - name: Check Docker availability
+        run: |
+          docker info
+          docker compose version
+
       - name: Build, lint and test
         run: ./mvnw verify -B
 
@@ -31,5 +40,30 @@ jobs:
           name: jacoco-report
           path: target/site/jacoco/
 
+      - name: Validate Compose configuration
+        run: docker compose --env-file .env.example config --quiet
+
       - name: Docker build
-        run: docker build -t paylink:${{ github.sha }} .
+        run: docker compose --env-file .env.example build
+
+      - name: Start Compose stack
+        run: docker compose --env-file .env.example up -d --no-build --wait --wait-timeout 120
+
+      - name: Check application health and OpenAPI
+        run: |
+          port="$(docker compose --env-file .env.example config --format json | \
+            python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["app"]["environment"]["SERVER_PORT"])')"
+          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors \
+            --max-time 10 --output health.json "http://localhost:${port}/actuator/health"
+          python3 -c 'import json; assert json.load(open("health.json"))["status"] == "UP"'
+          curl --fail --silent --show-error --max-time 10 \
+            --output openapi.json "http://localhost:${port}/v3/api-docs"
+          python3 -c 'import json; assert json.load(open("openapi.json"))["openapi"].startswith("3.")'
+
+      - name: Show Compose logs on failure
+        if: failure()
+        run: docker compose --env-file .env.example logs --no-color
+
+      - name: Clean up CI stack
+        if: always()
+        run: docker compose --env-file .env.example down --volumes --remove-orphans
