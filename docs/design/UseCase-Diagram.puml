@@ -1,0 +1,90 @@
+@startuml PayLink_UseCases
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+actor Guest
+actor Customer
+actor Agent
+actor "Support Employee" as Support
+actor Admin
+actor "Biller\n(ElectroCo, AquaCo, TopUpNet)" as Biller
+actor "Payment Gateway" as Gateway
+actor "SMS / Push Provider" as Provider
+
+rectangle "PayLink" {
+  usecase "Register" as Register
+  usecase "Login" as Login
+  usecase "Upgrade to verified" as Upgrade
+  usecase "View wallet & history" as ViewWallet
+  usecase "Top up by card" as TopUp
+  usecase "Top up with cash" as AgentCash
+
+  usecase "Browse billers" as Browse
+  usecase "Inquire bill" as Inquire
+  usecase "Pay bill" as Pay
+  usecase "Pay bill for customer" as AgentPay
+  usecase "Check limits & fraud rules" as Fraud
+  usecase "Send notification" as Notify
+  usecase "Receive TopUpNet callback" as Callback
+  usecase "Request refund" as ReqRefund
+  usecase "Approve / reject refund" as ApproveRefund
+
+  usecase "Search payment" as Search
+  usecase "Block / unblock account" as Block
+  usecase "Review reconciliation report" as ViewRecon
+  usecase "Process settlement file" as Recon
+
+  usecase "Manage billers & services" as ManageBillers
+  usecase "Edit fees & limits" as EditFees
+  usecase "View audit log" as ViewAudit
+  usecase "View daily totals" as Totals
+}
+
+' ---- Left side actors ----
+Guest -- Register
+Customer -- Login
+Customer -- Upgrade
+Customer -- ViewWallet
+Customer -- TopUp
+Customer -- Browse
+Customer -- Inquire
+Customer -- Pay
+Customer -- ReqRefund
+
+Agent -- Login
+Agent -- ViewWallet
+Agent -- Browse
+Agent -- Inquire
+Agent -- AgentPay
+Agent -- AgentCash
+
+Support -- Login
+Support -- Search
+Support -- Block
+Support -- ApproveRefund
+Support -- ViewRecon
+
+' ---- Right side actors ----
+Login -- Admin
+ManageBillers -- Admin
+EditFees -- Admin
+ViewAudit -- Admin
+Totals -- Admin
+
+TopUp -- Gateway
+Inquire -- Biller
+Pay -- Biller
+Recon -- Biller
+Callback -- Biller
+Notify -- Provider
+
+' ---- Relationships between use cases ----
+AgentPay --|> Pay
+Pay ..> Fraud : <<include>>
+Pay ..> Notify : <<include>>
+Callback ..> Notify : <<include>>
+ApproveRefund ..> Notify : <<include>>
+ApproveRefund ..> ReqRefund : <<depends on>>
+ViewRecon ..> Recon : <<depends on>>
+@enduml
