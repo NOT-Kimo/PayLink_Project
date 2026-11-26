@@ -64,6 +64,9 @@ when performed by an AI agent.
 See [AGENTS.md](AGENTS.md) for the full module map, architecture rules,
 and pointers to context and workflow files.
 
+Browse the [design pack](docs/design/README.md) for application diagrams and the
+database design.
+
 ## Contributing / pushing changes
 
 `main` is protected. Work on a short-lived task branch, sync with `origin/main`,

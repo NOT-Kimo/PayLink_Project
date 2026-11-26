@@ -44,7 +44,7 @@ Choose option 2, producing a **24-table target design**:
   Detail views and appendix include one shared set of full attribute definitions.
 
 The inventory, conditional constraints and deferred features are maintained in
-[`docs/design/er-diagram-notes.md`](../design/er-diagram-notes.md).
+[`docs/design/database/er-diagram-notes.md`](../design/database/er-diagram-notes.md).
 
 ## Consequences and limits
 
