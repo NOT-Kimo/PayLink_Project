@@ -80,7 +80,7 @@ pre-creation outcomes and original-response replay are not folded into payments
 or top-ups merely to reduce the table count.
 
 The accepted decomposition and ownership decision is recorded in
-[`ADR 0001`](../adr/0001-database-table-consolidation.md).
+[`ADR 0001`](../../adr/0001-database-table-consolidation.md).
 
 ## Accounts and payment ownership
 
@@ -172,7 +172,7 @@ locking only an agent funding wallet is not sufficient for customer limits.
 ## Payment lifecycle and asynchronous safety
 
 The only allowed transitions are those in
-[`payment-lifecycle.md`](../context/payment-lifecycle.md):
+[`payment-lifecycle.md`](../../context/payment-lifecycle.md):
 
 | From | To | Event |
 |---|---|---|
@@ -341,7 +341,7 @@ section preserves them as a backlog, not an instruction to implement them now.
 | Authentication and detailed verification storage | Credentials, sessions/tokens or verification evidence only if the chosen flow needs them | JWT/session/OAuth2 choice, agent authentication and verification process; do not store raw passwords or unnecessary personal documents |
 
 Other unresolved requirements remain in
-[`open-questions.md`](../requirements/open-questions.md). In particular, funding
+[`open-questions.md`](../../requirements/open-questions.md). In particular, funding
 source for agent-assisted payments, top-up clearing, inquiry quote validity,
 daily-limit basis/statuses/timezone, velocity counting scope, push infrastructure
 and settlement-file format must be agreed before implementation. The table
@@ -366,7 +366,7 @@ permits cross-module repository access.
 Open `er-diagram.puml` in a PlantUML-compatible editor, or render an SVG with:
 
 ```text
-java -jar path/to/plantuml.jar -tsvg docs/design/er-diagram.puml
+java -jar path/to/plantuml.jar -tsvg docs/design/database/er-diagram.puml
 ```
 
 Render a module or appendix by passing its `.puml` path instead. Each view uses
