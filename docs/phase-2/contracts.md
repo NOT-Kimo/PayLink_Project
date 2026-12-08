@@ -1,7 +1,7 @@
 # Phase 2 Integration Contracts
 
-**Draft for team review.** Agree on these public interfaces and fixtures before
-wiring the modules together. The [requirements](../requirements.md),
+**Phase 2 implementation baseline.** Use these public interfaces and fixtures
+when wiring the modules together. The [requirements](../requirements.md),
 [recorded decisions](../requirements/open-questions.md), and
 [payment lifecycle](../context/payment-lifecycle.md) govern business behavior.
 
@@ -19,8 +19,8 @@ wiring the modules together. The [requirements](../requirements.md),
 
 ## Public ports
 
-Method names and DTOs below are proposed for sign-off. DTOs carry values across
-module boundaries; JPA entities and biller wire formats stay private.
+DTOs carry values across module boundaries; JPA entities and biller wire formats
+stay private.
 
 ### Karim — Accounts, wallet, audit, and replay
 
@@ -40,6 +40,9 @@ Each customer or agent wallet has one `WALLET_AVAILABLE` and one `WALLET_HELD`
 ledger account; staff need no wallet by default. `lockCustomer` returns the
 current customer snapshot and holds the lock until the caller's transaction ends.
 `AccountContact` supplies available delivery addresses to Notifications.
+K1 uses normalized, unique login email addresses and stores BCrypt hashes in
+`accounts.password_hash`. Supply JWT signing keys and provisioned staff and
+agent credentials through local configuration.
 Protected requests must check current account status and restrictions even when
 the JWT is still valid. Velocity expiry does not clear a manual block or enable
 a disabled account. Background payment resolution continues during a block.
@@ -68,6 +71,8 @@ List<JournalSummary> ledgerByPayment(UUID paymentId);
   return the same journal IDs; a conflicting amount or resolution posts nothing.
   Journal changes and audit commit together. `ledgerByPayment` returns immutable
   journal IDs, operation types, and posting timestamps for Support.
+- An agent cash top-up debits system `TOPUP_CLEARING`, credits the customer's
+  `WALLET_AVAILABLE` ledger account, and records the agent as the initiator.
 
 **`AuditPort`** and **`IdempotencyPort`** are shared providers owned by Karim:
 
@@ -159,7 +164,7 @@ Business routes start at `/api/v1`. Payment and top-up POSTs require
 rejections also include `paymentReference`. An admitted payment that is still
 processing can return `202`; its status endpoint reports the current state.
 
-| HTTP | Proposed code | Meaning |
+| HTTP | Error code | Meaning |
 |---|---|---|
 | `400` | `VALIDATION_ERROR` | Invalid input or missing required idempotency key. |
 | `401` | `UNAUTHENTICATED` | Missing or invalid authentication. |
@@ -205,11 +210,11 @@ alternative confirmed-failure path, release restores `500.00` and `0.00`.
 
 ## Events and fixtures
 
-Stage A delivers in-app events after commit. After Stage B transport sign-off,
-write the outbox row in the transaction that records the outcome or file, then
-publish with confirmation to RabbitMQ exchange `paylink.events`. Preserve
-`eventId` across retries. Consumers deduplicate by event ID and commit their
-effects before acknowledging the message.
+Both stages keep the PostgreSQL-backed modular monolith. Stage A delivers in-app
+events after commit. In Stage B, write the outbox row in the transaction that
+records the outcome or file, then publish with confirmation to RabbitMQ exchange
+`paylink.events`. Preserve `eventId` across retries. Consumers deduplicate by
+event ID and commit their effects before acknowledging the message.
 
 `PaymentOutcome.v1` (`payment.outcome.v1`) reports `COMPLETED` or `FAILED`
 after resolution. A failure event includes a safe reason; it represents the
@@ -260,7 +265,7 @@ PostgreSQL both from an empty database and from one with V1 applied.
 
 | Version | Owner | Scope |
 |---|---|---|
-| V2 | Karim | Accounts (including BCrypt password hash), wallets, ledger accounts. |
+| V2 | Karim | Accounts (including `accounts.password_hash`), wallets, ledger accounts. |
 | V3 | Alaa | Billers, services, required fields. |
 | V4 | Karim | Top-ups, ledger journals and entries, holds, shared audit, shared idempotency. |
 | V5 | Mariam Azzam | Fee rules and tiers. |
@@ -270,20 +275,20 @@ PostgreSQL both from an empty database and from one with V1 applied.
 | V9 | Alaa | Biller attempts and callback events. |
 | V10 | Mariam Azzam | Notifications. |
 | V11 | Alaa | Settlement files, rows, and discrepancies. |
-| V12 | Mariam ElSayed | Stage B outbox, subject to transport sign-off. |
+| V12 | Mariam ElSayed | Stage B outbox after the in-app baseline. |
 
 The contracts and fixtures come first. K1 delivers V2 before Alaa's V3;
 coordinate Security/JWT dependencies with Mariam Azzam. K1's audited
 verification and block/unblock operations depend on the V4 audit provider.
 
-## Confirm before freezing
+## Agreed decisions
 
-| Choice | Proposed default | Owners to confirm |
+| Topic | Decision | Owners |
 |---|---|---|
 | Quote validity | Configurable five minutes; bind to customer, service, and normalized inputs. Requote on expiry or price change. Recheck service and limits at payment time. | ElSayed, Alaa, Azzam |
-| Daily-limit basis | Cairo calendar day; count bill principal for active holds and completed payments on the original payment day. Exclude released holds and check atomically with reservation. | ElSayed, Karim |
-| Event transport | In-app delivery first, then RabbitMQ with a PostgreSQL outbox. | ElSayed, Azzam |
-| K1 registration phone | Follow the tracked signup story: require a valid Egyptian mobile number and return `409` for duplicate email or phone. The K1 guide proposes an optional phone. | Karim, Azzam |
+| Daily-limit basis | Cairo calendar day (`Africa/Cairo`); count bill principal for active holds and completed payments on the original payment day. Exclude released holds and check atomically with reservation. | ElSayed, Karim |
+| Event transport | In-app delivery after commit first, then RabbitMQ with a PostgreSQL outbox. Record the V12 infrastructure table in the event-evolution ADR before broker wiring. | ElSayed, Azzam |
+| K1 registration phone | Public signup requires a valid Egyptian mobile number. Duplicate email or phone returns `409`. | Karim, Azzam |
 
-Each provider and its consumers should confirm names, fixture shapes, and the
-public package for the shared audit and replay ports before implementation.
+Record the audit and replay package names here when publishing the shared Java
+ports and their fixtures.

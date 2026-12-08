@@ -1,8 +1,7 @@
 # PayLink ER Diagram Notes
 
-The **approved current target design has 24 tables**. It supersedes the original
-28-table proposal and is not an implemented database schema. The baseline Flyway
-migration is still empty; this task adds no migrations or application code.
+The **approved target design has 24 business tables**. It supersedes the original
+28-table proposal and describes the planned schema. Flyway V1 is an empty baseline.
 
 ## Reading order and shared definitions
 
@@ -27,8 +26,8 @@ only and must not be counted as part of the current design.
 
 - PlantUML Information Engineering notation uses crow's-foot cardinalities.
 - `*` marks a required (`NOT NULL`) attribute. `PK`, `FK` and `UQ` mark keys.
-- Solid relationships represent intended physical foreign keys in the Phase 1
-  modular monolith. Dotted relationships and `logical reference` attributes are
+- Solid relationships represent intended physical foreign keys in the modular
+  monolith. Dotted relationships and `logical reference` attributes are
   application-resolved, not foreign keys. `config reference` resolves a resource
   or external configuration key, not another database table.
 - Tables marked `external` in a module view show only selected attributes. They
@@ -82,11 +81,27 @@ or top-ups merely to reduce the table count.
 The accepted decomposition and ownership decision is recorded in
 [`ADR 0001`](../../adr/0001-database-table-consolidation.md).
 
+## Phase 2 migration order
+
+Follow the [migration handoff](../../phase-2/contracts.md#migration-handoff).
+V2 creates accounts, wallets and ledger accounts before V3 creates the catalog.
+In V4, create both top-up and journal tables before adding their reciprocal
+foreign keys. V8 attaches deferred cross-module foreign keys after V7 creates
+payments, including the links between payments and journals. Verify the migration
+chain on PostgreSQL from an empty database and from the tagged V1 schema.
+
+V12 adds the Stage B outbox. It is an infrastructure table outside this
+24-table business design; record it in the event-evolution ADR.
+
 ## Accounts and payment ownership
 
 - `accounts.account_type` identifies one primary role: `CUSTOMER`, `AGENT`,
   `ADMIN` or `SUPPORT`. Verification levels are `BASIC` and `VERIFIED`; wallet
   eligibility and payment permissions must be checked through public ports.
+- All roles sign in with email and password. In V2, store a normalized, unique
+  email and save only the BCrypt hash in `accounts.password_hash`. Public signup
+  requires a valid Egyptian mobile number. JWT signing keys and provisioned
+  staff and agent credentials come from local configuration.
 - Customer and agent accounts own one EGP wallet each. Staff need not have one.
   Create the wallet and its available/held ledger accounts atomically.
 - An account's persistent status is `ACTIVE` or `DISABLED`. Blocking is a
@@ -105,12 +120,11 @@ The accepted decomposition and ownership decision is recorded in
   event preserves the previous block details, actor, time and reason. Apply block
   changes and their audit event in the same transaction; never delete history.
 - Payments and inquiries distinguish the customer from the initiating account.
-  `funding_wallet_id` separately identifies the wallet actually charged. This
-  supports an explicit funding decision without assuming that the agent's
-  commission wallet must also fund the customer's payment.
+  `funding_wallet_id` identifies the customer's wallet for both customer and
+  agent-assisted payments. The agent's wallet receives any earned commission.
 - When a payment references an inquiry, its customer, service and validated
-  inputs must agree with that inquiry. Quote expiry and whether to honor or
-  recalculate a quote must be decided before implementing the payment API.
+  inputs must agree with that inquiry. An expired quote or changed price requires
+  a fresh quote. The configurable default validity is five minutes.
 
 ## Ledger and wallet correctness
 
@@ -141,8 +155,9 @@ operational metadata; do not add their amounts to a ledger-derived held balance.
 - The hold's journal must be the payment's hold operation. Its optional
   resolution journal must be that same payment's capture or release operation.
   The hold wallet and amount must match the payment funding wallet and total.
-- A completed top-up links to its top-up journal. Cash top-ups do not implicitly
-  debit an agent wallet: their detailed funding/clearing flow remains undecided.
+- A completed top-up links to its top-up journal. For agent cash, debit system
+  `TOPUP_CLEARING`, credit the customer's `WALLET_AVAILABLE` ledger account, and
+  record the agent as the initiator.
 - On completion of an agent-assisted payment, `payments` stores the commission
   beneficiary, applied fractional rate and rounded amount. They are not derived
   from a later fee configuration or the account's current role.
@@ -163,11 +178,10 @@ exactly two wallet ledger accounts or nonnegative available balances. Enforce
 these with transactional domain logic and, where appropriate, deferred database
 constraints/triggers. Journal entries and their audit events must commit together.
 
-For simultaneous payments, serialize spending on the funding wallet before
-reading its ledger-derived available balance and posting the hold. A pessimistic
-wallet lock or an optimistic version update with full transaction retry can be
-used. Daily-limit checks must also be serialized for the affected customer;
-locking only an agent funding wallet is not sufficient for customer limits.
+Payment admission locks the customer before the funding wallet. Read the
+ledger-derived available balance after locking the wallet and check the daily
+limit in the same transaction as reservation. Resolution locks the payment
+before locking the wallets it touches in a consistent ID order.
 
 ## Payment lifecycle and asynchronous safety
 
@@ -241,9 +255,14 @@ is never automatically refunded because retries are exhausted. There is no
 - A tier covers `(lower_bound, upper_bound]`. For the configured internet rule,
   the first tier ends at 200.00 and the second starts above 200.00. A null upper
   bound is unbounded. Validate that tiers cover the permitted service amounts.
-- Apply both service restrictions and the applicable account policy. Daily and
-  velocity usage is derived from payment records; no mutable `spent_today`
-  field is introduced.
+- Apply both service restrictions and the applicable account policy. Derive
+  daily and velocity usage from payment records. For the daily limit, use the
+  original payment day in `Africa/Cairo` and count principal for active holds
+  and completed payments. Exclude released holds.
+- Import one final, complete UTF-8 settlement CSV per biller and date, as
+  defined in [decision 9](../../requirements/open-questions.md). Only a valid
+  file covering the payment can establish absence as failure. Missing, empty,
+  or invalid files leave `Unknown` payments held.
 - Settlement-file processing metadata serves as the comparison/report context;
   a separate reconciliation-run or materialized daily-report table is not needed
   for this scope. Daily payment/fee/commission totals can be derived from records
@@ -337,24 +356,20 @@ section preserves them as a backlog, not an instruction to implement them now.
 |---|---|---|
 | Completed-payment refunds (FR-27, Could) | `refund_requests` and a separate refund workflow linked to the original payment and refund journals | Eligibility, approval, biller reversal, refund period and agent commission treatment; keep the original payment lifecycle final |
 | NetCo outbound batch tracking | Batch-export metadata and batch-item membership tables | Whether NetCo is in scope; CSV contract, export schedule, result correlation and duplicate handling; settlement import tables already cover reconciliation input |
-| Reliable Phase 2 event delivery | Transactional outbox and, if needed, consumer deduplication/inbox records | Event ownership, payloads, broker choice and retry/deduplication guarantees for Notifications and Reconciliation |
-| Authentication and detailed verification storage | Credentials, sessions/tokens or verification evidence only if the chosen flow needs them | JWT/session/OAuth2 choice, agent authentication and verification process; do not store raw passwords or unnecessary personal documents |
+| Persistent sessions or detailed verification evidence | Session or verification records if a later flow requires them | Session lifecycle or verification evidence policy; the current flow uses JWT access tokens and mock verification |
 
-Other unresolved requirements remain in
-[`open-questions.md`](../../requirements/open-questions.md). In particular, funding
-source for agent-assisted payments, top-up clearing, inquiry quote validity,
-daily-limit basis/statuses/timezone, velocity counting scope, push infrastructure
-and settlement-file format must be agreed before implementation. The table
-design preserves the necessary references without treating these as settled.
+See the [recorded decisions](../../requirements/open-questions.md) and the
+[Phase 2 contracts](../../phase-2/contracts.md) for the agreed business rules
+and integration choices.
 
 ## Module boundaries and rendering
 
 Physical foreign keys provide integrity; they do **not** authorize a module to
 query another module's repositories or tables. Business operations communicate
-through public ports. If Notifications or Reconciliation becomes a separate
-service in Phase 2, its cross-service foreign keys become logical references and
-its local data is maintained through events/APIs; this evolution is not performed
-by the ER task.
+through public ports. Phase 2 keeps the modular monolith as Notifications and
+Reconciliation move to broker-based event delivery. If either module becomes a
+separate service in a later phase, its cross-service foreign keys become logical
+references and its local data is maintained through events and APIs.
 
 Table ownership follows the inventory. Fees calculates fees and commission;
 Payment Processing owns the applied payment/commission snapshots; Accounts &
