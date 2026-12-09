@@ -18,6 +18,10 @@ spring:
   flyway:
     enabled: true
 
+paylink:
+  fees:
+    commission-rate: "0.40"
+
 management:
   endpoints:
     web:

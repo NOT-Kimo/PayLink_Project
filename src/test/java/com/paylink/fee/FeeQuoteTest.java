@@ -6,8 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.paylink.fee.api.FeeQuote;
 import com.paylink.fee.api.FeeQuotePort;
+import com.paylink.fee.domain.FeeRule;
+import com.paylink.fee.domain.FeeRuleSource;
+import com.paylink.fee.domain.FeeStrategy;
+import com.paylink.fee.infrastructure.FeePricingConfiguration;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,8 +23,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 
@@ -34,8 +42,49 @@ class FeeQuoteTest {
   private static final Instant BEFORE_PROMO = PROMO_START.minusSeconds(1);
 
   @TestConfiguration(proxyBeanMethods = false)
-  @ComponentScan("com.paylink.fee.domain")
-  static class PricingFixture {}
+  @ImportAutoConfiguration(FeePricingConfiguration.class)
+  static class PricingFixture {
+    @Bean
+    FeeRuleSource ruleSource() {
+      var fixed = new FeeStrategy.Fixed(new BigDecimal("2.50"));
+      var mobile = new FeeStrategy.Percentage(new BigDecimal("0.015"), new BigDecimal("1.00"));
+      BigDecimal boundary = new BigDecimal("200.00");
+      var internet =
+          new FeeStrategy.Tiered(
+              List.of(
+                  new FeeStrategy.Tier(BigDecimal.ZERO, boundary, new BigDecimal("2.00")),
+                  new FeeStrategy.Tier(boundary, null, new BigDecimal("4.00"))));
+      Map<UUID, List<FeeRule>> byService =
+          Map.of(
+              ELECTRICITY.id(),
+                  List.of(
+                      new FeeRule(ELECTRICITY.feeRuleId(), fixed, true, BEFORE_PROMO, null),
+                      new FeeRule(new UUID(0, 15), fixed, false, Instant.EPOCH, null),
+                      new FeeRule(new UUID(0, 16), fixed, true, Instant.EPOCH, BEFORE_PROMO)),
+              WATER.id(), List.of(ordinary(WATER, fixed)),
+              MOBILE.id(), List.of(ordinary(MOBILE, mobile)),
+              INTERNET.id(), List.of(ordinary(INTERNET, internet)));
+      Map<String, List<FeeRule>> byBiller =
+          Map.of(
+              ELECTRICITY.billerCode(),
+              List.of(
+                  new FeeRule(
+                      ELECTRICITY_PROMOTION,
+                      new FeeStrategy.Promotion(),
+                      true,
+                      PROMO_START,
+                      PROMO_END)));
+      return (serviceId, billerCode, pricedAt) -> {
+        var candidates = new ArrayList<>(byService.getOrDefault(serviceId, List.of()));
+        candidates.addAll(byBiller.getOrDefault(billerCode, List.of()));
+        return candidates;
+      };
+    }
+
+    private static FeeRule ordinary(Service service, FeeStrategy strategy) {
+      return new FeeRule(service.feeRuleId(), strategy, true, Instant.EPOCH, null);
+    }
+  }
 
   private record Service(String billerCode, UUID id, UUID feeRuleId) {
     Service(String billerCode, long serviceId, long ruleId) {
@@ -64,6 +113,13 @@ class FeeQuoteTest {
     assertAmounts(quote, "2.50", "352.50");
     assertEquals(Optional.empty(), quote.promotionRuleId());
     assertAgentEstimate(quote, "1.00");
+  }
+
+  @Test
+  void agentCommissionUsesTheRoundedServiceFee() {
+    FeeQuote quote = quote(MOBILE, "67.55", true, BEFORE_PROMO);
+    assertAmounts(quote, "1.01", "68.56");
+    assertAgentEstimate(quote, "0.40");
   }
 
   @ParameterizedTest
