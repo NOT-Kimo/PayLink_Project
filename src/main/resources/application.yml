@@ -18,6 +18,10 @@ spring:
   flyway:
     enabled: true
 
+paylink:
+  registration:
+    minimum-password-length: 8
+
 management:
   endpoints:
     web:
