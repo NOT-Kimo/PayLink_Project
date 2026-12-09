@@ -2,10 +2,15 @@ package com.paylink.biller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -13,6 +18,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.paylink.biller.api.CatalogPort;
+import com.paylink.biller.api.CatalogResolution.Status;
+import com.paylink.biller.domain.CatalogAudit;
+import com.paylink.biller.domain.CatalogException;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.flywaydb.core.Flyway;
@@ -21,11 +31,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -53,6 +66,8 @@ class CatalogApiTest {
 
   @Autowired private WebApplicationContext context;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private CatalogPort catalog;
+  @MockitoBean private CatalogAudit audit;
   private MockMvc mvc;
 
   @DynamicPropertySource
@@ -76,6 +91,7 @@ class CatalogApiTest {
     mvc.perform(get(SERVICES, "ELECTROCO").with(CUSTOMER))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0].code").value("ELECTRICITY"))
+        .andExpect(jsonPath("$[0].currency").value("EGP"))
         .andExpect(jsonPath("$[0].minAmount").value("5.00"))
         .andExpect(jsonPath("$[0].maxAmount").value("10000.00"))
         .andExpect(jsonPath("$[0].fields[0].fieldCode").value("meter_number"))
@@ -119,6 +135,11 @@ class CatalogApiTest {
         .andExpect(jsonPath("$[0].maxAmount").value("600.00"))
         .andExpect(jsonPath("$[0].fields[0].fieldCode").value("account_number"));
 
+    var inputs = Map.of("account_number", "1234567890");
+    var resolved = catalog.resolveActive(biller, service, inputs);
+    assertThat(resolved.status()).isEqualTo(Status.RESOLVED);
+    UUID serviceId = resolved.service().orElseThrow().serviceId();
+
     mvc.perform(
             patch(ADMIN_SERVICE, biller, service)
                 .with(ADMIN)
@@ -132,6 +153,8 @@ class CatalogApiTest {
     mvc.perform(get(SERVICES, biller).with(CUSTOMER))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$").isEmpty());
+    assertThat(catalog.resolveActive(biller, service, inputs).status()).isEqualTo(Status.INACTIVE);
+    assertThat(catalog.findService(serviceId)).isEqualTo(resolved.service());
 
     mvc.perform(
             patch(ADMIN_BILLER, biller)
@@ -148,6 +171,97 @@ class CatalogApiTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[*].code", not(hasItem(biller))));
     mvc.perform(get(SERVICES, biller).with(AGENT)).andExpect(status().isNotFound());
+  }
+
+  @Test
+  void catalogPortNormalizesInputAndRejectsInvalidOrUnknownServices() {
+    var inputs = Map.of("phone_number", " 01000000001 ", "topup_amount", "50.125");
+    var resolved = catalog.resolveActive(" topupnet ", "topup", inputs);
+    assertThat(resolved.status()).isEqualTo(Status.RESOLVED);
+    assertThat(resolved.normalizedInputs())
+        .isEqualTo(Map.of("phone_number", "01000000001", "topup_amount", "50.13"));
+    assertThat(resolved.service().orElseThrow().serviceId()).isEqualTo(new UUID(0, 3));
+
+    assertThat(catalog.resolveActive("TOPUPNET", "OTHER", inputs).status())
+        .isEqualTo(Status.NOT_FOUND);
+    assertThat(catalog.resolveActive("TOPUPNET", "TOPUP", Map.of()).status())
+        .isEqualTo(Status.INVALID_INPUT);
+    assertThat(
+            catalog
+                .resolveActive(
+                    "TOPUPNET", "TOPUP", Map.of("phone_number", "01234", "topup_amount", "50.00"))
+                .status())
+        .isEqualTo(Status.INVALID_INPUT);
+    assertThat(
+            catalog
+                .resolveActive(
+                    "TOPUPNET",
+                    "TOPUP",
+                    Map.of("phone_number", "01000000001", "topup_amount", "4.99"))
+                .status())
+        .isEqualTo(Status.INVALID_INPUT);
+    assertThat(
+            catalog
+                .resolveActive(
+                    "ELECTROCO", "ELECTRICITY", Map.of("meter_number", "1000000001", "extra", "x"))
+                .status())
+        .isEqualTo(Status.INVALID_INPUT);
+  }
+
+  @Test
+  void serviceFieldReplacementChangesTheRulesAndIncludesBothVersionsInTheAudit() throws Exception {
+    String biller = "FIELDS_TEST";
+    String service = "FIELDS_SERVICE";
+    mvc.perform(createBiller(biller).with(ADMIN)).andExpect(status().isCreated());
+    mvc.perform(createService(biller, service).with(ADMIN)).andExpect(status().isCreated());
+
+    mvc.perform(
+            patch(ADMIN_SERVICE, biller, service)
+                .with(ADMIN)
+                .contentType(APPLICATION_JSON)
+                .header("X-Correlation-Id", "test-field-update")
+                .content(
+                    """
+                    {"reason":"Accept six-digit accounts instead",
+                     "fields":[{"fieldCode":"account_number","label":"Six-digit account",
+                                 "dataType":"STRING","required":true,
+                                 "validationPattern":"^[0-9]{6}$"}]}
+                    """))
+        .andExpect(status().isOk());
+    mvc.perform(get(SERVICES, biller).with(AGENT))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].fields[*].label", contains("Six-digit account")));
+    assertThat(catalog.resolveActive(biller, service, Map.of("account_number", "123456")).status())
+        .isEqualTo(Status.RESOLVED);
+    assertThat(
+            catalog.resolveActive(biller, service, Map.of("account_number", "1234567890")).status())
+        .isEqualTo(Status.INVALID_INPUT);
+
+    var changes = ArgumentCaptor.forClass(CatalogAudit.Change.class);
+    verify(audit, times(3)).append(changes.capture());
+    var edit = changes.getAllValues().getLast();
+    assertThat(edit.actor())
+        .isEqualTo(
+            new CatalogAudit.Actor(
+                new UUID(0, 301), "Accept six-digit accounts instead", "test-field-update"));
+    assertThat(edit.action()).isEqualTo(CatalogAudit.Action.SERVICE_UPDATED);
+    assertThat(edit.before()).isEqualTo(changes.getAllValues().get(1).after());
+    assertThat(edit.after()).isNotEqualTo(edit.before());
+  }
+
+  @Test
+  void auditFailureRollsBackTheCatalogChange() throws Exception {
+    doThrow(
+            new CatalogException(
+                CatalogException.Code.CATALOG_AUDIT_UNAVAILABLE, "Synthetic audit failure"))
+        .when(audit)
+        .append(any());
+
+    mvc.perform(createBiller("AUDIT_ROLLBACK").with(ADMIN))
+        .andExpect(status().isServiceUnavailable());
+    mvc.perform(get(BILLERS).with(CUSTOMER))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[*].code", not(hasItem("AUDIT_ROLLBACK"))));
   }
 
   @Test
@@ -172,6 +286,9 @@ class CatalogApiTest {
         """,
         """
         {"currency":"USD"}
+        """,
+        """
+        {"minAmount":5.00}
         """,
         """
         {"fields":[{"fieldCode":"meter_number","label":"Meter number","dataType":"STRING",
@@ -257,6 +374,13 @@ class CatalogApiTest {
                 """,
                 UUID.class))
         .containsExactly(new UUID(0, 1), new UUID(0, 2), new UUID(0, 3));
+    assertThat(
+            jdbc.queryForList(
+                "SELECT DISTINCT currency FROM catalog_upgrade.biller_services", String.class))
+        .containsExactly("EGP");
+    assertThatThrownBy(
+            () -> jdbc.update("UPDATE catalog_upgrade.biller_services SET currency = 'USD'"))
+        .isInstanceOf(DataIntegrityViolationException.class);
   }
 
   private static MockHttpServletRequestBuilder createBiller(String code) {
