@@ -1,1 +1,2 @@
 com.paylink.fee.infrastructure.FeePricingConfiguration
+com.paylink.fee.infrastructure.FeeStoreConfiguration

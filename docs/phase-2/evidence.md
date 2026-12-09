@@ -36,7 +36,40 @@ It uses a fixed clock, synthetic servlet principals and PostgreSQL Testcontainer
 An audit test double captures the actor, reason, correlation ID and before/after fee rule;
 it can also fail an append to exercise rollback. The production audit adapter depends on V4.
 
-First run: the seven cases compiled and failed on missing HTTP routes (all `404`).
-For example, creating a rule expected `201` and received `404`. Run
-`.\mvnw.cmd "-Dtest=FeeAdminApiTest" test -B` to reproduce. Live repricing,
-permissions, validation and audit are acceptance assertions pending implementation.
+At red commit `b87d3c9`, the seven original cases compiled and failed on missing
+routes (`404` instead of, for example, `201` on creation). Run the current tests
+with `.\mvnw.cmd "-Dtest=FeeAdminApiTest" test -B`.
+
+The PostgreSQL tests now exercise all three routes, the V5 seed prices, live
+repricing, tier replacement, adjacent and overlapping promotions, concurrent
+creates, role checks and rollback when audit fails. The V5 script runs both on
+a fresh disposable database and in a separate schema with the real V1 already
+applied. The catalog fixture supplies FK targets; it does not record synthetic
+V2–V4 versions in Flyway history.
+
+On 2026-12-09, `.\mvnw.cmd verify -B` passed **26 tests with no skips**:
+11 admin/database cases, 11 pricing cases and 4 startup/smoke tests. Two
+concurrent creates for the same scope returned one `201` and one `409`, with
+one audit append. The OpenAPI check found all three operations and their write
+schemas. A repeat migration after the V1 upgrade applied zero changes.
+
+### Integration handoff before the Z1 PR
+
+- **Catalog / V3:** once Alaa publishes the Java port, implement the fee-side [FeeRuleCatalog](../../src/main/java/com/paylink/fee/domain/FeeRuleCatalog.java)
+  using `CatalogPort.findService`. Return the owning biller UUID and canonical code,
+  plus the permitted principal range. Supply the active electricity, water and
+  mobile service UUIDs through `PAYLINK_FEE_ELECTRICITY_SERVICE_ID`,
+  `PAYLINK_FEE_WATER_SERVICE_ID` and `PAYLINK_FEE_MOBILE_SERVICE_ID` for migration.
+- **Accounts / V4:** once Karim publishes the Java port, bind [FeeRuleAudit](../../src/main/java/com/paylink/fee/domain/FeeRuleAudit.java)
+  to the shared `AuditPort.append` in the rule change's transaction. `before`
+  is absent on creation; `after` identifies the subject and saved fields. K1
+  supplies a validated servlet principal named by account UUID and the `ADMIN`
+  role, including current-account restriction checks.
+- **Migration order:** while `main` has only V1, the complete
+  [V5 script](../../src/main/resources/db/fee/V5__fee_rules_tiers.sql) is outside
+  Flyway's default scan. The Z1 test adds `classpath:db/fee` to its locations.
+  Once V4 lands, move the unchanged script to
+  `src/main/resources/db/migration/V5__fee_rules_tiers.sql`, switch the integration
+  fixture to the shared providers and verify both a fresh install and upgrade
+  against the actual V2–V4 migrations before merge. No shared audit persistence
+  or JWT integration result is claimed by the isolated fee tests.

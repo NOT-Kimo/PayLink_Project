@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
@@ -17,6 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.paylink.fee.api.FeeQuote;
 import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fee.domain.FeeRuleAudit;
+import com.paylink.fee.domain.FeeRuleCatalog;
 import com.paylink.fee.domain.FeeStrategy;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -24,7 +27,15 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.callback.BaseCallback;
+import org.flywaydb.core.api.callback.Context;
+import org.flywaydb.core.api.callback.Event;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -36,10 +47,12 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -54,7 +67,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest
 @Testcontainers
-@Import(FeeAdminApiTest.TimeFixture.class)
+@Import(FeeAdminApiTest.Dependencies.class)
 class FeeAdminApiTest {
   private static final String RULES = "/api/v1/admin/fee-rules";
   private static final Instant NOW = Instant.parse("2026-12-10T12:00:00Z");
@@ -71,10 +84,58 @@ class FeeAdminApiTest {
     properties.add("spring.datasource.url", postgres::getJdbcUrl);
     properties.add("spring.datasource.username", postgres::getUsername);
     properties.add("spring.datasource.password", postgres::getPassword);
+    properties.add("spring.flyway.locations", () -> "classpath:db/migration,classpath:db/fee");
+    properties.add(
+        "spring.flyway.placeholders.feeElectricityServiceId", () -> new UUID(0, 1).toString());
+    properties.add("spring.flyway.placeholders.feeWaterServiceId", () -> new UUID(0, 2).toString());
+    properties.add(
+        "spring.flyway.placeholders.feeMobileServiceId", () -> new UUID(0, 3).toString());
   }
 
   @TestConfiguration(proxyBeanMethods = false)
-  static class TimeFixture {
+  static class Dependencies {
+    @Bean
+    BaseCallback catalogFixture() {
+      return new BaseCallback() {
+        @Override
+        public boolean supports(Event event, Context context) {
+          return event == Event.BEFORE_EACH_MIGRATE;
+        }
+
+        @Override
+        public void handle(Event event, Context context) {
+          if ("5".equals(context.getMigrationInfo().getVersion().getVersion())) {
+            ScriptUtils.executeSqlScript(
+                context.getConnection(), new ClassPathResource("fee/catalog-fixture.sql"));
+          }
+        }
+      };
+    }
+
+    @Bean
+    FeeRuleAudit testAudit() {
+      return mock(FeeRuleAudit.class);
+    }
+
+    @Bean
+    FeeRuleCatalog testCatalog(JdbcClient jdbc) {
+      return id ->
+          jdbc.sql(
+                  """
+          SELECT b.id, b.code, s.min_amount, s.max_amount FROM biller_services s
+          JOIN billers b ON b.id = s.biller_id WHERE s.id = :id
+          """)
+              .param("id", id)
+              .query(
+                  (rs, row) ->
+                      new FeeRuleCatalog.Service(
+                          rs.getObject("id", UUID.class),
+                          rs.getString("code"),
+                          rs.getBigDecimal("min_amount"),
+                          rs.getBigDecimal("max_amount")))
+              .optional();
+    }
+
     @Bean
     @Primary
     Clock feeAdminTestClock() {
@@ -84,12 +145,92 @@ class FeeAdminApiTest {
 
   @Autowired private WebApplicationContext context;
   @Autowired private ObjectMapper json;
-  @MockitoBean private FeeRuleAudit audit;
+  @Autowired private FeeRuleAudit audit;
+  @Autowired private Flyway flyway;
   private MockMvc mvc;
 
   @BeforeEach
   void setUp() {
+    reset(audit);
     mvc = MockMvcBuilders.webAppContextSetup(context).build();
+  }
+
+  @Test
+  void openApiDescribesAllThreeAdminOperations() throws Exception {
+    JsonNode document = read(get("/v3/api-docs"), 200);
+    JsonNode paths = document.required("paths");
+    var list = paths.required(RULES).required("get");
+    var create = paths.required(RULES).required("post");
+    var edit = paths.required(RULES + "/{ruleId}").required("patch");
+    assertThat(list.required("responses").has("200")).isTrue();
+    assertThat(create.required("responses").has("201")).isTrue();
+    assertThat(edit.required("responses").has("200")).isTrue();
+    for (JsonNode write : List.of(create, edit)) {
+      String ref =
+          write.requiredAt("/requestBody/content/application~1json/schema/$ref").asString();
+      assertThat(document.requiredAt(ref.substring(1)).required("properties").propertyNames())
+          .contains("type", "serviceId", "billerId", "amount", "tiers", "reason");
+      assertThat(write.required("responses").propertyNames())
+          .contains("400", "401", "403", "404", "409");
+    }
+  }
+
+  @Test
+  void seededServicesUseTheCatalogIdsAndConfiguredPrices() {
+    FeeQuotePort pricing = context.getBean(FeeQuotePort.class);
+    var electricity =
+        pricing.quote(new UUID(0, 1), "ELECTROCO", new BigDecimal("350.00"), true, NOW);
+    var water = pricing.quote(new UUID(0, 2), "AQUACO", new BigDecimal("350.00"), false, NOW);
+    var mobile = pricing.quote(new UUID(0, 3), "TOPUPNET", new BigDecimal("100.34"), false, NOW);
+    assertEquals(new BigDecimal("352.50"), electricity.total());
+    assertEquals(new BigDecimal("1.00"), electricity.agentCommission().orElseThrow().amount());
+    assertEquals(new BigDecimal("2.50"), water.fee());
+    assertEquals(new BigDecimal("1.51"), mobile.fee());
+    flyway.validate();
+  }
+
+  @Test
+  void upgradesAnExistingV1AndDoesNotReseedOnRestart() {
+    var config = flyway.getConfiguration();
+    String schema = "z1_upgrade";
+    var baseline =
+        Flyway.configure()
+            .dataSource(config.getDataSource())
+            .schemas(schema)
+            .locations("classpath:db/migration")
+            .target("1")
+            .load();
+    assertEquals(1, baseline.migrate().migrationsExecuted);
+    var upgraded =
+        Flyway.configure()
+            .dataSource(config.getDataSource())
+            .schemas(schema)
+            .locations(config.getLocations())
+            .placeholders(config.getPlaceholders())
+            .callbacks(config.getCallbacks())
+            .load();
+    assertEquals(1, upgraded.migrate().migrationsExecuted);
+    assertEquals("5", upgraded.info().current().getVersion().getVersion());
+    upgraded.validate();
+    assertEquals(0, upgraded.migrate().migrationsExecuted);
+  }
+
+  @Test
+  void concurrentOverlappingCreatesSaveAndAuditOnlyOneRule() throws Exception {
+    var start = new CyclicBarrier(2);
+    String input = fixedRule(new UUID(0, 105));
+    Callable<Integer> create =
+        () -> {
+          start.await(10, TimeUnit.SECONDS);
+          return mvc.perform(postRule(input).with(ADMIN)).andReturn().getResponse().getStatus();
+        };
+    try (var workers = Executors.newFixedThreadPool(2)) {
+      var first = workers.submit(create);
+      var second = workers.submit(create);
+      assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder(201, 409);
+    }
+    verify(audit).append(any());
   }
 
   @Test
@@ -110,6 +251,13 @@ class FeeAdminApiTest {
     mvc.perform(edit(id, "-1.00", "Invalid fee").with(ADMIN))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    mvc.perform(
+            patch(RULES + "/{id}", id)
+                .contentType(APPLICATION_JSON)
+                .content("{\"rate\":\"0.015\",\"reason\":\"Invalid fixed-rule parameter\"}")
+                .with(ADMIN))
+        .andExpect(status().isBadRequest());
+    mvc.perform(edit(id, "3.25", "Already current").with(ADMIN)).andExpect(status().isOk());
     mvc.perform(edit(id, "1.00", "Customer change").with(CUSTOMER))
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("FORBIDDEN"));
@@ -164,21 +312,49 @@ class FeeAdminApiTest {
     assertThat(listed.findValuesAsString("ruleId"))
         .contains(active.toString(), otherBiller.toString())
         .doesNotContain(expired.toString());
+    UUID serviceId = new UUID(0, 104);
+    UUID ordinary = create(fixedRule(serviceId));
+    FeeQuotePort pricing = context.getBean(FeeQuotePort.class);
+    var during = pricing.quote(serviceId, "PROMOCO", new BigDecimal("350.00"), true, NOW);
+    assertEquals(ordinary, during.feeRuleId());
+    assertEquals(active, during.promotionRuleId().orElseThrow());
+    assertEquals(new BigDecimal("0.00"), during.agentCommission().orElseThrow().amount());
+    assertEquals(
+        new BigDecimal("2.50"),
+        pricing.quote(serviceId, "PROMOCO", new BigDecimal("350.00"), true, after).fee());
   }
 
   @Test
   void rejectsGapsBetweenFeeTiers() throws Exception {
-    String gappedTiers =
+    String tierDefinition =
         """
         {"type":"TIERED","serviceId":"%s","effectiveFrom":"%s","enabled":true,
          "tiers":[{"lowerBound":"0.00","upperBound":"200.00","fee":"2.00"},
-                  {"lowerBound":"201.00","upperBound":null,"fee":"4.00"}],
+                  {"lowerBound":"%s","upperBound":null,"fee":"4.00"}],
          "reason":"Set internet tiers"}
-        """
-            .formatted(new UUID(0, 102), NOW);
-    mvc.perform(postRule(gappedTiers).with(ADMIN))
+        """;
+    UUID serviceId = new UUID(0, 102);
+    mvc.perform(postRule(tierDefinition.formatted(serviceId, NOW, "201.00")).with(ADMIN))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    UUID id = create(tierDefinition.formatted(serviceId, NOW, "200.00"));
+    FeeQuotePort pricing = context.getBean(FeeQuotePort.class);
+    assertEquals(
+        new BigDecimal("2.00"),
+        pricing.quote(serviceId, "DEMOCO", new BigDecimal("200.00"), false, NOW).fee());
+    assertEquals(
+        new BigDecimal("4.00"),
+        pricing.quote(serviceId, "DEMOCO", new BigDecimal("200.01"), false, NOW).fee());
+    mvc.perform(
+            patch(RULES + "/{id}", id)
+                .contentType(APPLICATION_JSON)
+                .content(
+                    """
+        {"tiers":[{"lowerBound":"0.00","upperBound":null,"fee":"3.00"}],"reason":"Replace tiers"}
+        """)
+                .with(ADMIN))
+        .andExpect(status().isOk());
+    assertEquals(new BigDecimal("3.00"), quote(pricing, serviceId).fee());
   }
 
   @ParameterizedTest

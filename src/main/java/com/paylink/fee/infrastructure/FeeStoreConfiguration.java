@@ -1,0 +1,28 @@
+package com.paylink.fee.infrastructure;
+
+import com.paylink.fee.domain.FeeRuleAdministration;
+import com.paylink.fee.domain.FeeRuleAudit;
+import com.paylink.fee.domain.FeeRuleCatalog;
+import com.paylink.fee.domain.FeeRuleStore;
+import jakarta.persistence.EntityManager;
+import java.time.Clock;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.context.annotation.Bean;
+
+@AutoConfiguration(before = FeePricingConfiguration.class)
+@ConditionalOnBean(FeeRuleCatalog.class)
+public class FeeStoreConfiguration {
+  @Bean
+  JpaFeeRuleStore feeRuleStore(EntityManager entityManager, FeeRuleCatalog catalog) {
+    return new JpaFeeRuleStore(entityManager, catalog);
+  }
+
+  @Bean
+  @ConditionalOnBean(FeeRuleAudit.class)
+  FeeRuleAdministration feeRuleAdministration(
+      FeeRuleStore store, FeeRuleCatalog catalog, FeeRuleAudit audit, ObjectProvider<Clock> clock) {
+    return new FeeRuleAdministration(store, catalog, audit, clock.getIfAvailable(Clock::systemUTC));
+  }
+}
