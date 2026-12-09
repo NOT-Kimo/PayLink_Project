@@ -23,7 +23,20 @@ the ten original cases failed with “Payments must be able to obtain a
 FeeQuotePort from the fee module”. The fixture supplies rule data to the
 calculator and exercises the [agreed promotion window](../requirements/open-questions.md).
 
-On 2026-12-09, `.\mvnw.cmd verify -B` passed all 11 pricing cases and the 4
+On 2026-12-09, `.\mvnw.cmd verify -B` for pricing commit `1dacb5c` passed all 11 pricing cases and the 4
 existing application/smoke tests, with no skips. The additional case uses a
 `67.55` mobile principal: the service fee rounds to `1.01` and the 40% agent
 estimate on that rounded fee is `0.40`.
+
+## Z1 — Admin fee rules
+
+[FeeAdminApiTest](../../src/test/java/com/paylink/fee/FeeAdminApiTest.java) specifies
+`GET`/`POST /api/v1/admin/fee-rules` and `PATCH /api/v1/admin/fee-rules/{ruleId}`.
+It uses a fixed clock, synthetic servlet principals and PostgreSQL Testcontainers.
+An audit test double captures the actor, reason, correlation ID and before/after fee rule;
+it can also fail an append to exercise rollback. The production audit adapter depends on V4.
+
+First run: the seven cases compiled and failed on missing HTTP routes (all `404`).
+For example, creating a rule expected `201` and received `404`. Run
+`.\mvnw.cmd "-Dtest=FeeAdminApiTest" test -B` to reproduce. Live repricing,
+permissions, validation and audit are acceptance assertions pending implementation.
