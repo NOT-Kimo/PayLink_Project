@@ -54,10 +54,9 @@ It builds, lints, runs the tests, uploads coverage, builds the Docker image and
 smoke-tests the application plus PostgreSQL with Compose on the hosted runner.
 The temporary CI stack is removed afterwards; this is not Phase 2 deployment.
 
-Once all team contributions and the requirements pack are merged, prepare the
-`phase-1` submission tag and confirm that its CI run passes. Do not tag an
-unfinished snapshot. Tag creation/publication still requires explicit approval
-when performed by an AI agent.
+The [Phase 1 baseline](https://github.com/NOT-Kimo/PayLink_Project/tree/phase-1)
+is tagged `phase-1` at commit `8c5d1d3`. It includes the requirements and design
+packs. Creating or publishing a tag with an AI agent requires explicit approval.
 
 ## Project structure
 
