@@ -57,3 +57,29 @@ Two earlier invocations stopped before JUnit: first `JAVA_HOME` was unset,
 then Spotless flagged formatting in the two new Java files. On the recorded
 run, `JAVA_HOME` pointed to JDK 25.0.2 for that shell, Spotless passed, and
 compilation targeted Java 21. Only `FraudRuleChainTest` ran.
+
+## E2 — Single-payment limits: passing implementation (FR-18)
+
+On 2026-12-10, `feat/payment-limits` ran the same four cases from `b45864c`
+against [ConfiguredFraudRuleChain](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+The rule looks up the customer's policy by verification level and compares the
+bill principal with the tighter of the policy and catalog bounds. The test's
+in-memory VERIFIED policy supplies both effective bounds in these four cases.
+
+| Bill principal (EGP) | Observed decision | Violated limit (EGP) |
+|---:|---|---:|
+| 4.99 | `BELOW_SINGLE_MINIMUM` | 5.00 |
+| 5.00 | `ALLOWED` | — |
+| 10,000.00 | `ALLOWED` | — |
+| 10,000.01 | `ABOVE_SINGLE_MAXIMUM` | 10,000.00 |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **4 passed**, 0 failures,
+  0 errors, 0 skipped. Each case reached the decision assertion.
+- `.\mvnw.cmd verify -B`: **25 tests passed**, including application startup
+  on PostgreSQL 16.16 with V1–V3. Packaging then failed because Maven could
+  not resolve the `repo.maven.apache.org` host to download build dependencies.
+- `.\mvnw.cmd -U verify -B`: the retry ran **25 tests**, with 0 failures,
+  0 errors and 0 skipped, packaged `target/app.jar`, and reported `BUILD SUCCESS`.
+
+The four decisions verify the single-payment rule with a test policy. V6
+database-backed policies and payment admission were not exercised by those cases.
