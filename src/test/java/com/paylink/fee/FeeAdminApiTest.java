@@ -32,10 +32,9 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.callback.BaseCallback;
-import org.flywaydb.core.api.callback.Context;
-import org.flywaydb.core.api.callback.Event;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -50,7 +49,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -71,6 +70,9 @@ import tools.jackson.databind.ObjectMapper;
 class FeeAdminApiTest {
   private static final String RULES = "/api/v1/admin/fee-rules";
   private static final Instant NOW = Instant.parse("2026-12-10T12:00:00Z");
+  private static final UUID ELECTRICITY_SERVICE_ID = new UUID(0, 1);
+  private static final UUID WATER_SERVICE_ID = new UUID(0, 2);
+  private static final UUID MOBILE_SERVICE_ID = new UUID(0, 3);
   private static final UUID SERVICE_ID = new UUID(0, 101);
   private static final UUID BILLER_ID = new UUID(0, 201);
   private static final UUID ADMIN_ID = new UUID(0, 301);
@@ -86,32 +88,13 @@ class FeeAdminApiTest {
     properties.add("spring.datasource.password", postgres::getPassword);
     properties.add("spring.flyway.locations", () -> "classpath:db/migration,classpath:db/fee");
     properties.add(
-        "spring.flyway.placeholders.feeElectricityServiceId", () -> new UUID(0, 1).toString());
-    properties.add("spring.flyway.placeholders.feeWaterServiceId", () -> new UUID(0, 2).toString());
-    properties.add(
-        "spring.flyway.placeholders.feeMobileServiceId", () -> new UUID(0, 3).toString());
+        "spring.flyway.placeholders.feeElectricityServiceId", ELECTRICITY_SERVICE_ID::toString);
+    properties.add("spring.flyway.placeholders.feeWaterServiceId", WATER_SERVICE_ID::toString);
+    properties.add("spring.flyway.placeholders.feeMobileServiceId", MOBILE_SERVICE_ID::toString);
   }
 
   @TestConfiguration(proxyBeanMethods = false)
   static class Dependencies {
-    @Bean
-    BaseCallback catalogFixture() {
-      return new BaseCallback() {
-        @Override
-        public boolean supports(Event event, Context context) {
-          return event == Event.BEFORE_EACH_MIGRATE;
-        }
-
-        @Override
-        public void handle(Event event, Context context) {
-          if ("5".equals(context.getMigrationInfo().getVersion().getVersion())) {
-            ScriptUtils.executeSqlScript(
-                context.getConnection(), new ClassPathResource("fee/catalog-fixture.sql"));
-          }
-        }
-      };
-    }
-
     @Bean
     FeeRuleAudit testAudit() {
       return mock(FeeRuleAudit.class);
@@ -149,6 +132,12 @@ class FeeAdminApiTest {
   @Autowired private Flyway flyway;
   private MockMvc mvc;
 
+  @BeforeAll
+  static void insertCatalogScenarios(@Autowired DataSource dataSource) {
+    new ResourceDatabasePopulator(new ClassPathResource("fee/catalog-fixture.sql"))
+        .execute(dataSource);
+  }
+
   @BeforeEach
   void setUp() {
     reset(audit);
@@ -179,9 +168,9 @@ class FeeAdminApiTest {
   void seededServicesUseTheCatalogIdsAndConfiguredPrices() {
     FeeQuotePort pricing = context.getBean(FeeQuotePort.class);
     var electricity =
-        pricing.quote(new UUID(0, 1), "ELECTROCO", new BigDecimal("350.00"), true, NOW);
-    var water = pricing.quote(new UUID(0, 2), "AQUACO", new BigDecimal("350.00"), false, NOW);
-    var mobile = pricing.quote(new UUID(0, 3), "TOPUPNET", new BigDecimal("100.34"), false, NOW);
+        pricing.quote(ELECTRICITY_SERVICE_ID, "ELECTROCO", new BigDecimal("350.00"), true, NOW);
+    var water = pricing.quote(WATER_SERVICE_ID, "AQUACO", new BigDecimal("350.00"), false, NOW);
+    var mobile = pricing.quote(MOBILE_SERVICE_ID, "TOPUPNET", new BigDecimal("100.34"), false, NOW);
     assertEquals(new BigDecimal("352.50"), electricity.total());
     assertEquals(new BigDecimal("1.00"), electricity.agentCommission().orElseThrow().amount());
     assertEquals(new BigDecimal("2.50"), water.fee());
@@ -207,10 +196,10 @@ class FeeAdminApiTest {
             .schemas(schema)
             .locations(config.getLocations())
             .placeholders(config.getPlaceholders())
-            .callbacks(config.getCallbacks())
             .load();
-    assertEquals(1, upgraded.migrate().migrationsExecuted);
-    assertEquals("5", upgraded.info().current().getVersion().getVersion());
+    assertThat(upgraded.migrate().migrations)
+        .extracting(migration -> migration.version)
+        .containsExactly("2", "3", "5");
     upgraded.validate();
     assertEquals(0, upgraded.migrate().migrationsExecuted);
   }

@@ -25,6 +25,8 @@ spring:
 paylink:
   fees:
     commission-rate: "0.40"
+  registration:
+    minimum-password-length: 8
 
 management:
   endpoints:
