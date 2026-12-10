@@ -19,7 +19,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.paylink.fee.api.FeeQuote;
 import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fee.domain.FeeRuleAudit;
-import com.paylink.fee.domain.FeeRuleCatalog;
 import com.paylink.fee.domain.FeeStrategy;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -48,7 +47,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -64,7 +62,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest
+@SpringBootTest(properties = "paylink.fees.persistence-enabled=true")
 @Testcontainers
 @Import(FeeAdminApiTest.Dependencies.class)
 class FeeAdminApiTest {
@@ -98,25 +96,6 @@ class FeeAdminApiTest {
     @Bean
     FeeRuleAudit testAudit() {
       return mock(FeeRuleAudit.class);
-    }
-
-    @Bean
-    FeeRuleCatalog testCatalog(JdbcClient jdbc) {
-      return id ->
-          jdbc.sql(
-                  """
-          SELECT b.id, b.code, s.min_amount, s.max_amount FROM biller_services s
-          JOIN billers b ON b.id = s.biller_id WHERE s.id = :id
-          """)
-              .param("id", id)
-              .query(
-                  (rs, row) ->
-                      new FeeRuleCatalog.Service(
-                          rs.getObject("id", UUID.class),
-                          rs.getString("code"),
-                          rs.getBigDecimal("min_amount"),
-                          rs.getBigDecimal("max_amount")))
-              .optional();
     }
 
     @Bean
@@ -314,19 +293,33 @@ class FeeAdminApiTest {
   }
 
   @Test
-  void rejectsGapsBetweenFeeTiers() throws Exception {
+  void feeTiersMustBeContiguousAndCoverTheCatalogServiceBounds() throws Exception {
     String tierDefinition =
         """
         {"type":"TIERED","serviceId":"%s","effectiveFrom":"%s","enabled":true,
-         "tiers":[{"lowerBound":"0.00","upperBound":"200.00","fee":"2.00"},
-                  {"lowerBound":"%s","upperBound":null,"fee":"4.00"}],
+         "tiers":[{"lowerBound":"%s","upperBound":"200.00","fee":"2.00"},
+                  {"lowerBound":"%s","upperBound":"%s","fee":"4.00"}],
          "reason":"Set internet tiers"}
         """;
     UUID serviceId = new UUID(0, 102);
-    mvc.perform(postRule(tierDefinition.formatted(serviceId, NOW, "201.00")).with(ADMIN))
+    mvc.perform(
+            postRule(tierDefinition.formatted(serviceId, NOW, "24.99", "201.00", "400.00"))
+                .with(ADMIN))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
-    UUID id = create(tierDefinition.formatted(serviceId, NOW, "200.00"));
+    mvc.perform(
+            postRule(tierDefinition.formatted(serviceId, NOW, "25.00", "200.00", "400.00"))
+                .with(ADMIN))
+        .andExpect(status().isBadRequest())
+        .andExpect(
+            jsonPath("$.message").value("Fee tiers must cover the permitted service amounts"));
+    mvc.perform(
+            postRule(tierDefinition.formatted(serviceId, NOW, "24.99", "200.00", "399.99"))
+                .with(ADMIN))
+        .andExpect(status().isBadRequest())
+        .andExpect(
+            jsonPath("$.message").value("Fee tiers must cover the permitted service amounts"));
+    UUID id = create(tierDefinition.formatted(serviceId, NOW, "24.99", "200.00", "400.00"));
     FeeQuotePort pricing = context.getBean(FeeQuotePort.class);
     assertEquals(
         new BigDecimal("2.00"),
