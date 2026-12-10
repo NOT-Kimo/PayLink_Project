@@ -61,11 +61,12 @@ with `.\mvnw.cmd "-Dtest=FeeAdminApiTest" test -B`.
 
 The PostgreSQL tests now exercise all three routes, the V5 seed prices, live
 repricing, tier replacement, adjacent and overlapping promotions, concurrent
-creates, role checks and rollback when audit fails. Since the V3 sync, Flyway
-supplies the electricity, water and mobile service IDs from the real Catalog
-schema. The test SQL inserts only the additional billers and services for the
-admin scenarios after Flyway completes. The separate V1 upgrade applies V2,
-V3 and the test-enabled V5, without synthetic migration versions or extra data.
+creates, role checks and rollback when audit fails. Since the V3 sync, the fee
+test points V5's placeholders at the electricity, water and mobile IDs seeded
+by the real Catalog migration. The test SQL inserts only the additional billers
+and services for the admin scenarios after Flyway completes. The separate V1
+upgrade applies V2, V3 and the test-enabled V5, without synthetic migration
+versions or extra data.
 
 On 2026-12-09, `.\mvnw.cmd verify -B` passed **26 tests with no skips**:
 11 admin/database cases, 11 pricing cases and 4 startup/smoke tests, using
@@ -74,23 +75,39 @@ concurrent creates for the same scope returned one `201` and one `409`, with
 one audit append. The OpenAPI check found all three operations and their write
 schemas. A repeat migration after the V1 upgrade applied zero changes.
 
-### Integration handoff before the Z1 PR
+### Catalog integration
 
-- **Catalog / V3:** once Alaa publishes the Java port, implement the fee-side [FeeRuleCatalog](../../src/main/java/com/paylink/fee/domain/FeeRuleCatalog.java)
-  using `CatalogPort.findService`. Return the owning biller UUID and canonical code,
-  plus the permitted principal range. Supply the active electricity, water and
-  mobile service UUIDs through `PAYLINK_FEE_ELECTRICITY_SERVICE_ID`,
-  `PAYLINK_FEE_WATER_SERVICE_ID` and `PAYLINK_FEE_MOBILE_SERVICE_ID` for migration.
+[FeeStoreConfiguration](../../src/main/java/com/paylink/fee/infrastructure/FeeStoreConfiguration.java)
+maps `CatalogPort.findService` to the owning biller UUID, canonical code and
+permitted principal range. `FeeAdminApiTest` uses the real port and rejects
+tiers that miss either bound of a service. It enables persistence and adds
+`classpath:db/fee` to Flyway's locations. The default startup test verifies that
+Flyway leaves V5 unapplied and that no fee store or quote provider is registered.
+
+At red commit `3ea9936`, removing the Catalog double before adding the adapter
+produced five expected HTTP assertion failures and one missing `FeeQuotePort`
+error in `.\mvnw.cmd "-Dtest=FeeAdminApiTest,PaylinkApplicationTests" test -B`
+(15 tests, no skips).
+
+On 2026-12-10, `.\mvnw.cmd verify -B` passed **43 tests** on V3 sync `95f3d72`
+and **44 tests** after adding the real Catalog adapter and the default-startup
+check. Both runs had zero failures and zero skips. The fee admin tests still
+used synthetic principals and the audit test double.
+
+### Before PR #15 is ready
+
 - **Accounts / V4:** once Karim publishes the Java port, bind [FeeRuleAudit](../../src/main/java/com/paylink/fee/domain/FeeRuleAudit.java)
   to the shared `AuditPort.append` in the rule change's transaction. `before`
-  is absent on creation; `after` identifies the subject and saved fields. K1
-  supplies a validated servlet principal named by account UUID and the `ADMIN`
-  role, including current-account restriction checks.
+  is absent on creation; `after` identifies the subject and saved fields.
+  [Karim confirmed](https://github.com/NOT-Kimo/PayLink_Project/pull/15#issuecomment-7568029759)
+  that K1 will expose the verified account UUID as the servlet principal name
+  and the current `ADMIN` role after account restriction checks.
 - **Migration order:** until V4 lands, the complete
   [V5 script](../../src/main/resources/db/fee/V5__fee_rules_tiers.sql) is outside
-  Flyway's default scan. The Z1 test adds `classpath:db/fee` to its locations.
-  Once V4 lands, move the unchanged script to
-  `src/main/resources/db/migration/V5__fee_rules_tiers.sql`, switch the integration
-  fixture to the shared providers and verify both a fresh install and upgrade
-  against the actual V2–V4 migrations before merge. No shared audit persistence
-  or JWT integration result is claimed by the isolated fee tests.
+  Flyway's default scan. Once V4 lands, move the script to
+  `src/main/resources/db/migration/V5__fee_rules_tiers.sql`, remove the temporary
+  persistence opt-in and default the three fee service placeholders to the V3 IDs:
+  electricity `00000000-0000-0000-0000-000000000001`,
+  water `00000000-0000-0000-0000-000000000002` and mobile `00000000-0000-0000-0000-000000000003`.
+  Verify a fresh install and a V1 upgrade through V5 with the real migrations.
+  The real K1 admin edit and persisted audit record still need verification.
