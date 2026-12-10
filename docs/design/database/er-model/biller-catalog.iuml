@@ -18,6 +18,7 @@ package "Biller Catalog" #E9F7EF {
     * name : VARCHAR(120)
     * category : VARCHAR(24)
     * inquiry_supported : BOOLEAN
+    * currency : CHAR(3)
     * min_amount : NUMERIC(19,2)
     * max_amount : NUMERIC(19,2)
     * status : VARCHAR(16)

@@ -111,6 +111,12 @@ BillerResult queryStatus(BillerStatusQuery request);
   normalized inputs, and amount bounds, or `NOT_FOUND`, `INACTIVE`, or
   `INVALID_INPUT`. `findService` resolves recorded service IDs for historical
   reads and in-flight payments, including after a service is disabled.
+- The Java success status is `RESOLVED`; its `ServiceIdentity` holds both UUIDs,
+  the canonical codes and inclusive EGP bounds. Biller/service codes are
+  case-insensitive on lookup. Input keys are the configured field codes;
+  string values are trimmed without changing leading zeros, and decimal
+  amount fields are normalized to two places and checked against service
+  bounds. Reject missing required fields and unexpected keys.
 - `BillerPort` uses the catalog codes and normalized inputs. Inquiry returns the
   bill amount and biller reference when known. Submit sends the bill principal
   and a stable PayLink payment reference. Status queries use that same reference
@@ -120,6 +126,27 @@ BillerResult queryStatus(BillerStatusQuery request);
   it leaves the payment `SentToBiller` until a final result or timeout. Retries
   query status using the original reference. ElectroCo v2 mapping and signing
   stay in its adapter.
+
+**V3 catalog fixture** for Payments and Fees (all three use `5.00`–`10000.00` EGP):
+
+| Biller / service | Biller ID | Service ID | Example normalized inputs |
+|---|---|---|---|
+| `ELECTROCO` / `ELECTRICITY` | `00000000-0000-0000-0000-000000000011` | `00000000-0000-0000-0000-000000000001` | `{"meter_number":"1000000001"}` |
+| `AQUACO` / `WATER` | `00000000-0000-0000-0000-000000000012` | `00000000-0000-0000-0000-000000000002` | `{"customer_number":"2000000001"}` |
+| `TOPUPNET` / `TOPUP` | `00000000-0000-0000-0000-000000000013` | `00000000-0000-0000-0000-000000000003` | `{"phone_number":"01000000001","topup_amount":"50.00"}` |
+
+The versioned seed rows are the initial database configuration; subsequent
+catalog changes use the admin routes. Browse as a Customer or Agent with
+`GET /api/v1/billers` and `GET /api/v1/billers/{billerCode}/services`. An Admin
+creates and edits billers with `POST /api/v1/admin/billers` and
+`PATCH /api/v1/admin/billers/{billerCode}`; the matching service routes are
+`POST /api/v1/admin/billers/{billerCode}/services` and
+`PATCH /api/v1/admin/billers/{billerCode}/services/{serviceCode}`. Set
+`status` to `DISABLED` to remove an entry from browse and active resolution.
+The shared authentication layer supplies the account UUID as the servlet
+principal and the caller's role. Admin changes accept an optional `reason`
+and `X-Correlation-Id` for the audit record. Valid admin writes return
+`503 CATALOG_AUDIT_UNAVAILABLE` until the shared V4 audit adapter is wired.
 
 ### Mariam ElSayed — Payment resolution and settlement lookup
 
