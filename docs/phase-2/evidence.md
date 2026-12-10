@@ -1,0 +1,54 @@
+# Phase 2 evidence
+
+## K1 — Customer signup and login (US #1, US #2)
+
+**Owner: Karim.** [Signup PR #16](https://github.com/NOT-Kimo/PayLink_Project/pull/16)
+delivered `POST /api/v1/auth/register` and the
+[V2 account and wallet migration](../../src/main/resources/db/migration/V2__accounts_wallets_ledger_accounts.sql).
+The login step implements `POST /api/v1/auth/login` under the
+[Phase 2 account contracts](contracts.md).
+
+[AccountApiTest](../../src/test/java/com/paylink/wallet/AccountApiTest.java) uses
+real HTTP and PostgreSQL 16 Testcontainers with synthetic accounts and a signing
+key generated for the test run. It verifies wallet and ledger provisioning,
+duplicate signup rejection, and login with case-varied, padded email. It checks
+the JWT signature, UUID subject and 900-second default lifetime; matching `401`
+responses for unknown email and incorrect password; and `403` for a current
+block or disabled account with valid credentials. Expired and scheduled blocks
+do not prevent login, indefinite manual blocks remain effective, and an expired
+block does not re-enable a disabled account. Protected-route authentication and
+live role checks are separate integration work.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-09 | `a2b6aab86d53418d2619981338a6bf79fa3e38a9` (red) | `.\mvnw.cmd -Dtest=AccountApiTest test -B` | Signup passed; five expected login failures (`404` because the route was absent). No errors or skips. |
+| 2026-12-10 | `ed82ce40fb9078bd60134b5afe59a2022a0569bd` (green) | `.\mvnw.cmd -Dtest=AccountApiTest test -B` | 9 passed, no failures, errors, or skips. |
+| 2026-12-10 | `ed82ce40fb9078bd60134b5afe59a2022a0569bd` (green) | `.\mvnw.cmd verify -B` | 13 passed, no failures, errors, or skips. |
+
+The 2026-12-10 integration check combined the green commit with
+[`b38bee2`](https://github.com/NOT-Kimo/PayLink_Project/commit/b38bee28803046bf34c67d9cbbb35ac957579fdd)
+([PR #17](https://github.com/NOT-Kimo/PayLink_Project/pull/17)). The first
+targeted attempt stopped at Testcontainers initialization because Docker
+Desktop was off. After starting Docker, the same targeted command passed all
+**9 tests** and `.\mvnw.cmd verify -B` passed all **29 tests**, with no
+failures, errors, or skips. The combined tests applied V1–V3 on fresh
+PostgreSQL 16 and upgraded a separate V1 schema through V3.
+
+## A1 — Biller Catalog (FR-6, FR-7)
+
+[`4114464`](https://github.com/NOT-Kimo/PayLink_Project/commit/411446448cb226fb7609ce63c893de04f35c5c8a)
+passed `.\mvnw.cmd verify -B` on 2026-12-10: **21 tests passed**, including
+16 catalog cases, with no failures or skips. Flyway applied V1–V3 on fresh
+PostgreSQL 16 and upgraded a separate V1 schema through V2 to V3.
+
+[CatalogApiTest](../../src/test/java/com/paylink/biller/CatalogApiTest.java)
+exercises both browse routes and all four admin routes, the three seeded
+service IDs, role checks, duplicate codes, invalid bounds and fields, and
+disabled services. It verifies that `CatalogPort` normalizes valid inputs and
+can still find a disabled service by its recorded ID.
+
+Role checks use servlet principal fixtures. The audit test double verifies
+the actor, reason, correlation ID and before/after values, and an append
+failure rolls back the catalog write. Live authentication and shared V4 audit
+persistence were not exercised. Without an audit provider, a valid
+authenticated admin write returns `503 CATALOG_AUDIT_UNAVAILABLE`.
