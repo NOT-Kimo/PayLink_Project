@@ -18,3 +18,42 @@ the actor, reason, correlation ID and before/after values, and an append
 failure rolls back the catalog write. Live authentication and shared V4 audit
 persistence were not exercised. Without an audit provider, a valid
 authenticated admin write returns `503 CATALOG_AUDIT_UNAVAILABLE`.
+
+## E2 — Single-payment limits: first failing test (FR-18)
+
+On 2026-12-10, on `feat/payment-limits` based on `b38bee2`, ran:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+uses a fresh active, unrestricted VERIFIED customer fixture for each amount,
+with zero prior attempts and `0.00` EGP of bill principal used that Cairo day.
+The clock is fixed at `2026-12-10T10:00:00Z` in `Africa/Cairo`. The in-memory
+policy sets a `30,000.00` EGP daily cap. The synthetic catalog allows
+`1.00`–`20,000.00` EGP, so it covers all four inputs.
+
+| Bill principal (EGP, excluding fees) | Expected single-payment decision |
+|---:|---|
+| 4.99 | Reject: below the 5.00 minimum |
+| 5.00 | Allow |
+| 10,000.00 | Allow |
+| 10,000.01 | Reject: above the 10,000.00 maximum |
+
+**Observed: 4 cases ran, 4 failures, 0 errors, 0 skipped (exit 1).** All four
+stopped at the assertion that a rule chain was available. The first failure was:
+
+```text
+No FraudRuleChain implementation to evaluate 4.99 EGP ==> expected: not <null>
+```
+
+The other three reported the same missing implementation for their own amount.
+The [internal interface](../../src/main/java/com/paylink/fraud/domain/FraudRuleChain.java)
+declares the check, but no implementation was found. `check` was never called;
+none of the four expected decisions has been verified.
+
+Two earlier invocations stopped before JUnit: first `JAVA_HOME` was unset,
+then Spotless flagged formatting in the two new Java files. On the recorded
+run, `JAVA_HOME` pointed to JDK 25.0.2 for that shell, Spotless passed, and
+compilation targeted Java 21. Only `FraudRuleChainTest` ran.
