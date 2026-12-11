@@ -1,5 +1,6 @@
 package com.paylink.fraud;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -40,9 +41,13 @@ class FraudRuleChainTest {
 
     @Bean
     PolicyLookup policies() {
+      var basic = new LimitPolicy(egp("5.00"), egp("10000.00"), egp("5000.00"));
       var verified = new LimitPolicy(egp("5.00"), egp("10000.00"), egp("30000.00"));
       return level ->
-          level == VerificationLevel.VERIFIED ? Optional.of(verified) : Optional.empty();
+          switch (level) {
+            case BASIC -> Optional.of(basic);
+            case VERIFIED -> Optional.of(verified);
+          };
     }
   }
 
@@ -66,6 +71,20 @@ class FraudRuleChainTest {
 
     var expectedDecision = new Decision(expected, Optional.ofNullable(bound));
     assertEquals(expectedDecision, chain.check(customer, bill, usage));
+  }
+
+  @ParameterizedTest(name = "{0} EGP with 4800.00 EGP already used: {1}")
+  @CsvSource({"200.00, ALLOWED,", "200.01, DAILY_LIMIT_EXCEEDED, 5000.00"})
+  void enforcesInclusiveBasicDailyLimit(String amount, String expectedOutcome, BigDecimal bound) {
+    var customer = new Customer(new UUID(0, 2), VerificationLevel.BASIC, true, false);
+    var bill = new Bill(egp(amount), egp("1.00"), egp("20000.00"));
+    var usage = new Usage(LocalDate.now(clock), egp("4800.00"), 0);
+
+    var decision = chains.getObject().check(customer, bill, usage);
+    var expectedLimit = Optional.ofNullable(bound);
+    assertAll(
+        () -> assertEquals(expectedOutcome, decision.outcome().name(), "outcome"),
+        () -> assertEquals(expectedLimit, decision.violatedLimit(), "violated limit"));
   }
 
   private static BigDecimal egp(String value) {

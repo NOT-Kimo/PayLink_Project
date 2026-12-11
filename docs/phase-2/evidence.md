@@ -117,3 +117,32 @@ in-memory VERIFIED policy supplies both effective bounds in these four cases.
 
 The four decisions verify the single-payment rule with a test policy. V6
 database-backed policies and payment admission were not exercised by those cases.
+
+## E2 — BASIC daily payment limit: first failing test (FR-18)
+
+On 2026-12-11, the `feat/payment-limits` worktree at `309cc38` included the
+pending merge from `21fd290`. Before adding the daily-limit test, the combined
+tree passed all 33 existing tests with `.\mvnw.cmd verify -B` and built
+`target/app.jar`. For the new cases, ran:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+Each case in [FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+starts with a fresh active, unrestricted BASIC customer, zero recent attempts,
+and **4,800.00 EGP** of bill principal already used on **2026-12-10** in
+`Africa/Cairo` (fixed clock). The in-memory policy allows single payments of
+5.00–10,000.00 EGP and sets a 5,000.00 EGP daily limit. Both bills also fit
+the catalog bounds.
+
+| New bill (EGP) | Daily total (EGP) | Expected decision and limit | Observed decision and limit | Result |
+|---:|---:|---|---|---|
+| 200.00 | 5,000.00 | `ALLOWED`, no violated limit | `ALLOWED`, no violated limit | Pass |
+| 200.01 | 5,000.01 | `DAILY_LIMIT_EXCEEDED`, 5,000.00 EGP | `ALLOWED`, no violated limit | Fail |
+
+**6 cases ran: 5 passed, 1 failed, 0 errors, 0 skipped (exit 1).** Formatting
+and compilation passed. The four existing single-payment cases passed. Only
+the one-piaster-over case failed: both its decision and its reported limit
+were wrong. This test supplies prior usage directly; counting active holds
+and completed payments and excluding released holds is a separate check.
