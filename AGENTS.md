@@ -84,13 +84,20 @@ digital wallet. The system charges service fees and pays agent commissions.
     read `docs/workflows/git-and-pull-requests.md`. Never commit/push new work
     directly to `main`, bypass its protection, or force-push a shared branch.
     Preserve TDD commits by merging PRs with a merge commit.
-11. **Wait for explicit user approval before every commit.** Present the exact
-    files/changes, validation results and a suggested commit message first. The
-    user approves or replaces the message; never choose the final wording on
-    their behalf. Commit only the approved scope with the approved exact message.
-    This also applies to merge commits, amendments and other commit-writing
-    operations. Approval to implement a task is not approval to commit it.
-12. **Wait for separate explicit user approval before every push.** Present the
+11. **Explain every round of AI edits in plain language and get user approval.**
+    In chat, name every changed file and explain what changed and why. Assume
+    the user knows only basic Java. Give a small before-and-after example when
+    behavior changes. Ask the user to approve the edits and wait. If you revise
+    the edits, explain the update and ask again. See
+    [edit approval](docs/workflows/git-and-pull-requests.md#approve-the-edits).
+12. **Wait for separate explicit user approval before every commit.** After
+    the edits are approved, present the exact files/changes, validation results
+    and a suggested commit message. The user approves or replaces the message;
+    never choose the final wording on their behalf. Commit only the approved
+    scope with the approved exact message. This also applies to merge commits,
+    amendments and other commit-writing operations. Approval of the edits is
+    not permission to commit them.
+13. **Wait for separate explicit user approval before every push.** Present the
     remote, target branch and commits to be pushed. Commit approval is not push
     approval, and earlier approval does not authorize later commits or pushes.
     Leave changes local while approval is pending.
