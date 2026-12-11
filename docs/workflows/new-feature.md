@@ -11,9 +11,9 @@ Follow [git-and-pull-requests.md](git-and-pull-requests.md): start from updated
 for overlapping PRs and agree on the module/files in scope. Never commit directly
 to protected `main`.
 
-Before **each** TDD commit, present its scope, test result and suggested message,
-then wait for the user's explicit approval of the commit and exact message.
-Approval of a task or an earlier commit does not authorize the next commit.
+After **each** TDD step, [explain the edits and get them approved](git-and-pull-requests.md#approve-the-edits).
+Then [ask separately to commit those edits](git-and-pull-requests.md#approve-the-commit)
+with the exact proposed message. Approvals for one step do not cover later steps.
 
 ## Steps
 
@@ -41,8 +41,8 @@ Approval of a task or an earlier commit does not authorize the next commit.
 Sync with `origin/main`, validate the final green branch with the Maven Wrapper's
 `verify -B`, and request **separate explicit push approval** listing the target
 branch and commits. Only after approval, push the task branch and open a PR into
-`main` using the Git workflow. Synchronization merge commits also require
-approval of their scope and message. An unfinished/red-test-only PR stays a
+`main` using the Git workflow. Follow the same approval steps for edits and
+commits when merging in `main`. An unfinished/red-test-only PR stays a
 draft. Obtain green CI and the required reviewer approval after the final push,
 then use **Create a merge commit** to retain the TDD history; an AI-performed PR
 merge needs explicit user authorization too. After merge, update local `main`
