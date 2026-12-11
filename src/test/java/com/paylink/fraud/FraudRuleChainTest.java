@@ -15,6 +15,7 @@ import com.paylink.fraud.domain.FraudRuleChain.Usage;
 import com.paylink.fraud.domain.FraudRuleChain.VerificationLevel;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -41,8 +42,15 @@ class FraudRuleChainTest {
 
     @Bean
     PolicyLookup policies() {
-      var basic = new LimitPolicy(egp("5.00"), egp("10000.00"), egp("5000.00"));
-      var verified = new LimitPolicy(egp("5.00"), egp("10000.00"), egp("30000.00"));
+      int maxAttempts = 5;
+      var window = Duration.ofSeconds(60);
+      var blockDuration = Duration.ofMinutes(10);
+      var basic =
+          new LimitPolicy(
+              egp("5.00"), egp("10000.00"), egp("5000.00"), maxAttempts, window, blockDuration);
+      var verified =
+          new LimitPolicy(
+              egp("5.00"), egp("10000.00"), egp("30000.00"), maxAttempts, window, blockDuration);
       return level ->
           switch (level) {
             case BASIC -> Optional.of(basic);
@@ -85,6 +93,22 @@ class FraudRuleChainTest {
     assertAll(
         () -> assertEquals(expectedOutcome, decision.outcome().name(), "outcome"),
         () -> assertEquals(expectedLimit, decision.violatedLimit(), "violated limit"));
+  }
+
+  @ParameterizedTest(name = "{0} prior distinct attempts: {1}")
+  @CsvSource({"4, ALLOWED,", "5, VELOCITY_LIMIT_EXCEEDED, 2026-12-10T10:10:00Z"})
+  void enforcesDistinctAttemptVelocityLimit(
+      int priorAttempts, Outcome expectedOutcome, String expectedBlockedUntil) {
+    var customer = new Customer(new UUID(0, priorAttempts), VerificationLevel.BASIC, true, false);
+    var bill = new Bill(egp("100.00"), egp("1.00"), egp("20000.00"));
+    var usage = new Usage(LocalDate.now(clock), egp("0.00"), priorAttempts);
+
+    var decision = chains.getObject().check(customer, bill, usage);
+    var expectedExpiry = Optional.ofNullable(expectedBlockedUntil).map(Instant::parse);
+    assertAll(
+        () -> assertEquals(expectedOutcome, decision.outcome(), "outcome"),
+        () -> assertEquals(Optional.empty(), decision.violatedLimit(), "violated limit"),
+        () -> assertEquals(expectedExpiry, decision.blockedUntil(), "block expiry"));
   }
 
   private static BigDecimal egp(String value) {

@@ -169,3 +169,34 @@ counted on the same fixed Cairo day.
 The daily cases verify the decision for supplied usage. Calculating that usage
 from active holds and completed payments, excluding releases, remains a separate
 integration check.
+
+## E2 — Distinct-attempt velocity limit: first failing test (FR-19)
+
+On 2026-12-11, ran the test as local edits on `feat/payment-limits` at `9aa781d`:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+uses a fresh active, unrestricted BASIC customer for each case, a valid
+`100.00` EGP bill, and `0.00` EGP already counted that Cairo day. The clock is
+fixed at `2026-12-10T10:00:00Z` in `Africa/Cairo`. The in-memory policy sets a
+cap of five distinct attempts in 60 seconds and a 10-minute block duration.
+The supplied count covers prior distinct attempts in that window; it excludes
+the distinct attempt being checked.
+
+| Prior distinct attempts | Current attempt | Expected decision | Observed decision | Result |
+|---:|---|---|---|---|
+| 4 | Fifth | `ALLOWED`, no block expiry | `ALLOWED`, no block expiry | Pass |
+| 5 | Sixth | `VELOCITY_LIMIT_EXCEEDED`, block until `2026-12-10T10:10:00Z` | `ALLOWED`, no block expiry | Fail |
+
+**8 cases ran: 7 passed, 1 failed, 0 errors, 0 skipped (exit 1).** Spotless
+passed. Maven ran with OpenJDK 25.0.2 via `JAVA_HOME` set for that shell and
+compiled for Java 21. The six existing amount cases and the fifth-attempt case
+passed. The sixth attempt failed on both the outcome and the expiry. Neither
+velocity case expected or returned a violated EGP limit.
+
+The rule still ignores the attempt count. These cases test only the decision
+given supplied usage. Counting attempts in the window, excluding same-key
+replays, applying an audited account block, and migrations remain separate work.
