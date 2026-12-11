@@ -52,3 +52,29 @@ the actor, reason, correlation ID and before/after values, and an append
 failure rolls back the catalog write. Live authentication and shared V4 audit
 persistence were not exercised. Without an audit provider, a valid
 authenticated admin write returns `503 CATALOG_AUDIT_UNAVAILABLE`.
+
+## A2 — ElectroCo v1 mock (FR-15, HC2 provider fixture)
+
+On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
+at `c466c82860b2b85ef8e8c10d026937d1b693e085` compiled and failed three times
+as expected: `GET /health` and both `POST /v1/inquiries` calls returned `404`.
+These results were reproduced in a clean local checkout. With the working-tree
+implementation added to that checkout, the **same three tests passed** with
+`.\mvnw.cmd -f mock-billers/electroco/pom.xml verify -B` (no errors or skips).
+The separate PayLink root `.\mvnw.cmd verify -B` passed all 29 tests.
+
+The [Docker build and wire examples](../../mock-billers/README.md#electroco-v1)
+were checked on the local PayLink network. The build ran all three mock tests.
+Image `paylink-electroco:v1` (`sha256:5490048f29baf021a28d20a85baffa886af95f343411ee97c611b58ec83851c5`)
+reported healthy; the PayLink container reached `http://electroco:8080/health`.
+
+| Live request | Observed result |
+|---|---|
+| Inquire for `1000000001`, pay `350.00` with `PL-A2-FAST`, then look up the reference | Quote `350.00`, invoice `EL-INV-1000000001`; payment confirmed in 0.151 s; lookup and identical replay both returned `EL-PL-A2-FAST`. |
+| Inquire for `1000000012`, then pay `350.00` with `PL-A2-SLOW` | Same quote amount; payment confirmed in 12.094 s. Status returned the same receipt. |
+| Pay the slow meter with a 10 s client timeout using `PL-A2-TIMEOUT` | Client timed out at 10.021 s. A status lookup (no second submission) took 0.037 s and returned `CONFIRMED`, `EL-PL-A2-TIMEOUT`. |
+| Submit conflicting payments concurrently under one reference | One `200`, one `409`. A lookup and replay of the accepted payment returned the original receipt. |
+| Send an invalid meter or zero principal; look up the rejected reference | Invalid requests returned `400`; the lookup returned `404`. |
+
+The timeout run exercises the provider side of HC2. PayLink's `Unknown`
+transition and wallet hold require the Payments integration.
