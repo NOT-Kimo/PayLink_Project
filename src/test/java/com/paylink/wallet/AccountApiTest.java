@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.paylink.wallet.domain.LoginTokenIssuer;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -50,6 +51,8 @@ class AccountApiTest {
   @Autowired private ObjectMapper objectMapper;
 
   @Autowired private JdbcTemplate jdbc;
+
+  @Autowired private LoginTokenIssuer loginTokens;
 
   @DynamicPropertySource
   static void configureProperties(DynamicPropertyRegistry registry) {
@@ -238,6 +241,39 @@ class AccountApiTest {
     assertEquals(403, response.statusCode(), response.body());
   }
 
+  @Test
+  void protectedRouteRejectsMissingTokenInvalidSignatureAndExpiredToken() throws Exception {
+    String email = "browse.invalid-token@example.test";
+    UUID accountId = registerLoginCustomer(email, "01000000023");
+    String validToken = loginAccessToken(email);
+    int signatureStart = validToken.lastIndexOf('.') + 1;
+    char differentCharacter = validToken.charAt(signatureStart) == 'A' ? 'B' : 'A';
+    String invalidSignature =
+        validToken.substring(0, signatureStart)
+            + differentCharacter
+            + validToken.substring(signatureStart + 1);
+    String expiredToken = loginTokens.issue(accountId, Instant.EPOCH).orElseThrow().value();
+
+    assertAll(
+        () -> assertUnauthenticated(browseBillers(null)),
+        () -> assertUnauthenticated(browseBillers(invalidSignature)),
+        () -> assertUnauthenticated(browseBillers(expiredToken)));
+  }
+
+  @Test
+  void protectedRouteUsesCurrentRoleForPreviouslyIssuedToken() throws Exception {
+    String email = "browse.role@example.test";
+    UUID accountId = registerLoginCustomer(email, "01000000024");
+    String token = loginAccessToken(email);
+
+    assertEquals(
+        1, jdbc.update("UPDATE accounts SET account_type = 'SUPPORT' WHERE id = ?", accountId));
+
+    HttpResponse<String> response = browseBillers(token);
+    assertEquals(403, response.statusCode(), response.body());
+    assertEquals("FORBIDDEN", objectMapper.readTree(response.body()).path("code").asString());
+  }
+
   private void setVelocityBlockWindow(UUID accountId, int startsInHours, int endsInHours) {
     assertEquals(
         1,
@@ -275,6 +311,11 @@ class AccountApiTest {
     JsonNode error = objectMapper.readTree(response.body());
     assertEquals("UNAUTHENTICATED", error.path("code").asString());
     assertEquals("Invalid credentials", error.path("message").asString());
+  }
+
+  private void assertUnauthenticated(HttpResponse<String> response) {
+    assertEquals(401, response.statusCode(), response.body());
+    assertEquals("UNAUTHENTICATED", objectMapper.readTree(response.body()).path("code").asString());
   }
 
   private void assertProvisionedCustomer(String normalizedEmail, UUID accountId, UUID walletId) {
@@ -336,13 +377,14 @@ class AccountApiTest {
 
   private HttpResponse<String> browseBillers(String token)
       throws IOException, InterruptedException {
-    HttpRequest request =
+    HttpRequest.Builder request =
         HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/billers"))
-            .header("Authorization", "Bearer " + token)
             .timeout(Duration.ofSeconds(10))
-            .GET()
-            .build();
-    return send(request);
+            .GET();
+    if (token != null) {
+      request.header("Authorization", "Bearer " + token);
+    }
+    return send(request.build());
   }
 
   private HttpResponse<String> postJson(String path, Map<String, String> requestBody)

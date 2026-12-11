@@ -39,10 +39,10 @@ public class LoginService {
     }
 
     Instant now = Instant.now();
-    if (account.isBlockedAt(now)) {
+    if (account.security().isBlockedAt(now)) {
       throw new LoginRejectedException(Rejection.BLOCKED);
     }
-    if (!"ACTIVE".equals(account.status())) {
+    if (!account.security().isActive()) {
       throw new LoginRejectedException(Rejection.DISABLED);
     }
 
@@ -53,7 +53,7 @@ public class LoginService {
     return new LoginResponse(
         account.accountId(),
         account.verificationLevel(),
-        account.status(),
+        account.security().status(),
         token.value(),
         token.expiresIn());
   }

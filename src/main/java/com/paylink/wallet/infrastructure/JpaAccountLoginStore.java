@@ -3,6 +3,7 @@ package com.paylink.wallet.infrastructure;
 import com.paylink.wallet.domain.AccountLoginStore;
 import jakarta.persistence.EntityManager;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,5 +26,12 @@ class JpaAccountLoginStore implements AccountLoginStore {
             .setParameter("email", normalizedEmail)
             .getSingleResultOrNull();
     return Optional.ofNullable(account).map(AccountEntity::loginAccount);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public Optional<AccountSecurity> findSecurityById(UUID accountId) {
+    return Optional.ofNullable(entities.find(AccountEntity.class, accountId))
+        .map(AccountEntity::security);
   }
 }
