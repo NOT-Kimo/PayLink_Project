@@ -8,24 +8,28 @@ public interface AccountLoginStore {
 
   Optional<LoginAccount> findByEmail(String normalizedEmail);
 
-  record LoginAccount(
-      UUID accountId,
-      String passwordHash,
-      String verificationLevel,
-      String status,
-      boolean blocked,
-      Instant blockedAt,
-      Instant blockedUntil) {
+  Optional<AccountSecurity> findSecurityById(UUID accountId);
 
-    boolean isBlockedAt(Instant now) {
-      return blocked
-          && !blockedAt.isAfter(now)
-          && (blockedUntil == null || blockedUntil.isAfter(now));
-    }
+  record LoginAccount(
+      UUID accountId, String passwordHash, String verificationLevel, AccountSecurity security) {
 
     @Override
     public String toString() {
       return "LoginAccount[accountId=" + accountId + "]";
+    }
+  }
+
+  record AccountSecurity(
+      String role, String status, boolean blocked, Instant blockedAt, Instant blockedUntil) {
+
+    public boolean isActive() {
+      return "ACTIVE".equals(status);
+    }
+
+    public boolean isBlockedAt(Instant now) {
+      return blocked
+          && !blockedAt.isAfter(now)
+          && (blockedUntil == null || blockedUntil.isAfter(now));
     }
   }
 }
