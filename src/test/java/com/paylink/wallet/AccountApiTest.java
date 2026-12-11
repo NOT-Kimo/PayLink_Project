@@ -1,5 +1,6 @@
 package com.paylink.wallet;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -210,6 +211,33 @@ class AccountApiTest {
     assertEquals(403, response.statusCode(), response.body());
   }
 
+  @Test
+  void customerCanBrowseBillersWithLoginTokenUntilBlocked() throws Exception {
+    String email = "browse.blocked@example.test";
+    UUID accountId = registerLoginCustomer(email, "01000000021");
+    String token = loginAccessToken(email);
+
+    HttpResponse<String> beforeBlock = browseBillers(token);
+    setVelocityBlockWindow(accountId, 0, 1);
+    HttpResponse<String> afterBlock = browseBillers(token);
+
+    assertAll(
+        () -> assertEquals(200, beforeBlock.statusCode(), beforeBlock.body()),
+        () -> assertAccountBlocked(afterBlock));
+  }
+
+  @Test
+  void disabledCustomerCannotBrowseBillersWithPreviouslyIssuedToken() throws Exception {
+    String email = "browse.disabled@example.test";
+    UUID accountId = registerLoginCustomer(email, "01000000022");
+    String token = loginAccessToken(email);
+
+    assertEquals(1, jdbc.update("UPDATE accounts SET status = 'DISABLED' WHERE id = ?", accountId));
+
+    HttpResponse<String> response = browseBillers(token);
+    assertEquals(403, response.statusCode(), response.body());
+  }
+
   private void setVelocityBlockWindow(UUID accountId, int startsInHours, int endsInHours) {
     assertEquals(
         1,
@@ -300,6 +328,23 @@ class AccountApiTest {
     return postJson("/api/v1/auth/login", Map.of("email", email, "password", password));
   }
 
+  private String loginAccessToken(String email) throws IOException, InterruptedException {
+    HttpResponse<String> response = login(email, FIXTURE_PASSWORD);
+    assertEquals(200, response.statusCode(), "Fixture customer must be able to log in");
+    return objectMapper.readTree(response.body()).required("accessToken").asString();
+  }
+
+  private HttpResponse<String> browseBillers(String token)
+      throws IOException, InterruptedException {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/billers"))
+            .header("Authorization", "Bearer " + token)
+            .timeout(Duration.ofSeconds(10))
+            .GET()
+            .build();
+    return send(request);
+  }
+
   private HttpResponse<String> postJson(String path, Map<String, String> requestBody)
       throws IOException, InterruptedException {
     String body = objectMapper.writeValueAsString(requestBody);
@@ -309,6 +354,10 @@ class AccountApiTest {
             .timeout(Duration.ofSeconds(10))
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build();
+    return send(request);
+  }
+
+  private HttpResponse<String> send(HttpRequest request) throws IOException, InterruptedException {
     try (HttpClient client = HttpClient.newHttpClient()) {
       return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
