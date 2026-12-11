@@ -68,6 +68,11 @@ database design.
 
 ## Contributing / pushing changes
 
+For a local code review in OpenCode, ask: **Use the reviewer subagent to review
+my current changes.** The [PayLink reviewer](.opencode/agents/reviewer.md) can
+also review a named file or user story. It cites the applicable requirements,
+reports defects with file and line references, and flags missing test evidence.
+
 `main` is protected. Work on a short-lived task branch, sync with `origin/main`,
 and open a pull request; do not push directly to `main`. Follow the
 [Git and PR workflow](docs/workflows/git-and-pull-requests.md) for new tasks,
