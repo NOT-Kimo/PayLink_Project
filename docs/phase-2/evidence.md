@@ -146,3 +146,26 @@ and compilation passed. The four existing single-payment cases passed. Only
 the one-piaster-over case failed: both its decision and its reported limit
 were wrong. This test supplies prior usage directly; counting active holds
 and completed payments and excluding released holds is a separate check.
+
+## E2 — BASIC daily payment limit: passing implementation (FR-18)
+
+On 2026-12-11, the [test from `f16b583`](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+ran unchanged against the updated [rule](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+After checking the single-payment bounds, the rule adds the new bill principal
+to the supplied Cairo-day principal. It rejects only totals above the daily
+limit in the customer's policy. Each case started with 4,800.00 EGP already
+counted on the same fixed Cairo day.
+
+| New bill (EGP) | Daily total (EGP) | Observed decision | Violated limit (EGP) |
+|---:|---:|---|---:|
+| 200.00 | 5,000.00 | `ALLOWED` | — |
+| 200.01 | 5,000.01 | `DAILY_LIMIT_EXCEEDED` | 5,000.00 |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **6 passed**, including
+  all four single-payment cases; 0 failures, 0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **35 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+The daily cases verify the decision for supplied usage. Calculating that usage
+from active holds and completed payments, excluding releases, remains a separate
+integration check.

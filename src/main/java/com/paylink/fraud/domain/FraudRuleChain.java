@@ -31,7 +31,8 @@ public interface FraudRuleChain {
   enum Outcome {
     ALLOWED,
     BELOW_SINGLE_MINIMUM,
-    ABOVE_SINGLE_MAXIMUM
+    ABOVE_SINGLE_MAXIMUM,
+    DAILY_LIMIT_EXCEEDED
   }
 
   record Decision(Outcome outcome, Optional<BigDecimal> violatedLimit) {}
