@@ -89,3 +89,11 @@ reported healthy; the PayLink container reached `http://electroco:8080/health`.
 
 The timeout run exercises the provider side of HC2. PayLink's `Unknown`
 transition and wallet hold require the Payments integration.
+
+## A2 — AquaCo water-biller mock (FR-15, HC3 provider fixture)
+
+On 2026-12-11 the [contract tests](../../mock-billers/aquaco/src/test/java/com/paylink/mock/aquaco/AquaCoContractTest.java)
+compiled and failed four times as expected: `GET /health` and the three
+`POST /soap` operations (inquiry, payment, status) returned `404`. There were
+no test errors or skips. The separate PayLink root `.\mvnw.cmd verify -B`
+passed all 29 tests.
