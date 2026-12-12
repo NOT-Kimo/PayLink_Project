@@ -98,7 +98,8 @@ estimate on that rounded fee is `0.40`.
 `GET`/`POST /api/v1/admin/fee-rules` and `PATCH /api/v1/admin/fee-rules/{ruleId}`.
 It uses a fixed clock, real K1 login tokens and PostgreSQL Testcontainers.
 An audit test double captures the actor, reason, correlation ID and before/after fee rule;
-it can also fail an append to exercise rollback. The production audit adapter depends on V4.
+it can also fail an append to exercise rollback. The production audit adapter will use the
+V4 `AuditPort`; it is the remaining Z1 item.
 
 At red commit `b87d3c9`, the seven original cases compiled and failed on missing
 routes (`404` instead of, for example, `201` on creation). Run the current tests
@@ -106,12 +107,12 @@ with `.\mvnw.cmd "-Dtest=FeeAdminApiTest" test -B`.
 
 The PostgreSQL tests now exercise all three routes, the V5 seed prices, live
 repricing, tier replacement, adjacent and overlapping promotions, concurrent
-creates, role checks and rollback when audit fails. Since the V3 sync, the fee
-test points V5's placeholders at the electricity, water and mobile IDs seeded
-by the real Catalog migration. The test SQL inserts only the additional billers
-and services for the admin scenarios after Flyway completes. The separate V1
-upgrade applies V2, V3 and the test-enabled V5, without synthetic migration
-versions or extra data.
+creates, role checks and rollback when audit fails. The tests use the production
+Flyway locations and placeholder defaults, whose electricity, water and mobile
+IDs match the real Catalog migration. The test SQL inserts only the additional
+billers and services for the admin scenarios after Flyway completes. The separate
+V1 upgrade applies V2, V3, V4 and V5, without synthetic migration versions or
+extra data.
 
 On 2026-12-09, `.\mvnw.cmd verify -B` passed **26 tests with no skips**:
 11 admin/database cases, 11 pricing cases and 4 startup/smoke tests, using
@@ -142,9 +143,9 @@ rules. The audit test double records the token's account UUID as the actor.
 [FeeStoreConfiguration](../../src/main/java/com/paylink/fee/infrastructure/FeeStoreConfiguration.java)
 maps `CatalogPort.findService` to the owning biller UUID, canonical code and
 permitted principal range. `FeeAdminApiTest` uses the real port and rejects
-tiers that miss either bound of a service. It enables persistence and adds
-`classpath:db/fee` to Flyway's locations. The default startup test verifies that
-Flyway leaves V5 unapplied and that no fee store or quote provider is registered.
+tiers that miss either bound of a service. The tests now use the production
+Flyway location. The default startup test verifies that Flyway applies V5 and
+registers the fee store and quote provider.
 
 At red commit `3ea9936`, removing the Catalog double before adding the adapter
 produced five expected HTTP assertion failures and one missing `FeeQuotePort`
@@ -157,24 +158,31 @@ check. Both runs had zero failures and zero skips. The fee admin tests still
 used synthetic principals and the audit test double; the real K1 token flow is
 recorded above.
 
+### V5 activation
+
+At red commit `bf985f1`, the startup test required V5, a `FeeRuleStore` bean and
+a working `FeeQuotePort`, and `FeeAdminApiTest` stopped using its test-only
+Flyway location and persistence switch. The targeted run failed 7 of 16 cases
+with `503` and one missing `FeeQuotePort`; normal startup still stopped at V4.
+
+The green step at `97e5eea` moved V5 into `db/migration`, defaulted the three
+catalog placeholders to the V3 IDs and removed the temporary persistence
+opt-in. `.\mvnw.cmd clean verify -B` passed **67 tests** with no failures, errors
+or skips. Default startup now applies V1-V5 and quotes the seeded electricity
+rule at `350.00` principal: fee `2.50`, total `352.50`, agent commission `1.00`.
+The V1-to-V5 upgrade applied V2-V5 and a repeat migrate applied zero changes.
+
 ### Before PR #15 is ready
 
-- **Accounts / V4:** once Karim publishes the Java port, bind [FeeRuleAudit](../../src/main/java/com/paylink/fee/domain/FeeRuleAudit.java)
+- **Persisted audit:** bind
+  [FeeRuleAudit](../../src/main/java/com/paylink/fee/domain/FeeRuleAudit.java)
   to the shared `AuditPort.append` in the rule change's transaction. `before`
   is absent on creation; `after` identifies the subject and saved fields.
   [Karim confirmed](https://github.com/NOT-Kimo/PayLink_Project/pull/15#issuecomment-7568029759)
-  that K1 will expose the verified account UUID as the servlet principal name
-  and the current `ADMIN` role after account restriction checks.
-- **Migration order:** until V4 lands, the complete
-  [V5 script](../../src/main/resources/db/fee/V5__fee_rules_tiers.sql) is outside
-  Flyway's default scan. Once V4 lands, move the script to
-  `src/main/resources/db/migration/V5__fee_rules_tiers.sql`, remove the temporary
-  persistence opt-in and default the three fee service placeholders to the V3 IDs:
-  electricity `00000000-0000-0000-0000-000000000001`,
-  water `00000000-0000-0000-0000-000000000002` and mobile `00000000-0000-0000-0000-000000000003`.
-  Verify a fresh install and a V1 upgrade through V5 with the real migrations.
-  The persisted audit record still needs verification; the real K1 admin edit
-  is covered above.
+  that K1 exposes the verified account UUID as the servlet principal name and
+  the current `ADMIN` role after account restriction checks. The real K1 admin
+  edit and V5 activation are covered above; the persisted audit row still needs
+  verification.
 
 ## A2 — ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
