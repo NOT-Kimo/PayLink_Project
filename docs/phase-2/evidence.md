@@ -89,3 +89,41 @@ reported healthy; the PayLink container reached `http://electroco:8080/health`.
 
 The timeout run exercises the provider side of HC2. PayLink's `Unknown`
 transition and wallet hold require the Payments integration.
+
+## K2 — Wallet audit and idempotency (shared providers)
+
+**Owner: Karim.** Work is on local branch `feat/k2-audit-idempotency`, based on
+cached `origin/main` at `a63e0b6`. The base was not confirmed against GitHub
+because `git fetch origin` could not connect during the session.
+
+The [V4 migration](../../src/main/resources/db/migration/V4__wallet_ledger_audit_idempotency.sql)
+adds wallet top-ups, ledger journals and entries, wallet holds, audit events
+and idempotency records. It enforces positive two-decimal money amounts,
+`DEBIT`/`CREDIT` entry sides, a unique ledger operation key, scoped
+`(initiator, operation, idempotency key)` uniqueness, unique hold/capture/
+release transaction references, and audit lookup indexes. Payment foreign keys
+are deferred to V8.
+
+The `com.paylink.wallet.api` package publishes `AuditEvent`,
+`FinancialSubject`, `SavedResponse`, `ClaimResult`, `AuditPort` and
+`IdempotencyPort`. `JdbcAuditAdapter` writes audit rows with JSONB metadata in
+the caller's transaction, so a failed financial write leaves no success audit.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `6383469` (audit green) | `.\mvnw.cmd -Dtest=AuditPortIntegrationTest test -B` | 1 passed, no failures, errors, or skips. |
+| 2026-12-12 | `e147aa7` (idempotency red) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 1 error: no `IdempotencyPort` bean. Flyway applied V1–V4. |
+
+`AuditIntegrationTest` checks the V4 tables, required columns and the scoped
+idempotency unique constraint. `K2ContractPresenceTest` checks the public DTOs
+and port signatures. `AuditPortIntegrationTest` appends a synthetic `SYSTEM`
+event and asserts every persisted field and the JSONB metadata.
+`IdempotencyPortIntegrationTest` expects `NEW` plus a claim ID for the first
+claim, `CONFLICT` when the same key carries a different request hash, and
+`REPLAY` of the saved `201` response after `finish` when the original hash
+returns.
+
+Not yet run on this branch: full `.\mvnw.cmd verify -B`,
+`docker compose config --quiet`, and a V1-to-V4 upgrade path. Outstanding K2
+work: the concurrent same-intent claim race, HTTP `409 IDEMPOTENCY_CONFLICT`
+replay semantics, audit rollback coverage, and the admin audit-events route.

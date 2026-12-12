@@ -317,5 +317,7 @@ verification and block/unblock operations depend on the V4 audit provider.
 | Event transport | In-app delivery after commit first, then RabbitMQ with a PostgreSQL outbox. Record the V12 infrastructure table in the event-evolution ADR before broker wiring. | ElSayed, Azzam |
 | K1 registration phone | Public signup requires a valid Egyptian mobile number. Duplicate email or phone returns `409`. | Karim, Azzam |
 
-Record the audit and replay package names here when publishing the shared Java
-ports and their fixtures.
+The shared Java ports and fixtures live in `com.paylink.wallet.api`:
+`AuditEvent`, `AuditPort`, `IdempotencyPort`, `ClaimResult`, `SavedResponse`
+and `FinancialSubject`. The audit JDBC adapter lives in
+`com.paylink.wallet.infrastructure.JdbcAuditAdapter`.
