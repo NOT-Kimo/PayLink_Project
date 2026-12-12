@@ -445,3 +445,10 @@ constraint.
 Outstanding K2 work: the HTTP `409 IDEMPOTENCY_CONFLICT` response belongs with
 the payment/top-up routes in K3/K4, which do not exist yet. The audit rollback
 check and admin audit-events route are complete.
+
+## A2 — TopUpNet mobile top-up mock (FR-14, HC6 provider fixture)
+
+On 2026-12-13 the [contract tests](../../mock-billers/topupnet/src/test/java/com/paylink/mock/topupnet/TopUpNetContractTest.java)
+compiled and failed six times as expected: `GET /health`, `POST /v1/topups`
+and `GET /v1/topups/{reference}` returned `404`. There were no test errors or
+skips. The separate PayLink root `.\mvnw.cmd verify -B` passed all 55 tests.
