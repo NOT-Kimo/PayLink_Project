@@ -18,9 +18,9 @@ spring:
   flyway:
     enabled: true
     placeholders:
-      feeElectricityServiceId: ${PAYLINK_FEE_ELECTRICITY_SERVICE_ID:}
-      feeWaterServiceId: ${PAYLINK_FEE_WATER_SERVICE_ID:}
-      feeMobileServiceId: ${PAYLINK_FEE_MOBILE_SERVICE_ID:}
+      feeElectricityServiceId: "${PAYLINK_FEE_ELECTRICITY_SERVICE_ID:00000000-0000-0000-0000-000000000001}"
+      feeWaterServiceId: "${PAYLINK_FEE_WATER_SERVICE_ID:00000000-0000-0000-0000-000000000002}"
+      feeMobileServiceId: "${PAYLINK_FEE_MOBILE_SERVICE_ID:00000000-0000-0000-0000-000000000003}"
 
 paylink:
   fees:
