@@ -27,6 +27,7 @@ services:
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://db:5432/${POSTGRES_DB:-paylink}}
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-${POSTGRES_USER:-paylink}}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-${POSTGRES_PASSWORD:-paylink}}
+      PAYLINK_LOGIN_JWT_SIGNING_KEY: ${PAYLINK_LOGIN_JWT_SIGNING_KEY:-}
 
   # ── Mock billers (uncomment when implemented) ──────────────────────────────
   # electroco:

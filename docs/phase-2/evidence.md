@@ -16,8 +16,7 @@ the JWT signature, UUID subject and 900-second default lifetime; matching `401`
 responses for unknown email and incorrect password; and `403` for a current
 block or disabled account with valid credentials. Expired and scheduled blocks
 do not prevent login, indefinite manual blocks remain effective, and an expired
-block does not re-enable a disabled account. Protected-route authentication and
-live role checks are separate integration work.
+block does not re-enable a disabled account.
 
 | Date | Tested SHA | Command (Windows) | Result |
 |---|---|---|---|
@@ -33,6 +32,18 @@ Desktop was off. After starting Docker, the same targeted command passed all
 **9 tests** and `.\mvnw.cmd verify -B` passed all **29 tests**, with no
 failures, errors, or skips. The combined tests applied V1–V3 on fresh
 PostgreSQL 16 and upgraded a separate V1 schema through V3.
+
+### Protected-route authentication
+
+On 2026-12-11, the tests recorded in `0dadc2e` showed that `GET /api/v1/billers`
+returned `401` even with a valid login token. The implementation now accepts
+the token for an active Customer (`200`) and returns `403` with that same token
+after a block, disable, or role change to Support. Missing, invalidly signed, and
+expired tokens return `401`.
+
+The local implementation on `feat/account-access` passed all **13** account
+tests with `.\mvnw.cmd -Dtest=AccountApiTest test -B` and all **33** tests with
+`.\mvnw.cmd verify -B`, with no failures, errors, or skips.
 
 ## A1 — Biller Catalog (FR-6, FR-7)
 

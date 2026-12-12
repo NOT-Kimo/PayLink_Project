@@ -11,16 +11,11 @@ import java.util.Optional;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
-@Component
 class JwtLoginTokenIssuer implements LoginTokenIssuer {
 
   private static final String HMAC_ALGORITHM = "HmacSHA256";
-  private static final int MIN_KEY_BYTES = 32;
   private static final Base64.Encoder BASE64_URL = Base64.getUrlEncoder().withoutPadding();
 
   private final ObjectMapper json;
@@ -28,10 +23,7 @@ class JwtLoginTokenIssuer implements LoginTokenIssuer {
   private final long expiresIn;
   private final SecretKey signingKey;
 
-  JwtLoginTokenIssuer(
-      ObjectMapper json,
-      @Value("${paylink.login.jwt.ttl}") Duration ttl,
-      @Value("${paylink.login.jwt.signing-key}") String encodedKey) {
+  JwtLoginTokenIssuer(ObjectMapper json, Duration ttl, SecretKey signingKey) {
     if (ttl.isZero() || ttl.isNegative() || ttl.getNano() != 0) {
       throw new IllegalArgumentException(
           "paylink.login.jwt.ttl must be a positive whole-second duration");
@@ -40,7 +32,7 @@ class JwtLoginTokenIssuer implements LoginTokenIssuer {
     this.header =
         BASE64_URL.encodeToString(json.writeValueAsBytes(Map.of("alg", "HS256", "typ", "JWT")));
     this.expiresIn = ttl.toSeconds();
-    this.signingKey = decodeKey(encodedKey);
+    this.signingKey = signingKey;
   }
 
   @Override
@@ -63,22 +55,5 @@ class JwtLoginTokenIssuer implements LoginTokenIssuer {
     } catch (GeneralSecurityException exception) {
       throw new IllegalStateException("Could not sign login JWT", exception);
     }
-  }
-
-  private static SecretKey decodeKey(String encodedKey) {
-    if (encodedKey.isBlank()) {
-      return null;
-    }
-    byte[] decodedKey;
-    try {
-      decodedKey = Base64.getDecoder().decode(encodedKey);
-    } catch (IllegalArgumentException exception) {
-      throw new IllegalArgumentException("paylink.login.jwt.signing-key must be Base64-encoded");
-    }
-    if (decodedKey.length < MIN_KEY_BYTES) {
-      throw new IllegalArgumentException(
-          "paylink.login.jwt.signing-key must decode to at least 32 bytes");
-    }
-    return new SecretKeySpec(decodedKey, HMAC_ALGORITHM);
   }
 }

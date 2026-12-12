@@ -1,5 +1,6 @@
 package com.paylink.wallet.infrastructure;
 
+import com.paylink.wallet.domain.AccountLoginStore.AccountSecurity;
 import com.paylink.wallet.domain.AccountLoginStore.LoginAccount;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -36,7 +37,7 @@ class AccountEntity {
   @Column(name = "verification_level", nullable = false, length = 16)
   private String verificationLevel;
 
-  // Login reads these fields; registration relies on the database defaults.
+  // Authentication reads these fields; registration relies on the database defaults.
   @Column(nullable = false, length = 16, insertable = false, updatable = false)
   private String status;
 
@@ -72,7 +73,10 @@ class AccountEntity {
   }
 
   LoginAccount loginAccount() {
-    return new LoginAccount(
-        id, passwordHash, verificationLevel, status, blocked, blockedAt, blockedUntil);
+    return new LoginAccount(id, passwordHash, verificationLevel, security());
+  }
+
+  AccountSecurity security() {
+    return new AccountSecurity(accountType, status, blocked, blockedAt, blockedUntil);
   }
 }
