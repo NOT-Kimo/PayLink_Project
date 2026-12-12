@@ -28,6 +28,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
@@ -38,6 +40,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
+@ActiveProfiles("local")
 class AccountApiTest {
 
   private static final String FIXTURE_PASSWORD = "Demo-Only-K1!23";
@@ -52,6 +55,8 @@ class AccountApiTest {
 
   @Autowired private JdbcTemplate jdbc;
 
+  @Autowired private PasswordEncoder passwordEncoder;
+
   @Autowired private LoginTokenIssuer loginTokens;
 
   @DynamicPropertySource
@@ -62,6 +67,7 @@ class AccountApiTest {
     registry.add(
         "paylink.login.jwt.signing-key",
         () -> Base64.getEncoder().encodeToString(TEST_SIGNING_KEY));
+    registry.add("paylink.provisioning.enabled", () -> "true");
     registerProvisioningFixture(registry, 0, "AGENT", "Agent", "01000000031");
     registerProvisioningFixture(registry, 1, "SUPPORT", "Support", null);
     registerProvisioningFixture(registry, 2, "ADMIN", "Admin", null);
@@ -119,6 +125,12 @@ class AccountApiTest {
 
     assertAll(
         () -> assertEquals("AGENT", accountType(agentId)),
+        () ->
+            assertTrue(
+                passwordEncoder.matches(
+                    "Demo-Only-Provision!23",
+                    jdbc.queryForObject(
+                        "SELECT password_hash FROM accounts WHERE id = ?", String.class, agentId))),
         () -> assertEquals(1, walletCount(agentId)),
         () ->
             assertEquals(

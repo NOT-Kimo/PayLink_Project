@@ -67,8 +67,13 @@ class AccountEntity {
 
   static AccountEntity customer(
       String displayName, String email, String phone, String passwordHash) {
+    return provisioned("CUSTOMER", displayName, email, phone, passwordHash);
+  }
+
+  static AccountEntity provisioned(
+      String role, String displayName, String email, String phone, String passwordHash) {
     AccountEntity account = new AccountEntity();
-    account.accountType = "CUSTOMER";
+    account.accountType = role;
     account.verificationLevel = "BASIC";
     account.displayName = displayName;
     account.email = email;
