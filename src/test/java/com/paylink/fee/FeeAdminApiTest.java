@@ -68,7 +68,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest(properties = "paylink.fees.persistence-enabled=true")
+@SpringBootTest
 @Testcontainers
 @Import(FeeAdminApiTest.Dependencies.class)
 class FeeAdminApiTest {
@@ -90,11 +90,6 @@ class FeeAdminApiTest {
     properties.add("spring.datasource.url", postgres::getJdbcUrl);
     properties.add("spring.datasource.username", postgres::getUsername);
     properties.add("spring.datasource.password", postgres::getPassword);
-    properties.add("spring.flyway.locations", () -> "classpath:db/migration,classpath:db/fee");
-    properties.add(
-        "spring.flyway.placeholders.feeElectricityServiceId", ELECTRICITY_SERVICE_ID::toString);
-    properties.add("spring.flyway.placeholders.feeWaterServiceId", WATER_SERVICE_ID::toString);
-    properties.add("spring.flyway.placeholders.feeMobileServiceId", MOBILE_SERVICE_ID::toString);
     properties.add(
         "paylink.login.jwt.signing-key",
         () -> Base64.getEncoder().encodeToString(TEST_SIGNING_KEY));
