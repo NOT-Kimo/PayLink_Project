@@ -172,17 +172,29 @@ or skips. Default startup now applies V1-V5 and quotes the seeded electricity
 rule at `350.00` principal: fee `2.50`, total `352.50`, agent commission `1.00`.
 The V1-to-V5 upgrade applied V2-V5 and a repeat migrate applied zero changes.
 
-### Before PR #15 is ready
+### Persisted audit
 
-- **Persisted audit:** bind
-  [FeeRuleAudit](../../src/main/java/com/paylink/fee/domain/FeeRuleAudit.java)
-  to the shared `AuditPort.append` in the rule change's transaction. `before`
-  is absent on creation; `after` identifies the subject and saved fields.
-  [Karim confirmed](https://github.com/NOT-Kimo/PayLink_Project/pull/15#issuecomment-7568029759)
-  that K1 exposes the verified account UUID as the servlet principal name and
-  the current `ADMIN` role after account restriction checks. The real K1 admin
-  edit and V5 activation are covered above; the persisted audit row still needs
-  verification.
+At red commit `f213609`,
+[FeeRuleAuditIntegrationTest](../../src/test/java/com/paylink/fee/FeeRuleAuditIntegrationTest.java)
+created and edited a rule through the real admin API, then expected two rows in
+`audit_events`. The test failed with `503` because production had no
+`FeeRuleAudit` adapter.
+
+The green step at `63f2510` binds `FeeRuleAudit` to the shared
+`AuditPort.append` through `AuditPortFeeRuleAudit`, in the rule change's
+transaction. Creation writes `FEE_RULE_CREATED` with no `before`; an edit writes
+`FEE_RULE_UPDATED` with `before` and `after`. The event records the admin account
+as actor, the saved rule as subject, and the reason, correlation ID and redacted
+rule fields as JSONB metadata. `FeeAuditConfiguration` backs off when a test
+supplies its own `FeeRuleAudit`, so the admin rollback test double still works.
+`.\mvnw.cmd clean verify -B` passed **68 tests** with no failures, errors or
+skips.
+
+### PR readiness
+
+The Z1 code and persisted-audit checks are complete. The remaining work is
+process only: merge the latest `origin/main`, rerun validation, push the branch
+and complete PR #15 review.
 
 ## A2 — ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
