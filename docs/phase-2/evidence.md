@@ -117,6 +117,7 @@ NOTHING`, replays a completed response, and stores the response and
 | 2026-12-12 | `6383469` (audit green) | `.\mvnw.cmd -Dtest=AuditPortIntegrationTest test -B` | 1 passed, no failures, errors, or skips. |
 | 2026-12-12 | `e147aa7` (idempotency red) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 1 error: no `IdempotencyPort` bean. Flyway applied V1–V4. |
 | 2026-12-12 | `b90661f` (idempotency green) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 1 passed, no failures, errors, or skips. |
+| 2026-12-12 | `84ada77` (concurrency test) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 2 passed, no failures, errors, or skips. |
 
 `AuditIntegrationTest` checks the V4 tables, required columns and the scoped
 idempotency unique constraint. `K2ContractPresenceTest` checks the public DTOs
@@ -125,10 +126,16 @@ event and asserts every persisted field and the JSONB metadata.
 `IdempotencyPortIntegrationTest` expects `NEW` plus a claim ID for the first
 claim, `CONFLICT` when the same key carries a different request hash, and
 `REPLAY` of the saved `201` response after `finish` when the original hash
-returns. Payment/top-up linkage through `FinancialSubject` is deferred to
-those slices.
+returns. A second test holds the winner's transaction open, asserts the
+concurrent same-intent claim waits, and checks one stored row replays the
+winner's saved response. Payment/top-up linkage through `FinancialSubject` is
+deferred to those slices.
 
-Not yet run on this branch: full `.\mvnw.cmd verify -B`,
-`docker compose config --quiet`, and a V1-to-V4 upgrade path. Outstanding K2
-work: the concurrent same-intent claim race, HTTP `409 IDEMPOTENCY_CONFLICT`
-replay semantics, audit rollback coverage, and the admin audit-events route.
+Full validation at `84ada77` passed `.\mvnw.cmd verify -B` with **38 tests**, no
+failures, errors, or skips; `docker compose config --quiet` also passed. A
+separate V1-to-V4 Flyway upgrade check on PostgreSQL 16 applied exactly V2–V4
+over V1, preserved the V1 checksum, created all 12 tables, and kept the scoped
+idempotency unique constraint.
+
+Outstanding K2 work: HTTP `409 IDEMPOTENCY_CONFLICT` replay semantics, audit
+rollback coverage, and the admin audit-events route.
