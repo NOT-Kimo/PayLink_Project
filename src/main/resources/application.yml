@@ -26,6 +26,9 @@ paylink:
       ttl: ${PAYLINK_LOGIN_JWT_TTL:15m}
       # Supply a Base64-encoded key of at least 32 random bytes in local configuration.
       signing-key: ${PAYLINK_LOGIN_JWT_SIGNING_KEY:}
+  notifications:
+    retry-count: ${PAYLINK_NOTIFICATIONS_RETRY_COUNT:3}
+    retry-delay: ${PAYLINK_NOTIFICATIONS_RETRY_DELAY:1m}
 
 management:
   endpoints:

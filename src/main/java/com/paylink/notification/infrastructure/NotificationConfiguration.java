@@ -1,6 +1,9 @@
 package com.paylink.notification.infrastructure;
 
+import com.paylink.notification.domain.NotificationChannel;
 import com.paylink.notification.domain.NotificationDelivery;
+import com.paylink.notification.domain.NotificationTransport;
+import java.util.Map;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,6 +15,11 @@ class NotificationConfiguration {
 
   @Bean
   NotificationDelivery notificationDelivery(NotificationProperties properties) {
-    throw new UnsupportedOperationException("Notification wiring is not implemented");
+    Map<NotificationChannel, NotificationTransport> transports =
+        Map.of(
+            NotificationChannel.SMS, new MockNotificationTransport(NotificationChannel.SMS, 0),
+            NotificationChannel.EMAIL, new MockNotificationTransport(NotificationChannel.EMAIL, 0),
+            NotificationChannel.PUSH, new MockNotificationTransport(NotificationChannel.PUSH, 0));
+    return new NotificationDelivery(transports, properties.retryCount(), properties.retryDelay());
   }
 }
