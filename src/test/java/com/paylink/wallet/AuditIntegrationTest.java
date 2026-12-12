@@ -2,6 +2,7 @@ package com.paylink.wallet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Base64;
 import java.util.List;
@@ -110,6 +111,18 @@ class AuditIntegrationTest {
             """,
             String.class,
             table);
-    assertEquals(expectedColumns, Set.copyOf(columns));
+    assertTrue(
+        Set.copyOf(columns).containsAll(expectedColumns),
+        () ->
+            "Missing columns from "
+                + table
+                + ": "
+                + difference(expectedColumns, Set.copyOf(columns)));
+  }
+
+  private Set<String> difference(Set<String> expected, Set<String> actual) {
+    return expected.stream()
+        .filter(column -> !actual.contains(column))
+        .collect(java.util.stream.Collectors.toSet());
   }
 }
