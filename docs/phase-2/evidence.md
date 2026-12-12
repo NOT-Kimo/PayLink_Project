@@ -354,3 +354,94 @@ reported healthy; the PayLink container reached `http://electroco:8080/health`.
 
 The timeout run exercises the provider side of HC2. PayLink's `Unknown`
 transition and wallet hold require the Payments integration.
+
+## A2 — AquaCo water-biller mock (FR-15, HC3 provider fixture)
+
+On 2026-12-11 the [contract tests](../../mock-billers/aquaco/src/test/java/com/paylink/mock/aquaco/AquaCoContractTest.java)
+compiled and failed four times as expected: `GET /health` and the three
+`POST /soap` operations (inquiry, payment, status) returned `404`. There were
+no test errors or skips. The separate PayLink root `.\mvnw.cmd verify -B`
+passed all 29 tests.
+
+With the routes added, `.\mvnw.cmd -f mock-billers/aquaco/pom.xml verify -B`
+passed the **same four tests** on 2026-12-12 with no errors or skips, and the
+separate PayLink root `.\mvnw.cmd verify -B` passed all 33 tests.
+
+The [Docker build and wire examples](../../mock-billers/README.md#aquaco-v1)
+were checked on the local PayLink network. The build ran all four mock tests.
+Image `paylink-aquaco:v1` (`sha256:768b99f03d6f2ca22c24eb4b104bfd2379ca0a854e0761b5f56308777da803be`)
+reported healthy.
+
+| Live request | Observed result |
+|---|---|
+| Inquire for `2000000001`, pay `350.00` with `PL-A2-AQUA`, then look up the reference | Quote `350.00`, bill `AQ-INV-2000000001`; payment confirmed in 2.512 s; lookup returned `AQ-PL-A2-AQUA` in 0.006 s; the replay returned the same receipt. |
+| Pay `350.01` with `PL-A2-OVER`, then look up the reference | `REFUSED`, `OVER_BILL`; the lookup returned the same refusal in 0.009 s. |
+| Pay `350.00` for refusal fixture `2000000009` | `REFUSED`, `OVER_BILL`. |
+| Pay with a 1 s client timeout using `PL-A2-TIMEOUT` | The client timed out; a status lookup (no second submission) returned `CONFIRMED`, `AQ-PL-A2-TIMEOUT`. |
+| Reuse `PL-A2-AQUA` with `349.99`; look up an unknown reference | `409`; the unknown reference returned `404`. |
+
+The refusal run exercises the provider side of HC3. PayLink's `Failed`
+transition, hold release and SMS require the Payments and Notifications
+integration.
+## K2 — Wallet audit and idempotency (shared providers)
+
+**Owner: Karim.** Work is on local branch `feat/k2-audit-idempotency`, based on
+cached `origin/main` at `a63e0b6`. The base was not confirmed against GitHub
+because `git fetch origin` could not connect during the session.
+
+The [V4 migration](../../src/main/resources/db/migration/V4__wallet_ledger_audit_idempotency.sql)
+adds wallet top-ups, ledger journals and entries, wallet holds, audit events
+and idempotency records. It enforces positive two-decimal money amounts,
+`DEBIT`/`CREDIT` entry sides, a unique ledger operation key, scoped
+`(initiator, operation, idempotency key)` uniqueness, unique hold/capture/
+release transaction references, and audit lookup indexes. Payment foreign keys
+are deferred to V8.
+
+The `com.paylink.wallet.api` package publishes `AuditEvent`,
+`FinancialSubject`, `SavedResponse`, `ClaimResult`, `AuditPort`,
+`IdempotencyPort`, `AuditQueryPort`, `AuditSearch` and `AuditRecord`.
+`JdbcAuditAdapter` writes audit rows with JSONB metadata in the caller's
+transaction, so a failed financial write leaves no success audit.
+`JdbcIdempotencyAdapter` claims a scoped key with `INSERT ... ON CONFLICT DO
+NOTHING`, replays a completed response, and stores the response and
+`finished_at` when the claim finishes. `JdbcAuditQueryAdapter` backs the
+admin-only `GET /api/v1/admin/audit-events` search route with optional actor,
+action, subject, correlation and time-range filters, newest-first ordering and
+a `1..200` limit. The route returns identifiers and reasons but never the stored
+JSONB metadata, credentials or sensitive inputs.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `6383469` (audit green) | `.\mvnw.cmd -Dtest=AuditPortIntegrationTest test -B` | 1 passed, no failures, errors, or skips. |
+| 2026-12-12 | `e147aa7` (idempotency red) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 1 error: no `IdempotencyPort` bean. Flyway applied V1–V4. |
+| 2026-12-12 | `b90661f` (idempotency green) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 1 passed, no failures, errors, or skips. |
+| 2026-12-12 | `84ada77` (concurrency test) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 2 passed, no failures, errors, or skips. |
+| 2026-12-12 | `57023bf` (audit rollback) | `.\mvnw.cmd -Dtest=AuditPortIntegrationTest test -B` | 2 passed, no failures, errors, or skips. The rollback test passed on first run as a regression check. |
+| 2026-12-12 | `2bf513e` (admin audit red) | `.\mvnw.cmd -Dtest=AdminAuditApiTest test -B` | 4 failures, 0 errors, 0 skipped; every request returned `404` because the route was absent. |
+| 2026-12-12 | `ac8d267` (admin audit green) | `.\mvnw.cmd -Dtest=AdminAuditApiTest test -B` | 4 passed, no failures, errors, or skips. |
+
+`AuditIntegrationTest` checks the V4 tables, required columns and the scoped
+idempotency unique constraint. `K2ContractPresenceTest` checks the public DTOs
+and port signatures. `AuditPortIntegrationTest` appends a synthetic `SYSTEM`
+event, asserts every persisted field and the JSONB metadata, and forces a
+caller transaction to roll back to prove the audit row disappears with it.
+`IdempotencyPortIntegrationTest` expects `NEW` plus a claim ID for the first
+claim, `CONFLICT` when the same key carries a different request hash, and
+`REPLAY` of the saved `201` response after `finish` when the original hash
+returns. A second test holds the winner's transaction open, asserts the
+concurrent same-intent claim waits, and checks one stored row replays the
+winner's saved response. `AdminAuditApiTest` covers the admin-only search,
+newest-first ordering, every supported filter, the response limit, forbidden
+customer/support access and metadata redaction. Payment/top-up linkage through
+`FinancialSubject` is deferred to those slices.
+
+Full validation at `ac8d267` passed `.\mvnw.cmd verify -B` with **43 tests**, no
+failures, errors, or skips; `docker compose config --quiet` also passed. The
+earlier validation at `84ada77` passed 38 tests. A separate V1-to-V4 Flyway
+upgrade check on PostgreSQL 16 applied exactly V2–V4 over V1, preserved the V1
+checksum, created all 12 tables, and kept the scoped idempotency unique
+constraint.
+
+Outstanding K2 work: the HTTP `409 IDEMPOTENCY_CONFLICT` response belongs with
+the payment/top-up routes in K3/K4, which do not exist yet. The audit rollback
+check and admin audit-events route are complete.
