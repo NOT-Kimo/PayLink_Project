@@ -89,3 +89,24 @@ reported healthy; the PayLink container reached `http://electroco:8080/health`.
 
 The timeout run exercises the provider side of HC2. PayLink's `Unknown`
 transition and wallet hold require the Payments integration.
+
+## Z2 — Notification delivery (FR-22, FR-23, HC5 domain behaviour)
+
+On 2026-12-12 `feat/notifications` passed `.\mvnw.cmd clean verify -B` with
+**64 tests** and no failures, errors or skips. The 31 notification tests cover:
+
+| Area | Evidence |
+|---|---|
+| Templates | Completed and failed messages render for SMS, email and push with the state, two-decimal amount and biller; a blank failure reason is rejected. |
+| Intake | One SMS and one push row per `PaymentOutcome.v1` event, keyed `payment.outcome.v1:<eventId>:<accountId>:<channel>`; a replayed event creates no second row, and a recipient without a push token still gets the SMS. |
+| Retries | A failed attempt schedules `RETRY_PENDING` at the configured delay; early retries make no transport call; failure then success reaches `SENT`; three retries after the first attempt end in `UNDELIVERED`; terminal rows are never sent again. |
+| Provider outage | A thrown transport exception becomes `TRANSPORT_ERROR` inside the notification module and never reaches the caller, so a notification failure cannot roll back a payment. The mock transport simulates an outage for a configured number of attempts, records every attempt and logs it as `SIMULATED`. |
+| Scheduler | Only pending rows and retries whose due time has passed are delivered; future retries and terminal rows are untouched, and a second run makes no extra transport calls. |
+| Configuration | `paylink.notifications.retry-count` defaults to `3` and `retry-delay` to `1m`, overridable through `PAYLINK_NOTIFICATIONS_RETRY_COUNT` and `PAYLINK_NOTIFICATIONS_RETRY_DELAY`; negative values stop startup. |
+
+HC5's domain behaviour is proven: an outage produces `RETRY_PENDING`, recovery
+produces `SENT`, exhaustion produces `UNDELIVERED`, and the payment outcome is
+never modified. The end-to-end HC5 run still needs V10 notification storage, the
+scheduled poller, `AccountAccessPort.findContact`, and the Payments
+`PaymentOutcome.v1` publisher. Until those land, intake is exercised with the
+synthetic contract fixture only.
