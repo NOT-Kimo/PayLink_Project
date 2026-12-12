@@ -37,13 +37,7 @@ class K2ContractPresenceTest {
               String.class,
               String.class);
           assertMethod(
-              idempotencyPort,
-              "finish",
-              void.class,
-              UUID.class,
-              savedResponse,
-              Optional.class,
-              financialSubject);
+              idempotencyPort, "finish", void.class, UUID.class, savedResponse, Optional.class);
         });
   }
 
