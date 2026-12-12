@@ -7,8 +7,8 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 /**
- * Checks distinct-attempt velocity, then the bill principal against single-payment bounds and the
- * customer's daily limit.
+ * Rejects inactive or restricted customers, then checks distinct-attempt velocity, then the bill
+ * principal against single-payment bounds and the customer's daily limit.
  */
 @Service
 final class ConfiguredFraudRuleChain implements FraudRuleChain {
@@ -22,6 +22,10 @@ final class ConfiguredFraudRuleChain implements FraudRuleChain {
 
   @Override
   public Decision check(Customer customer, Bill bill, Usage usage) {
+    if (!customer.active() || customer.restricted()) {
+      return new Decision(Outcome.ACCOUNT_RESTRICTED, Optional.empty());
+    }
+
     VerificationLevel level = customer.verificationLevel();
     LimitPolicy policy =
         policies

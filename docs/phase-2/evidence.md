@@ -268,6 +268,30 @@ only. Disabled accounts (`active = false`), real Account-port restrictions, bloc
 expiry, database policies, and ordering against velocity and amount checks remain
 separate work.
 
+## E2 — Restricted-account check: passing implementation (E2 fraud chain)
+
+On 2026-12-12, the [test from `e21fcd6`](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+ran unchanged against the updated
+[rule](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+The rule now rejects an inactive or restricted customer with
+`ACCOUNT_RESTRICTED` before policy lookup, velocity and amount checks. The
+decision carries no violated EGP limit and no block expiry.
+
+| Customer | Observed decision | Violated limit | Block expiry |
+|---|---|---|---|
+| Active, unrestricted | `ALLOWED` | — | — |
+| Active, restricted | `ACCOUNT_RESTRICTED` | — | — |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **10 passed**, 0 failures,
+  0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **39 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+This verifies the decision for supplied customer flags. Disabled accounts
+(`active = false`) share the same rejection branch but do not yet have a
+dedicated case. Real Account-port restrictions, block expiry, database policies,
+and ordering against velocity and amount checks remain separate work.
+
 ## A2 — ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
