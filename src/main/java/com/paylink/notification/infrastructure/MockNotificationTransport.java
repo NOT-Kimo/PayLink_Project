@@ -33,7 +33,21 @@ public final class MockNotificationTransport implements NotificationTransport {
 
   @Override
   public DeliveryResult send(String destination, RenderedNotification content) {
-    throw new UnsupportedOperationException("Mock notification delivery is not implemented");
+    Objects.requireNonNull(destination, "A destination is required");
+    Objects.requireNonNull(content, "Rendered content is required");
+    attempts++;
+    DeliveryResult result =
+        attempts <= failuresBeforeSuccess
+            ? DeliveryResult.failed("SIMULATED_" + channel.name() + "_OUTAGE")
+            : DeliveryResult.sent();
+    deliveries.add(new MockDelivery(destination, content, result));
+    log.info(
+        "SIMULATED {} delivery attempt {} to {}: {}",
+        channel,
+        attempts,
+        destination,
+        result.delivered() ? "delivered" : result.errorCode());
+    return result;
   }
 
   public List<MockDelivery> deliveries() {

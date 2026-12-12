@@ -1,7 +1,9 @@
 package com.paylink.notification.domain;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /** Delivers every unfinished notification whose retry, if any, is due. */
 public final class NotificationScheduler {
@@ -15,6 +17,16 @@ public final class NotificationScheduler {
   }
 
   public List<Notification> deliverDue(Instant now) {
-    throw new UnsupportedOperationException("Notification scheduling is not implemented");
+    Objects.requireNonNull(now, "The delivery time is required");
+    List<Notification> updated = new ArrayList<>();
+    for (Notification notification : store.findUnfinished()) {
+      if (notification.nextAttemptAt() != null && now.isBefore(notification.nextAttemptAt())) {
+        continue;
+      }
+      Notification delivered = delivery.deliver(notification, now);
+      store.save(delivered);
+      updated.add(delivered);
+    }
+    return List.copyOf(updated);
   }
 }
