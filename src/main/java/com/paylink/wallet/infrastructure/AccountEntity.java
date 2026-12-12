@@ -1,11 +1,14 @@
 package com.paylink.wallet.infrastructure;
 
+import com.paylink.wallet.domain.AccountLoginStore.AccountSecurity;
+import com.paylink.wallet.domain.AccountLoginStore.LoginAccount;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Instant;
 import java.util.UUID;
 
 @Entity
@@ -34,6 +37,19 @@ class AccountEntity {
   @Column(name = "verification_level", nullable = false, length = 16)
   private String verificationLevel;
 
+  // Authentication reads these fields; registration relies on the database defaults.
+  @Column(nullable = false, length = 16, insertable = false, updatable = false)
+  private String status;
+
+  @Column(name = "is_blocked", nullable = false, insertable = false, updatable = false)
+  private boolean blocked;
+
+  @Column(name = "blocked_at", insertable = false, updatable = false)
+  private Instant blockedAt;
+
+  @Column(name = "blocked_until", insertable = false, updatable = false)
+  private Instant blockedUntil;
+
   protected AccountEntity() {}
 
   static AccountEntity customer(
@@ -54,5 +70,13 @@ class AccountEntity {
 
   String verificationLevel() {
     return verificationLevel;
+  }
+
+  LoginAccount loginAccount() {
+    return new LoginAccount(id, passwordHash, verificationLevel, security());
+  }
+
+  AccountSecurity security() {
+    return new AccountSecurity(accountType, status, blocked, blockedAt, blockedUntil);
   }
 }

@@ -27,6 +27,11 @@ paylink:
     commission-rate: "0.40"
   registration:
     minimum-password-length: 8
+  login:
+    jwt:
+      ttl: ${PAYLINK_LOGIN_JWT_TTL:15m}
+      # Supply a Base64-encoded key of at least 32 random bytes in local configuration.
+      signing-key: ${PAYLINK_LOGIN_JWT_SIGNING_KEY:}
 
 management:
   endpoints:

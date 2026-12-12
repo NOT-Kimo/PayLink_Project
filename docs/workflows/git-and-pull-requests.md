@@ -18,11 +18,34 @@ integration point without preventing conflicts.
 
 ## Mandatory user approval gates for AI-assisted work
 
-**Do not commit or push automatically.** A request to implement, fix, document,
-or prepare a PR does not authorize either action. Git commands below describe
-the workflow, not standing permission for an AI agent to execute them.
+**Ask separately to approve the edits, save them in Git history (commit), and
+send the commits to GitHub (push).** A request to implement, fix, document, or
+prepare a PR does not approve the resulting edits or authorize a commit or push.
+Git commands below describe the workflow, not standing permission for an AI
+agent to execute them.
 
-Before **each commit**, including a merge commit or amendment:
+### Approve the edits
+
+After each round of edits, explain the changes in the chat before asking for
+approval, even if no commit is planned. Write for someone who knows only basic
+Java:
+
+- Give the exact path of every file you added, edited, renamed or removed,
+  including tests, documentation and settings. Say what changed in each file
+  and why it was needed.
+- Use short sentences and explain unfamiliar terms as they come up. Walk
+  through new logic step by step. Say what a changed test checks or what a
+  changed setting controls. When behavior changes, give a small example of
+  what happened before and what happens now.
+- Say what you checked, what passed or failed, and what you could not check.
+
+Ask explicitly: "Do you approve these edits?" and **wait**. If the edits change
+after review, explain the update and ask for approval of the revised edits.
+
+### Approve the commit
+
+After the user approves any edits, ask separately before **each commit**,
+including a merge commit or amendment:
 
 1. Show the branch, exact files/change scope and validation results, including
    known failures or skips.
@@ -31,20 +54,24 @@ Before **each commit**, including a merge commit or amendment:
    must not finalize it independently.
 3. Ask explicitly: "May I commit these changes with this message?" and **wait**.
    A message edit without permission to commit is not authorization.
-4. Commit only the approved scope with the approved exact message. If the scope
-   or message changes, ask again. Each later TDD/review-fix/merge commit needs
-   its own approval; do not infer it from approval of the previous commit.
+4. Commit only the approved scope with the approved exact message. If the edits
+   change, repeat both approval steps. If only the message changes, get explicit
+   permission to commit with the new wording. Each later commit needs its own
+   approval.
+
+### Approve the push
 
 Before **each push**, show the remote, target branch and exact commits that would
 be published. Ask explicitly: "May I push these commits to this branch?" and
 **wait for separate approval**. Approval to commit does not authorize a push;
 approval for one push does not authorize later pushes. Do not use an API, IDE,
-script or background job to bypass either gate. An AI agent must also request
-explicit permission before merging a PR, which publishes a commit to `main`.
+script or background job to bypass these approval steps. An AI agent must also
+request explicit permission before merging a PR, which publishes a commit to
+`main`.
 
 While waiting, leave edits/commits local and report their status. Never treat
 silence, a general "continue", or an approved implementation plan as approval
-to commit or push.
+of the edits or permission to commit or push.
 
 ## Protection settings
 
@@ -105,8 +132,11 @@ overlapping designs: coordinate ownership of shared files anyway.
   minimal implementation, then meaningful refactoring as separate commits.
 - Documentation/process-only tasks do not need invented failing Java tests;
   validate their links, examples and sources instead.
-- Stage **explicit task paths**, not a blind `git add .`. Review what will be
-  committed and keep secrets, generated diagrams and unrelated changes out.
+- Append the prompt-log row for the task and update context when necessary.
+  Review and explain all edits, then [get them approved](#approve-the-edits).
+- After the user approves the edits, stage **explicit task paths**, not a blind
+  `git add .`. Review what will be committed and keep secrets, generated diagrams
+  and unrelated changes out.
 
 ```sh
 git diff
@@ -116,14 +146,13 @@ git diff --cached
 ```
 
 Those paths are examples for the implementation step; use your actual changed
-files. Append the prompt-log row for this task and update context only when
-necessary before presenting the proposed commit scope.
+files.
 
 Suggested implementation-step message: `feat: wallet top-up (OpenCode)`. Use
 `test:`, `feat:`, `refactor:`, `fix:` or `docs:` as appropriate, and name the AI
-tool when it authored more than 50% of the change. **Wait for explicit commit
-and message approval**, then run `git commit -m` using the user's approved exact
-message, not the example automatically. Do not push at this step.
+tool when it authored more than 50% of the change. Follow the separate
+[commit approval](#approve-the-commit) step, then run `git commit -m` using the
+user's approved exact message. Do not push at this step.
 
 ## 3. Push and open a PR
 
@@ -138,10 +167,12 @@ git merge --no-commit origin/main
 
 `--no-commit` pauses a true merge before its commit; an up-to-date or fast-forward
 result creates no new commit. If a merge is staged, review `git diff --cached`,
-run `git diff --cached --check` and relevant validation, then propose its scope
-and merge message and wait for explicit commit approval before completing it
-with `git commit -m` and the approved exact message. Never substitute
-`git merge --no-edit`, which can create a commit without the approval pause.
+run `git diff --cached --check` and relevant validation, then follow the
+[edit approval](#approve-the-edits) and [commit approval](#approve-the-commit)
+steps before completing it with `git commit -m` and the approved exact message.
+If a fast-forward changes files, explain them and get edit approval. Never
+substitute `git merge --no-edit`, which can create a commit without the approval
+pause.
 
 If there are conflicts, use the conflict procedure below. After any approved
 merge commit, validate the resulting branch, including the merge resolutions:
@@ -188,11 +219,11 @@ files. Review the PR's **Files changed** tab for unintended changes.
 
 ## 4. Continue the same task and merge
 
-For review fixes on the same branch, propose each focused commit and its message
-and wait for approval. Sync and revalidate using step 3; separately request
-approval for the next normal `git push`. Neither the previous commit approval
-nor the previous push approval covers these new actions. Do not open another PR
-for the same task.
+For review fixes on the same branch, follow [edit approval](#approve-the-edits)
+and then [commit approval](#approve-the-commit) for each fix. Sync and revalidate
+using step 3; separately request approval for the next normal `git push`.
+Previous approvals do not cover these new actions. Do not open another PR for
+the same task.
 On another computer, fetch and track the existing branch instead of creating a
 second branch with the same purpose. If somebody else pushed to your task branch,
 start clean and run `git pull --ff-only`; if it diverged, stop and coordinate a
@@ -201,14 +232,13 @@ normal merge rather than force-pushing.
 Before merge:
 
 1. Confirm the PR has only the intended task, no conflicts, and green CI.
-2. Sync with the latest `origin/main` if it advanced; obtain approval for any
-   merge commit/message, rerun validation and separately obtain push approval.
+2. Sync with the latest `origin/main` if it advanced. Get approval for any merge
+   edits and for the merge commit. Rerun validation and get separate push approval.
 3. Request/renew the required approval **after the final push**. Stale approvals
    are dismissed even for a conflict-resolution or synchronization commit.
 4. Resolve review feedback. The maintainer chooses **Create a merge commit** in
-   GitHub and controls its message. If an AI agent is asked to perform the merge,
-   it must first present the PR/commit scope and suggested merge message and wait
-   for explicit approval of both the commit and its publication to `main`.
+   GitHub and controls its message. An AI agent must follow the approval steps
+   above for any new edits, the merge commit and its publication to `main`.
    Never bypass protection, merge a red-test-only PR, or push directly to `main`.
 
 If you are the only contributor, arrange an eligible second reviewer rather
@@ -243,11 +273,11 @@ task branch; Git retains the working files:
 git switch -c docs/my-existing-changes
 ```
 
-Review/stage the intended files there, propose the commit scope/message and wait
-for explicit approval before committing. Then use step 3 to fetch, prepare any
-merge with `origin/main`, validate and request separate push approval before
-publishing/opening the PR. This also preserves any accidental local commits on
-`main`. If local `main` has unique commits or has diverged, do not reset it; ask
+Review the intended files there and get [edit approval](#approve-the-edits), then
+stage them and get [commit approval](#approve-the-commit). Use step 3 to fetch,
+prepare any merge with `origin/main`, validate and request separate push approval
+before publishing/opening the PR. This also preserves any accidental local commits
+on `main`. If local `main` has unique commits or has diverged, do not reset it; ask
 for a safe cleanup plan. A clean new task can be branched directly from freshly
 fetched `origin/main` while that cleanup is pending.
 
@@ -259,10 +289,10 @@ fetched `origin/main` while that cleanup is pending.
    Never accept all of "ours"/"theirs" indiscriminately.
 3. Stage the resolved files explicitly: `git add -- <resolved-paths>` (replace the
    placeholder). Review `git diff --cached` and run `git diff --cached --check`.
-4. Run the relevant tests/validation. Present the resolution scope and suggested
-   merge message, then wait for explicit commit approval. Complete the merge
-   with `git commit -m` and the approved exact message; do not let
-   `git merge --continue` choose a message/create a commit without this gate.
+4. Run the relevant tests/validation, then follow [edit approval](#approve-the-edits)
+   and [commit approval](#approve-the-commit). Complete the merge using
+   `git commit -m` and the approved exact message. Do not let
+   `git merge --continue` choose a message or create a commit without approval.
 5. Rerun the full validation in step 3, request separate push approval and only
    then push normally; obtain renewed reviewer approval afterward.
 
