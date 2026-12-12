@@ -90,6 +90,34 @@ reported healthy; the PayLink container reached `http://electroco:8080/health`.
 The timeout run exercises the provider side of HC2. PayLink's `Unknown`
 transition and wallet hold require the Payments integration.
 
+## A2 — AquaCo water-biller mock (FR-15, HC3 provider fixture)
+
+On 2026-12-11 the [contract tests](../../mock-billers/aquaco/src/test/java/com/paylink/mock/aquaco/AquaCoContractTest.java)
+compiled and failed four times as expected: `GET /health` and the three
+`POST /soap` operations (inquiry, payment, status) returned `404`. There were
+no test errors or skips. The separate PayLink root `.\mvnw.cmd verify -B`
+passed all 29 tests.
+
+With the routes added, `.\mvnw.cmd -f mock-billers/aquaco/pom.xml verify -B`
+passed the **same four tests** on 2026-12-12 with no errors or skips, and the
+separate PayLink root `.\mvnw.cmd verify -B` passed all 33 tests.
+
+The [Docker build and wire examples](../../mock-billers/README.md#aquaco-v1)
+were checked on the local PayLink network. The build ran all four mock tests.
+Image `paylink-aquaco:v1` (`sha256:768b99f03d6f2ca22c24eb4b104bfd2379ca0a854e0761b5f56308777da803be`)
+reported healthy.
+
+| Live request | Observed result |
+|---|---|
+| Inquire for `2000000001`, pay `350.00` with `PL-A2-AQUA`, then look up the reference | Quote `350.00`, bill `AQ-INV-2000000001`; payment confirmed in 2.512 s; lookup returned `AQ-PL-A2-AQUA` in 0.006 s; the replay returned the same receipt. |
+| Pay `350.01` with `PL-A2-OVER`, then look up the reference | `REFUSED`, `OVER_BILL`; the lookup returned the same refusal in 0.009 s. |
+| Pay `350.00` for refusal fixture `2000000009` | `REFUSED`, `OVER_BILL`. |
+| Pay with a 1 s client timeout using `PL-A2-TIMEOUT` | The client timed out; a status lookup (no second submission) returned `CONFIRMED`, `AQ-PL-A2-TIMEOUT`. |
+| Reuse `PL-A2-AQUA` with `349.99`; look up an unknown reference | `409`; the unknown reference returned `404`. |
+
+The refusal run exercises the provider side of HC3. PayLink's `Failed`
+transition, hold release and SMS require the Payments and Notifications
+integration.
 ## K2 — Wallet audit and idempotency (shared providers)
 
 **Owner: Karim.** Work is on local branch `feat/k2-audit-idempotency`, based on
