@@ -96,6 +96,18 @@ the first saved response. `FinancialSubject` links the claim to the recorded
 payment or top-up when there is one. Replays do not rewrite the response, post
 money, or count toward velocity.
 
+**`AuditQueryPort`** backs the admin audit search:
+
+```java
+List<AuditRecord> search(AuditSearch search);
+```
+
+`AuditSearch` filters by actor account, action, subject type/ID, correlation ID,
+and an inclusive `from` / exclusive `to` time range, with a `limit` from 1 to
+200. Results are newest first. `GET /api/v1/admin/audit-events` is Admin-only
+and returns identifiers and reasons; it never returns stored metadata,
+credentials, or sensitive inputs.
+
 ### Alaa — Catalog and biller integration
 
 ```java
@@ -318,7 +330,7 @@ verification and block/unblock operations depend on the V4 audit provider.
 | K1 registration phone | Public signup requires a valid Egyptian mobile number. Duplicate email or phone returns `409`. | Karim, Azzam |
 
 The shared Java ports and fixtures live in `com.paylink.wallet.api`:
-`AuditEvent`, `AuditPort`, `IdempotencyPort`, `ClaimResult`, `SavedResponse`
-and `FinancialSubject`. The JDBC adapters live in
-`com.paylink.wallet.infrastructure` (`JdbcAuditAdapter`,
-`JdbcIdempotencyAdapter`).
+`AuditEvent`, `AuditPort`, `AuditQueryPort`, `AuditSearch`, `AuditRecord`,
+`IdempotencyPort`, `ClaimResult`, `SavedResponse` and `FinancialSubject`. The
+JDBC adapters live in `com.paylink.wallet.infrastructure` (`JdbcAuditAdapter`,
+`JdbcAuditQueryAdapter`, `JdbcIdempotencyAdapter`).
