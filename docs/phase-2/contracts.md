@@ -319,5 +319,6 @@ verification and block/unblock operations depend on the V4 audit provider.
 
 The shared Java ports and fixtures live in `com.paylink.wallet.api`:
 `AuditEvent`, `AuditPort`, `IdempotencyPort`, `ClaimResult`, `SavedResponse`
-and `FinancialSubject`. The audit JDBC adapter lives in
-`com.paylink.wallet.infrastructure.JdbcAuditAdapter`.
+and `FinancialSubject`. The JDBC adapters live in
+`com.paylink.wallet.infrastructure` (`JdbcAuditAdapter`,
+`JdbcIdempotencyAdapter`).

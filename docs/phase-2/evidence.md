@@ -108,11 +108,15 @@ The `com.paylink.wallet.api` package publishes `AuditEvent`,
 `FinancialSubject`, `SavedResponse`, `ClaimResult`, `AuditPort` and
 `IdempotencyPort`. `JdbcAuditAdapter` writes audit rows with JSONB metadata in
 the caller's transaction, so a failed financial write leaves no success audit.
+`JdbcIdempotencyAdapter` claims a scoped key with `INSERT ... ON CONFLICT DO
+NOTHING`, replays a completed response, and stores the response and
+`finished_at` when the claim finishes.
 
 | Date | Tested SHA | Command (Windows) | Result |
 |---|---|---|---|
 | 2026-12-12 | `6383469` (audit green) | `.\mvnw.cmd -Dtest=AuditPortIntegrationTest test -B` | 1 passed, no failures, errors, or skips. |
 | 2026-12-12 | `e147aa7` (idempotency red) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 1 error: no `IdempotencyPort` bean. Flyway applied V1–V4. |
+| 2026-12-12 | `b90661f` (idempotency green) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 1 passed, no failures, errors, or skips. |
 
 `AuditIntegrationTest` checks the V4 tables, required columns and the scoped
 idempotency unique constraint. `K2ContractPresenceTest` checks the public DTOs
@@ -121,7 +125,8 @@ event and asserts every persisted field and the JSONB metadata.
 `IdempotencyPortIntegrationTest` expects `NEW` plus a claim ID for the first
 claim, `CONFLICT` when the same key carries a different request hash, and
 `REPLAY` of the saved `201` response after `finish` when the original hash
-returns.
+returns. Payment/top-up linkage through `FinancialSubject` is deferred to
+those slices.
 
 Not yet run on this branch: full `.\mvnw.cmd verify -B`,
 `docker compose config --quiet`, and a V1-to-V4 upgrade path. Outstanding K2
