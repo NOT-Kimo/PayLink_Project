@@ -201,6 +201,31 @@ The rule still ignores the attempt count. These cases test only the decision
 given supplied usage. Counting attempts in the window, excluding same-key
 replays, applying an audited account block, and migrations remain separate work.
 
+## E2 — Distinct-attempt velocity limit: passing implementation (FR-19)
+
+On 2026-12-12, the [test from `55e54ad`](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+ran unchanged against the updated [rule](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+Before checking amounts, the rule compares the supplied prior-attempt count with
+the policy cap. At four prior attempts the current request is the fifth and
+continues to the amount checks. At five it is the sixth and is rejected, with an
+expiry of the current time plus the configured 10-minute duration.
+
+| Prior distinct attempts | Current attempt | Observed decision | Block expiry (UTC) |
+|---:|---|---|---|
+| 4 | Fifth | `ALLOWED` | — |
+| 5 | Sixth | `VELOCITY_LIMIT_EXCEEDED` | `2026-12-10T10:10:00Z` |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **8 passed**, including all
+  six amount cases; 0 failures, 0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **37 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+The rule reads time from a `Clock` bean when one exists and otherwise uses the
+system UTC clock, so the focused test uses its fixed clock without requiring a
+production clock bean. These cases verify the decision for supplied usage.
+Counting attempts in the 60-second window, excluding same-key replays, applying
+an audited account block, and migrations remain separate work.
+
 ## A2 — ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)

@@ -1,16 +1,23 @@
 package com.paylink.fraud.domain;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 
-/** Checks the bill principal against single-payment bounds and the customer's daily limit. */
+/**
+ * Checks distinct-attempt velocity, then the bill principal against single-payment bounds and the
+ * customer's daily limit.
+ */
 @Service
 final class ConfiguredFraudRuleChain implements FraudRuleChain {
   private final Optional<PolicyLookup> policies;
+  private final Clock clock;
 
-  ConfiguredFraudRuleChain(Optional<PolicyLookup> policies) {
+  ConfiguredFraudRuleChain(Optional<PolicyLookup> policies, Optional<Clock> clock) {
     this.policies = policies;
+    this.clock = clock.orElseGet(Clock::systemUTC);
   }
 
   @Override
@@ -20,6 +27,12 @@ final class ConfiguredFraudRuleChain implements FraudRuleChain {
         policies
             .flatMap(lookup -> lookup.forLevel(level))
             .orElseThrow(() -> new IllegalStateException("No payment limit policy for " + level));
+
+    if (usage.recentDistinctAttempts() >= policy.velocityMaxAttempts()) {
+      Instant blockedUntil = clock.instant().plus(policy.velocityBlockDuration());
+      return new Decision(
+          Outcome.VELOCITY_LIMIT_EXCEEDED, Optional.empty(), Optional.of(blockedUntil));
+    }
 
     BigDecimal minimum = policy.singleMinimum().max(bill.catalogMinimum());
     BigDecimal maximum = policy.singleMaximum().min(bill.catalogMaximum());
