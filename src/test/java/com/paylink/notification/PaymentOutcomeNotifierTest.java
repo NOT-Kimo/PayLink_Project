@@ -17,9 +17,7 @@ import com.paylink.notification.domain.PaymentOutcomeNotifier;
 import com.paylink.notification.domain.PaymentOutcomeTemplates;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -39,7 +37,7 @@ class PaymentOutcomeNotifierTest {
 
   @Test
   void completedEventCreatesOneSmsAndOnePushWithStableKeys() {
-    var store = new InMemoryStore();
+    var store = new InMemoryNotificationStore();
     var contacts = directory(new NotificationContact(ACCOUNT_ID, PHONE, PUSH_TOKEN));
 
     List<Notification> created = notifier(store, contacts).notify(completed());
@@ -65,7 +63,7 @@ class PaymentOutcomeNotifierTest {
 
   @Test
   void failedEventAddsTheSafeReasonToBothMessages() {
-    var store = new InMemoryStore();
+    var store = new InMemoryNotificationStore();
     var contacts = directory(new NotificationContact(ACCOUNT_ID, PHONE, PUSH_TOKEN));
 
     List<Notification> created =
@@ -79,7 +77,7 @@ class PaymentOutcomeNotifierTest {
 
   @Test
   void duplicateEventCreatesNoSecondDeliveries() {
-    var store = new InMemoryStore();
+    var store = new InMemoryNotificationStore();
     var notifier =
         notifier(store, directory(new NotificationContact(ACCOUNT_ID, PHONE, PUSH_TOKEN)));
 
@@ -94,7 +92,7 @@ class PaymentOutcomeNotifierTest {
 
   @Test
   void unknownRecipientCreatesNothing() {
-    var store = new InMemoryStore();
+    var store = new InMemoryNotificationStore();
 
     List<Notification> created = notifier(store, accountId -> Optional.empty()).notify(completed());
 
@@ -104,7 +102,7 @@ class PaymentOutcomeNotifierTest {
 
   @Test
   void contactWithoutPushTokenStillCreatesTheSms() {
-    var store = new InMemoryStore();
+    var store = new InMemoryNotificationStore();
     var contacts = directory(new NotificationContact(ACCOUNT_ID, PHONE, null));
 
     List<Notification> created = notifier(store, contacts).notify(completed());
@@ -144,27 +142,5 @@ class PaymentOutcomeNotifierTest {
   private static NotificationContactDirectory directory(NotificationContact contact) {
     return accountId ->
         accountId.equals(contact.accountId()) ? Optional.of(contact) : Optional.empty();
-  }
-
-  private static final class InMemoryStore implements NotificationStore {
-    private final Map<String, Notification> byKey = new LinkedHashMap<>();
-
-    @Override
-    public Optional<Notification> findByEventKey(String eventKey) {
-      return Optional.ofNullable(byKey.get(eventKey));
-    }
-
-    @Override
-    public void save(Notification notification) {
-      byKey.put(notification.eventKey(), notification);
-    }
-
-    private List<Notification> all() {
-      return List.copyOf(byKey.values());
-    }
-
-    private int size() {
-      return byKey.size();
-    }
   }
 }
