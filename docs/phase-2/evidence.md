@@ -106,6 +106,92 @@ Implementation files in the green commit:
 | 2026-12-12 | `97b2956f479aa37ef6028b5243a171b1507d4f95` | `docker compose config --quiet` | Passed. |
 | 2026-12-12 | `97b2956f479aa37ef6028b5243a171b1507d4f95` | `git diff --check` | Passed. |
 
+## K1 — Mock verification (FR-2)
+
+On `feat/k1-account-access`, Karim's mock verification was delivered in this
+red/green sequence; no separate refactor commit was needed because the green
+code already mirrors the existing controller/service/store patterns and is
+Spotless-clean:
+
+- `57f0b67` — red HTTP tests for `POST /api/v1/me/verification`
+- `d363592` — verification endpoint, service, store and audit
+
+Only a logged-in `CUSTOMER` can call the route; other roles receive `403
+FORBIDDEN` and unauthenticated callers receive `401` from the shared security
+filter. The request carries only a mock identity fixture,
+`{"mockId": "demo-verified-id"}`; the value is validated and discarded, never
+stored and never written to audit metadata. A `BASIC` account becomes
+`VERIFIED` (`200` with `accountId` and `verificationLevel`); an invalid,
+missing or blank fixture returns `400 VALIDATION_ERROR`, and an already
+verified account returns `400 ALREADY_VERIFIED` ("Customer is already
+verified"). A second verification creates no second wallet. The upgrade and
+its `ACCOUNT_VERIFIED` audit event (actor = the customer, reason "Mock
+identity fixture", correlation ID from `X-Correlation-Id` when supplied,
+`verificationLevel` old `BASIC` → new `VERIFIED`) commit in one transaction
+through the K2 `AuditPort`. No migration was needed: V2 already allows
+`BASIC` and `VERIFIED`, and daily limits follow the level through the fraud
+limit policies.
+
+Implementation files in the green commit:
+
+- `src/main/java/com/paylink/wallet/api/VerificationController.java`
+- `src/main/java/com/paylink/wallet/api/VerificationRequest.java`
+- `src/main/java/com/paylink/wallet/api/VerificationResponse.java`
+- `src/main/java/com/paylink/wallet/domain/VerificationService.java`
+- `src/main/java/com/paylink/wallet/domain/VerificationStore.java`
+- `src/main/java/com/paylink/wallet/infrastructure/JpaVerificationStore.java`
+- `src/test/java/com/paylink/wallet/VerificationApiTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `57f0b679f660f8a846b5a8018c73744efe43685e` (red) | `.\mvnw.cmd -Dtest=VerificationApiTest test -B` | 6 run, 5 expected failures (`404` because the route was absent), 0 errors, 0 skipped; the authentication test already passed through the existing security filter. |
+| 2026-12-12 | `d3635926dd4af5b30e41e497b79bc67719e11fc5` (green) | `.\mvnw.cmd -Dtest=VerificationApiTest test -B` | 6 passed, no failures, errors, or skips. |
+| 2026-12-12 | `d3635926dd4af5b30e41e497b79bc67719e11fc5` (green) | `.\mvnw.cmd verify -B` | 72 passed, no failures, errors, or skips. |
+
+## K1 — Support block and unblock
+
+On `feat/k1-account-access`, Karim's support block/unblock operations were
+delivered in this red/green sequence; no separate refactor commit was needed
+for the same reason as mock verification:
+
+- `3342271` — red HTTP tests for the support block/unblock routes
+- `7a7363b` — support endpoints, service, store and audit
+
+Only a logged-in `SUPPORT` account can call
+`POST /api/v1/support/accounts/{accountId}/block` and `.../unblock`; both
+require a non-blank `reason` (`400 VALIDATION_ERROR` otherwise). Unknown
+accounts return `404 NOT_FOUND` and other roles return `403 FORBIDDEN`.
+Success returns `200` with the effective restriction afterwards
+(`accountId`, `blocked`, `blockSource`, `blockReasonCode`, `blockedUntil`).
+Blocking sets an indefinite manual block (`MANUAL` / `MANUAL_REVIEW`, reason
+text, support actor, no expiry) under the target account row lock; an
+already-issued JWT then receives `403 ACCOUNT_BLOCKED` on protected routes.
+Unblocking clears all block fields together only when the effective source
+is `MANUAL`; an active velocity block is preserved and reported unchanged,
+and an expired velocity row counts as no effective restriction. Changes
+write `ACCOUNT_BLOCKED` / `ACCOUNT_UNBLOCKED` audit events in the same
+transaction (actor = support user, supplied reason, correlation ID, old/new
+restriction source); no-change outcomes write no audit row. A manual block
+applied after an expired velocity block has no expiry, so the old velocity
+expiry cannot weaken it.
+
+Implementation files in the green commit:
+
+- `src/main/java/com/paylink/wallet/api/SupportAccountController.java`
+- `src/main/java/com/paylink/wallet/api/SupportAccountRequest.java`
+- `src/main/java/com/paylink/wallet/api/SupportAccountResponse.java`
+- `src/main/java/com/paylink/wallet/domain/AccountRestrictionService.java`
+- `src/main/java/com/paylink/wallet/domain/AccountRestrictionStore.java`
+- `src/main/java/com/paylink/wallet/infrastructure/JpaAccountRestrictionStore.java`
+- `src/test/java/com/paylink/wallet/AccountBlockApiTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `3342271f6c55c0b2c40752305ad56ea4ec4df6b8` (red) | `.\mvnw.cmd -Dtest=AccountBlockApiTest test -B` | 7 run, 7 expected failures (`404` because the routes were absent), 0 errors, 0 skipped. |
+| 2026-12-13 | `7a7363b78be100e2d869801a342f98d00b11963e` (green) | `.\mvnw.cmd -Dtest=AccountBlockApiTest test -B` | 7 passed, no failures, errors, or skips. |
+| 2026-12-13 | `7a7363b78be100e2d869801a342f98d00b11963e` (green) | `.\mvnw.cmd verify -B` | 79 passed, no failures, errors, or skips. This is the final K1 regression result for this branch head. |
+| 2026-12-13 | `7a7363b78be100e2d869801a342f98d00b11963e` (green) | `docker compose config --quiet` | Passed. |
+
 ## A1 — Biller Catalog (FR-6, FR-7)
 
 [`4114464`](https://github.com/NOT-Kimo/PayLink_Project/commit/411446448cb226fb7609ce63c893de04f35c5c8a)
