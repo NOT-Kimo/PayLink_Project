@@ -452,3 +452,25 @@ On 2026-12-13 the [contract tests](../../mock-billers/topupnet/src/test/java/com
 compiled and failed six times as expected: `GET /health`, `POST /v1/topups`
 and `GET /v1/topups/{reference}` returned `404`. There were no test errors or
 skips. The separate PayLink root `.\mvnw.cmd verify -B` passed all 55 tests.
+
+With the routes added, `.\mvnw.cmd -f mock-billers/topupnet/pom.xml verify -B`
+passed the **same six tests** on 2026-12-13 with no errors or skips, and the
+separate PayLink root `.\mvnw.cmd verify -B` passed all 55 tests.
+
+The [Docker build and wire examples](../../mock-billers/README.md#topupnet-v1)
+were checked on the local PayLink network. The build ran all six mock tests.
+Image `paylink-topupnet:v1`
+(`sha256:d41533fd14b7ad9106c9559016ccb24a18a8a5a4802fa97ac4afd421bdf5a6f9`)
+reported healthy, and the mock called a host listener through
+`host.docker.internal`.
+
+| Live request | Observed result |
+|---|---|
+| Create `PL-A2-TOPUP` for `01000000001`, then look up the reference | `202` with `TU-PL-A2-TOPUP`; one `SUCCESS` callback arrived; the status became `SUCCESS`. |
+| Create `PL-A2-TOPUP-FAIL` for `01000000009` | `202`; the callback was `FAILED` with `PROVIDER_DECLINED`; the status matched. |
+| Create `PL-A2-TOPUP-DOUBLE` for `01000000012` | `202`; the same `SUCCESS` callback arrived twice (HC6 fixture). |
+| Reuse `PL-A2-TOPUP` with `51.00`; look up an unknown reference; send a 9-digit phone | `409`; `404`; `400`. |
+
+The double-callback run exercises the provider side of HC6. PayLink's single
+completion, duplicate-callback logging and wallet hold require the Payments
+integration.

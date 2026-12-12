@@ -79,7 +79,7 @@ class TopUpNetContractTest {
   @Test
   void acceptsFirstThenSendsSuccessCallbackOnce() throws Exception {
     long started = System.nanoTime();
-    HttpResponse<String> reply = postTopUp("0100000001", "PL-TOPUP-OK", "50.00");
+    HttpResponse<String> reply = postTopUp("01000000001", "PL-TOPUP-OK", "50.00");
 
     assertEquals(202, reply.statusCode(), () -> "POST /v1/topups: " + reply.body());
     JsonNode accepted = json.readTree(reply.body());
@@ -101,7 +101,7 @@ class TopUpNetContractTest {
     assertEquals("SUCCESS", finalStatus.path("status").asString());
     assertEquals(providerRef, finalStatus.path("providerRef").asString());
 
-    HttpResponse<String> replay = postTopUp("0100000001", "PL-TOPUP-OK", "50.00");
+    HttpResponse<String> replay = postTopUp("01000000001", "PL-TOPUP-OK", "50.00");
     assertEquals(202, replay.statusCode());
     assertEquals(providerRef, json.readTree(replay.body()).path("providerRef").asString());
     assertNull(callbacks.poll(1, TimeUnit.SECONDS), "A replay must not send another callback");
@@ -109,7 +109,7 @@ class TopUpNetContractTest {
 
   @Test
   void failureFixtureSendsFailedCallbackWithReason() throws Exception {
-    assertEquals(202, postTopUp("0100000009", "PL-TOPUP-FAIL", "50.00").statusCode());
+    assertEquals(202, postTopUp("01000000009", "PL-TOPUP-FAIL", "50.00").statusCode());
 
     JsonNode callback = json.readTree(awaitCallback());
     assertEquals("PL-TOPUP-FAIL", callback.path("reference").asString());
@@ -123,7 +123,7 @@ class TopUpNetContractTest {
 
   @Test
   void doubleCallbackFixtureSendsSuccessTwice() throws Exception {
-    assertEquals(202, postTopUp("0100000012", "PL-TOPUP-DOUBLE", "50.00").statusCode());
+    assertEquals(202, postTopUp("01000000012", "PL-TOPUP-DOUBLE", "50.00").statusCode());
 
     JsonNode first = json.readTree(awaitCallback());
     JsonNode second = json.readTree(awaitCallback());
@@ -138,12 +138,12 @@ class TopUpNetContractTest {
   @Test
   void reusesAProviderReferenceRejectsConflictsAndReturns404ForUnknownReferences()
       throws Exception {
-    assertEquals(202, postTopUp("0100000001", "PL-TOPUP-DUP", "50.00").statusCode());
-    HttpResponse<String> replay = postTopUp("0100000001", "PL-TOPUP-DUP", "50.00");
+    assertEquals(202, postTopUp("01000000001", "PL-TOPUP-DUP", "50.00").statusCode());
+    HttpResponse<String> replay = postTopUp("01000000001", "PL-TOPUP-DUP", "50.00");
     assertEquals(202, replay.statusCode());
     assertEquals("TU-PL-TOPUP-DUP", json.readTree(replay.body()).path("providerRef").asString());
 
-    HttpResponse<String> conflict = postTopUp("0100000001", "PL-TOPUP-DUP", "51.00");
+    HttpResponse<String> conflict = postTopUp("01000000001", "PL-TOPUP-DUP", "51.00");
     assertEquals(409, conflict.statusCode(), () -> "Expected 409: " + conflict.body());
 
     assertEquals(404, statusReply("PL-TOPUP-MISSING").statusCode());
@@ -153,12 +153,12 @@ class TopUpNetContractTest {
   @Test
   void rejectsInvalidTopUpRequests() throws Exception {
     assertBadRequest(postTopUp("010000000", "PL-TOPUP-B1", "50.00"));
-    assertBadRequest(postTopUp("0100000001", "PL TOPUP", "50.00"));
-    assertBadRequest(postTopUp("0100000001", "PL-TOPUP-B3", "0.00"));
-    assertBadRequest(postTopUp("0100000001", "PL-TOPUP-B4", "-5.00"));
-    assertBadRequest(postTopUp("0100000001", "PL-TOPUP-B5", "50.00", ""));
+    assertBadRequest(postTopUp("01000000001", "PL TOPUP", "50.00"));
+    assertBadRequest(postTopUp("01000000001", "PL-TOPUP-B3", "0.00"));
+    assertBadRequest(postTopUp("01000000001", "PL-TOPUP-B4", "-5.00"));
+    assertBadRequest(postTopUp("01000000001", "PL-TOPUP-B5", "50.00", ""));
     assertBadRequest(
-        postTopUp("0100000001", "PL-TOPUP-B6", "50.00", "ftp://example.com/callbacks"));
+        postTopUp("01000000001", "PL-TOPUP-B6", "50.00", "ftp://example.com/callbacks"));
   }
 
   private HttpResponse<String> postTopUp(String phone, String reference, String amount)
