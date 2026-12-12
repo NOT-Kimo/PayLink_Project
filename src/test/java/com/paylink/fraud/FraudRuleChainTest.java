@@ -21,6 +21,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.ObjectProvider;
@@ -109,6 +110,34 @@ class FraudRuleChainTest {
         () -> assertEquals(expectedOutcome, decision.outcome(), "outcome"),
         () -> assertEquals(Optional.empty(), decision.violatedLimit(), "violated limit"),
         () -> assertEquals(expectedExpiry, decision.blockedUntil(), "block expiry"));
+  }
+
+  @Test
+  void allowsActiveUnrestrictedCustomer() {
+    var customer = new Customer(new UUID(0, 3), VerificationLevel.BASIC, true, false);
+    var bill = new Bill(egp("100.00"), egp("1.00"), egp("20000.00"));
+    var usage = new Usage(LocalDate.now(clock), egp("0.00"), 0);
+
+    var decision = chains.getObject().check(customer, bill, usage);
+
+    assertAll(
+        () -> assertEquals(Outcome.ALLOWED, decision.outcome(), "outcome"),
+        () -> assertEquals(Optional.empty(), decision.violatedLimit(), "violated limit"),
+        () -> assertEquals(Optional.empty(), decision.blockedUntil(), "block expiry"));
+  }
+
+  @Test
+  void rejectsRestrictedCustomerWithoutLimitOrBlockExpiry() {
+    var customer = new Customer(new UUID(0, 4), VerificationLevel.BASIC, true, true);
+    var bill = new Bill(egp("100.00"), egp("1.00"), egp("20000.00"));
+    var usage = new Usage(LocalDate.now(clock), egp("0.00"), 0);
+
+    var decision = chains.getObject().check(customer, bill, usage);
+
+    assertAll(
+        () -> assertEquals(Outcome.ACCOUNT_RESTRICTED, decision.outcome(), "outcome"),
+        () -> assertEquals(Optional.empty(), decision.violatedLimit(), "violated limit"),
+        () -> assertEquals(Optional.empty(), decision.blockedUntil(), "block expiry"));
   }
 
   private static BigDecimal egp(String value) {

@@ -226,6 +226,48 @@ production clock bean. These cases verify the decision for supplied usage.
 Counting attempts in the 60-second window, excluding same-key replays, applying
 an audited account block, and migrations remain separate work.
 
+## E2 — Restricted-account check: first failing test (E2 fraud chain)
+
+On 2026-12-12, local edits on `feat/payment-limits` at `cbdc747` added two
+independent cases to
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java).
+Both use the fixed `2026-12-10T10:00:00Z` clock in `Africa/Cairo`, a valid
+`100.00` EGP bill inside the catalog and policy bounds, no prior principal, and
+no prior distinct attempts. The customer is BASIC and active in both cases; only
+the `restricted` flag changes.
+
+The first case is the control: an active, unrestricted customer must stay
+`ALLOWED`. The second requires the chain to reject a restricted customer with
+the new `ACCOUNT_RESTRICTED` outcome. Because no EGP limit is crossed and the
+`Customer` record carries no block expiry, both cases expect no violated limit
+and no block expiry.
+
+| Customer | Expected decision | Observed decision | Result |
+|---|---|---|---|
+| Active, unrestricted | `ALLOWED`, no limit, no expiry | `ALLOWED`, no limit, no expiry | Pass |
+| Active, restricted | `ACCOUNT_RESTRICTED`, no limit, no expiry | `ALLOWED`, no limit, no expiry | Fail |
+
+Command:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+**Observed: 10 cases ran, 9 passed, 1 failed, 0 errors, 0 skipped (exit 1).**
+Spotless and compilation passed with Java 21. The failure was:
+
+```text
+outcome ==> expected: <ACCOUNT_RESTRICTED> but was: <ALLOWED>
+```
+
+The test-compile step required the `ACCOUNT_RESTRICTED` enum constant, but the
+rule chain still ignores both `Customer.active` and `Customer.restricted`. The
+control case passed, and the restricted case's limit and expiry assertions also
+passed; only the outcome was wrong. This test covers supplied customer flags
+only. Disabled accounts (`active = false`), real Account-port restrictions, block
+expiry, database policies, and ordering against velocity and amount checks remain
+separate work.
+
 ## A2 — ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)

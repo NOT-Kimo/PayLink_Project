@@ -42,6 +42,7 @@ public interface FraudRuleChain {
 
   enum Outcome {
     ALLOWED,
+    ACCOUNT_RESTRICTED,
     BELOW_SINGLE_MINIMUM,
     ABOVE_SINGLE_MAXIMUM,
     DAILY_LIMIT_EXCEEDED,
