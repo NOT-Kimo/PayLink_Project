@@ -6,7 +6,7 @@ These standalone servers simulate the providers in [the biller contracts](../doc
 |-----------|--------------------|------------------------|--------------------|
 | ElectroCo | Electricity bills  | REST / JSON            | [v1](#electroco-v1) |
 | AquaCo    | Water bills        | SOAP-style XML / HTTP  | [v1](#aquaco-v1)   |
-| TopUpNet  | Mobile top-up      | REST / JSON (async)    | Planned            |
+| TopUpNet  | Mobile top-up      | REST / JSON (async)    | [v1](#topupnet-v1) |
 | NetCo     | Internet bills     | Daily batch CSV        | Future / Optional  |
 
 ## ElectroCo v1
@@ -111,3 +111,63 @@ digits, dots, dashes and underscores.
 | `AQUACO_BILL_AMOUNT_EGP` | `350.00` | Amount quoted for any ten-digit customer number |
 | `AQUACO_REFUSAL_CUSTOMER_NUMBER` | `2000000009` | Customer whose payments are always refused |
 | `AQUACO_PAYMENT_DELAY` | `2500ms` | How long every payment reply waits |
+
+## TopUpNet v1
+
+Run from the PayLink repository root:
+
+```sh
+docker build -t paylink-topupnet:v1 mock-billers/topupnet
+docker run -d --name topupnet -p 127.0.0.1:8083:8080 paylink-topupnet:v1
+```
+
+The build runs the contract tests. The container serves `http://localhost:8083`
+and checks its own `/health` route. To make it reachable as `http://topupnet:8080`
+from the running PayLink containers, add `--network paylink_project_default`
+before the image name in `docker run`. The mock needs no database.
+
+TopUpNet is asynchronous: the create call only accepts the request, and the
+final result arrives later as a JSON callback to the `callbackUrl` supplied in
+that request. The callback URL must be absolute and use `http` or `https`. The
+real provider calls back minutes later; the mock waits three seconds by default
+so tests stay fast.
+
+### Request and response examples
+
+Send JSON with `Content-Type: application/json`. Send the top-up principal in
+EGP without the PayLink fee.
+
+| Request | JSON body | Response (`202`) |
+|---|---|---|
+| `GET /health` | — | `{"status":"UP"}` |
+| `POST /v1/topups` | `{"phoneNumber":"01000000001","reference":"PL-001","amountEgp":"50.00","callbackUrl":"http://localhost:9000/callbacks"}` | `{"status":"ACCEPTED","providerRef":"TU-PL-001"}` |
+| `GET /v1/topups/PL-001` | — | `{"reference":"PL-001","providerRef":"TU-PL-001","status":"PENDING"}` |
+
+After the configured delay the mock posts one of these to the callback URL:
+
+```json
+{"reference":"PL-001","providerRef":"TU-PL-001","status":"SUCCESS"}
+{"reference":"PL-001","providerRef":"TU-PL-001","status":"FAILED","reason":"PROVIDER_DECLINED"}
+```
+
+The status lookup returns `PENDING` until the callback has been produced, then
+`SUCCESS` or `FAILED` (with `reason`).
+
+Normal fixture: `01000000001` receives one `SUCCESS` callback. Failure fixture:
+`01000000009` receives one `FAILED` callback with `PROVIDER_DECLINED`.
+Double-callback fixture: `01000000012` receives the same `SUCCESS` callback
+**twice**, so PayLink can prove the duplicate is ignored and logged (HC6).
+
+The mock keeps one result per PayLink reference in memory until it restarts.
+Repeating a top-up with the same phone, amount and callback URL returns the
+same `providerRef` and schedules no second callback. Reusing the reference with
+different details returns `409`. An unknown reference returns `404`. Invalid
+requests — a phone that is not eleven digits starting with `01`, a malformed
+reference, a nonpositive amount, a missing callback URL or a non-http(s) URL —
+return `400`.
+
+| Environment variable | Default | Controls |
+|---|---|---|
+| `TOPUPNET_CALLBACK_DELAY` | `3s` | How long the mock waits before calling back |
+| `TOPUPNET_FAILURE_PHONE_NUMBER` | `01000000009` | Phone whose callback is `FAILED` |
+| `TOPUPNET_DOUBLE_CALLBACK_PHONE_NUMBER` | `01000000012` | Phone that receives two `SUCCESS` callbacks |
