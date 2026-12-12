@@ -82,6 +82,30 @@ an audit event. The existing V2 migration was not changed.
 | 2026-12-12 | `890e2f5e1247219d51939ddd2b42219d8fb1cf70` | `.\mvnw.cmd -Dtest=AccountAccessPortContractTest test -B` | 1 passed, no failures, errors, or skips; Spotless check passed. |
 | 2026-12-12 | `890e2f5e1247219d51939ddd2b42219d8fb1cf70` | `.\mvnw.cmd verify -B` | 42 passed, no failures, errors, or skips. PostgreSQL 16 Testcontainers, Flyway fresh and V1-upgrade migrations through V3, startup/OpenAPI checks, and Spotless ran. |
 
+## K1 — Local synthetic staff and agent provisioning
+
+Provisioning is opt-in and runs only with the Spring `local` profile. Credentials are supplied through local environment configuration and are not committed; stored passwords use BCrypt. The configured `AGENT` receives one wallet with `WALLET_AVAILABLE` and `WALLET_HELD` ledger accounts. `SUPPORT` and `ADMIN` accounts have no wallet by default. Public signup still creates only `CUSTOMER` / `BASIC` accounts. A same-role account already using a configured email is retained; using an email already assigned to another role stops startup safely.
+
+The red/green implementation commits were `b3723f5` (configured staff and agent provisioning tests) and `97b2956` (local provisioning implementation). The integration coverage is in [AccountApiTest](../../src/test/java/com/paylink/wallet/AccountApiTest.java).
+
+Implementation files in the green commit:
+
+- `.env.example`
+- `docker-compose.yml`
+- `src/main/java/com/paylink/wallet/domain/AccountCredentialRules.java`
+- `src/main/java/com/paylink/wallet/infrastructure/AccountEntity.java`
+- `src/main/java/com/paylink/wallet/infrastructure/LocalAccountProvisioningRunner.java`
+- `src/main/java/com/paylink/wallet/infrastructure/LocalProvisioningConfiguration.java`
+- `src/main/java/com/paylink/wallet/infrastructure/LocalProvisioningProperties.java`
+- `src/main/resources/application.yml`
+- `src/test/java/com/paylink/wallet/AccountApiTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `97b2956f479aa37ef6028b5243a171b1507d4f95` | `.\mvnw.cmd verify -B` | 44 passed, no failures, errors, or skips. PostgreSQL Testcontainers and Spotless ran. |
+| 2026-12-12 | `97b2956f479aa37ef6028b5243a171b1507d4f95` | `docker compose config --quiet` | Passed. |
+| 2026-12-12 | `97b2956f479aa37ef6028b5243a171b1507d4f95` | `git diff --check` | Passed. |
+
 ## A1 — Biller Catalog (FR-6, FR-7)
 
 [`4114464`](https://github.com/NOT-Kimo/PayLink_Project/commit/411446448cb226fb7609ce63c893de04f35c5c8a)
