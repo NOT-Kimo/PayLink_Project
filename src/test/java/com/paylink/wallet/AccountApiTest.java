@@ -62,6 +62,21 @@ class AccountApiTest {
     registry.add(
         "paylink.login.jwt.signing-key",
         () -> Base64.getEncoder().encodeToString(TEST_SIGNING_KEY));
+    registerProvisioningFixture(registry, 0, "AGENT", "Agent", "01000000031");
+    registerProvisioningFixture(registry, 1, "SUPPORT", "Support", null);
+    registerProvisioningFixture(registry, 2, "ADMIN", "Admin", null);
+  }
+
+  private static void registerProvisioningFixture(
+      DynamicPropertyRegistry registry, int index, String role, String label, String phone) {
+    String prefix = "paylink.provisioning.accounts[" + index + "].";
+    registry.add(prefix + "role", () -> role);
+    registry.add(prefix + "display-name", () -> "Synthetic " + label);
+    registry.add(prefix + "email", () -> "provision." + label.toLowerCase() + "@example.test");
+    if (phone != null) {
+      registry.add(prefix + "phone", () -> phone);
+    }
+    registry.add(prefix + "password", () -> "Demo-Only-Provision!23");
   }
 
   @Test
@@ -85,6 +100,81 @@ class AccountApiTest {
     HttpResponse<String> duplicatePhone = register("another.customer@example.test", phone);
     assertEquals(409, duplicatePhone.statusCode(), duplicatePhone.body());
     assertEquals(countsAfterSignup, rowCounts(), "Duplicate phone changed row counts");
+  }
+
+  @Test
+  void localConfigurationProvisionsAgentWalletAndStaffWithoutWallets() {
+    assertEquals(
+        3,
+        jdbc.queryForObject(
+            "SELECT count(*) FROM accounts WHERE email IN (?, ?, ?)",
+            Integer.class,
+            "provision.agent@example.test",
+            "provision.support@example.test",
+            "provision.admin@example.test"),
+        "Expected the three configured synthetic accounts to be provisioned");
+    UUID agentId = accountIdFor("provision.agent@example.test");
+    UUID supportId = accountIdFor("provision.support@example.test");
+    UUID adminId = accountIdFor("provision.admin@example.test");
+
+    assertAll(
+        () -> assertEquals("AGENT", accountType(agentId)),
+        () -> assertEquals(1, walletCount(agentId)),
+        () ->
+            assertEquals(
+                List.of("WALLET_AVAILABLE", "WALLET_HELD"),
+                jdbc.queryForList(
+                    "SELECT account_kind FROM ledger_accounts WHERE wallet_id = "
+                        + "(SELECT id FROM wallets WHERE owner_account_id = ?) "
+                        + "ORDER BY account_kind",
+                    String.class,
+                    agentId)),
+        () -> assertEquals("SUPPORT", accountType(supportId)),
+        () -> assertEquals(0, walletCount(supportId)),
+        () -> assertEquals("ADMIN", accountType(adminId)),
+        () -> assertEquals(0, walletCount(adminId)));
+  }
+
+  @Test
+  void publicRegistrationCannotChooseAPrivilegedRole() throws Exception {
+    HttpResponse<String> response =
+        postJson(
+            "/api/v1/auth/register",
+            Map.of(
+                "displayName", "Role Boundary Fixture",
+                "email", "role.boundary@example.test",
+                "phone", "01000000032",
+                "password", FIXTURE_PASSWORD,
+                "role", "ADMIN",
+                "accountType", "ADMIN"));
+
+    assertEquals(201, response.statusCode(), response.body());
+    UUID accountId =
+        UUID.fromString(objectMapper.readTree(response.body()).path("accountId").asString());
+    assertAll(
+        () -> assertEquals("CUSTOMER", accountType(accountId)),
+        () ->
+            assertEquals(
+                "BASIC",
+                jdbc.queryForObject(
+                    "SELECT verification_level FROM accounts WHERE id = ?",
+                    String.class,
+                    accountId)),
+        () -> assertEquals(1, walletCount(accountId)));
+  }
+
+  private UUID accountIdFor(String email) {
+    return jdbc.queryForObject("SELECT id FROM accounts WHERE email = ?", UUID.class, email);
+  }
+
+  private String accountType(UUID accountId) {
+    return jdbc.queryForObject(
+        "SELECT account_type FROM accounts WHERE id = ?", String.class, accountId);
+  }
+
+  private int walletCount(UUID accountId) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM wallets WHERE owner_account_id = ?", Integer.class, accountId);
   }
 
   @Test
