@@ -140,6 +140,34 @@ class FraudRuleChainTest {
         () -> assertEquals(Optional.empty(), decision.blockedUntil(), "block expiry"));
   }
 
+  @Test
+  void rejectsDisabledCustomerWithoutLimitOrBlockExpiry() {
+    var customer = new Customer(new UUID(0, 5), VerificationLevel.BASIC, false, false);
+    var bill = new Bill(egp("100.00"), egp("1.00"), egp("20000.00"));
+    var usage = new Usage(LocalDate.now(clock), egp("0.00"), 0);
+
+    var decision = chains.getObject().check(customer, bill, usage);
+
+    assertAll(
+        () -> assertEquals(Outcome.ACCOUNT_RESTRICTED, decision.outcome(), "outcome"),
+        () -> assertEquals(Optional.empty(), decision.violatedLimit(), "violated limit"),
+        () -> assertEquals(Optional.empty(), decision.blockedUntil(), "block expiry"));
+  }
+
+  @Test
+  void rejectsRestrictedCustomerBeforeVelocityAndAmountChecks() {
+    var customer = new Customer(new UUID(0, 6), VerificationLevel.BASIC, true, true);
+    var bill = new Bill(egp("4.99"), egp("1.00"), egp("20000.00"));
+    var usage = new Usage(LocalDate.now(clock), egp("4800.00"), 5);
+
+    var decision = chains.getObject().check(customer, bill, usage);
+
+    assertAll(
+        () -> assertEquals(Outcome.ACCOUNT_RESTRICTED, decision.outcome(), "outcome"),
+        () -> assertEquals(Optional.empty(), decision.violatedLimit(), "violated limit"),
+        () -> assertEquals(Optional.empty(), decision.blockedUntil(), "block expiry"));
+  }
+
   private static BigDecimal egp(String value) {
     return new BigDecimal(value);
   }

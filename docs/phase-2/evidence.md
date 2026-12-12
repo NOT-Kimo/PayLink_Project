@@ -303,6 +303,32 @@ This verifies the decision for supplied customer flags. Disabled accounts
 dedicated case. Real Account-port restrictions, block expiry, database policies,
 and ordering against velocity and amount checks remain separate work.
 
+## E2 — Restricted-account coverage: disabled account and check order (E2 fraud chain)
+
+On 2026-12-12, local edits on `feat/payment-limits` after `e172fd4` added two
+coverage cases to
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java).
+Both use the fixed `2026-12-10T10:00:00Z` clock in `Africa/Cairo` and valid
+policy/catalog bounds unless stated otherwise.
+
+| Case | Customer and usage | Expected decision | Observed decision | Result |
+|---|---|---|---|---|
+| Disabled account | `active = false`, `restricted = false`, 0 attempts, `100.00` EGP bill | `ACCOUNT_RESTRICTED`, no limit, no expiry | `ACCOUNT_RESTRICTED`, no limit, no expiry | Pass |
+| Restriction before velocity/amount | `active = true`, `restricted = true`, 5 prior attempts, `4.99` EGP bill | `ACCOUNT_RESTRICTED`, no limit, no expiry | `ACCOUNT_RESTRICTED`, no limit, no expiry | Pass |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **12 passed**, 0 failures,
+  0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **45 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+Both cases passed immediately because the green fix already rejected inactive
+and restricted customers before other checks. This is coverage, not a new
+red/green step. It verifies the disabled branch and proves that a restricted
+customer with a velocity-cap count and a below-minimum bill is reported as
+`ACCOUNT_RESTRICTED`, not as a velocity or amount failure. Real Account-port
+restrictions, block expiry, database policies, and usage counting remain
+separate work.
+
 ## A2 — ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
