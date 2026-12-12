@@ -45,6 +45,43 @@ The local implementation on `feat/account-access` passed all **13** account
 tests with `.\mvnw.cmd -Dtest=AccountApiTest test -B` and all **33** tests with
 `.\mvnw.cmd verify -B`, with no failures, errors, or skips.
 
+## K1 — Account access port
+
+On `feat/k1-account-access`, Karim's AccountAccessPort work was delivered in this
+red/green sequence:
+
+- `13c35fb` — contract-presence test
+- `6f0ae42` — public account-access API and DTOs
+- `f078f4a` — PostgreSQL integration tests
+- `890e2f5` — wallet-owned implementation and passing tests
+
+The public API is in `com.paylink.wallet.api`. `AccountAccessPort` exposes
+`findById`, `lockCustomer`, `findContact`, and `applyVelocityBlock`. An account
+snapshot contains the account ID, optional wallet ID, role, verification level,
+status, and optional effective restriction. For example, an active BASIC
+customer with a wallet and no current restriction is represented as
+`AccountAccess(id, Optional.of(walletId), "CUSTOMER", "BASIC", "ACTIVE", Optional.empty())`.
+Contact snapshots contain email and an optional phone number.
+
+The PostgreSQL tests check account and contact lookup, that a customer row lock
+remains held until the caller's transaction ends, and velocity-block behavior.
+Velocity blocks affect active customers, preserve an existing manual block, and
+leave disabled accounts unchanged; a non-customer target is rejected with
+`IllegalStateException`. Lookup recalculates whether a velocity restriction is
+currently effective after expiry, but does not clear the stored expired block
+fields.
+
+This is a port and persistence implementation, not the remaining K1 user-facing
+features. No verification or support block/unblock endpoints, staff provisioning,
+or top-ups were added. K2 `AuditPort` was not available: the optional audit
+reason is saved in V2's `block_reason` field, but this operation does not append
+an audit event. The existing V2 migration was not changed.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `890e2f5e1247219d51939ddd2b42219d8fb1cf70` | `.\mvnw.cmd -Dtest=AccountAccessPortContractTest test -B` | 1 passed, no failures, errors, or skips; Spotless check passed. |
+| 2026-12-12 | `890e2f5e1247219d51939ddd2b42219d8fb1cf70` | `.\mvnw.cmd verify -B` | 42 passed, no failures, errors, or skips. PostgreSQL 16 Testcontainers, Flyway fresh and V1-upgrade migrations through V3, startup/OpenAPI checks, and Spotless ran. |
+
 ## A1 — Biller Catalog (FR-6, FR-7)
 
 [`4114464`](https://github.com/NOT-Kimo/PayLink_Project/commit/411446448cb226fb7609ce63c893de04f35c5c8a)
