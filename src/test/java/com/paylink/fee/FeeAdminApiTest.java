@@ -22,10 +22,13 @@ import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fee.domain.FeeRuleAudit;
 import com.paylink.fee.domain.FeeStrategy;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -49,6 +52,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -69,15 +73,15 @@ import tools.jackson.databind.ObjectMapper;
 @Import(FeeAdminApiTest.Dependencies.class)
 class FeeAdminApiTest {
   private static final String RULES = "/api/v1/admin/fee-rules";
+  private static final String FIXTURE_PASSWORD = "Fee-Admin-Test!23";
+  private static final byte[] TEST_SIGNING_KEY =
+      "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
   private static final Instant NOW = Instant.parse("2026-12-10T12:00:00Z");
   private static final UUID ELECTRICITY_SERVICE_ID = new UUID(0, 1);
   private static final UUID WATER_SERVICE_ID = new UUID(0, 2);
   private static final UUID MOBILE_SERVICE_ID = new UUID(0, 3);
   private static final UUID SERVICE_ID = new UUID(0, 101);
   private static final UUID BILLER_ID = new UUID(0, 201);
-  private static final UUID ADMIN_ID = new UUID(0, 301);
-  private static final RequestPostProcessor ADMIN = actor(ADMIN_ID, "ADMIN");
-  private static final RequestPostProcessor CUSTOMER = actor(new UUID(0, 302), "CUSTOMER");
 
   @Container static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
@@ -91,6 +95,9 @@ class FeeAdminApiTest {
         "spring.flyway.placeholders.feeElectricityServiceId", ELECTRICITY_SERVICE_ID::toString);
     properties.add("spring.flyway.placeholders.feeWaterServiceId", WATER_SERVICE_ID::toString);
     properties.add("spring.flyway.placeholders.feeMobileServiceId", MOBILE_SERVICE_ID::toString);
+    properties.add(
+        "paylink.login.jwt.signing-key",
+        () -> Base64.getEncoder().encodeToString(TEST_SIGNING_KEY));
   }
 
   @TestConfiguration(proxyBeanMethods = false)
@@ -111,7 +118,11 @@ class FeeAdminApiTest {
   @Autowired private ObjectMapper json;
   @Autowired private FeeRuleAudit audit;
   @Autowired private Flyway flyway;
+  @Autowired private JdbcTemplate jdbc;
   private MockMvc mvc;
+  private static UUID adminAccountId;
+  private static String adminToken;
+  private static String customerToken;
 
   @BeforeAll
   static void insertCatalogScenarios(@Autowired DataSource dataSource) {
@@ -120,9 +131,10 @@ class FeeAdminApiTest {
   }
 
   @BeforeEach
-  void setUp() {
+  void setUp() throws Exception {
     reset(audit);
     mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+    authenticate();
   }
 
   @Test
@@ -192,7 +204,7 @@ class FeeAdminApiTest {
     Callable<Integer> create =
         () -> {
           start.await(10, TimeUnit.SECONDS);
-          return mvc.perform(postRule(input).with(ADMIN)).andReturn().getResponse().getStatus();
+          return mvc.perform(postRule(input).with(admin())).andReturn().getResponse().getStatus();
         };
     try (var workers = Executors.newFixedThreadPool(2)) {
       var first = workers.submit(create);
@@ -212,23 +224,23 @@ class FeeAdminApiTest {
     assertEquals(id, first.feeRuleId());
     assertEquals(new BigDecimal("2.50"), first.fee());
 
-    mvc.perform(edit(id, "3.25", "Adjust test fee").with(ADMIN)).andExpect(status().isOk());
+    mvc.perform(edit(id, "3.25", "Adjust test fee").with(admin())).andExpect(status().isOk());
     FeeQuote updated = quote(pricing, SERVICE_ID);
     assertEquals(id, updated.feeRuleId());
     assertEquals(new BigDecimal("3.25"), updated.fee());
     assertEquals(new BigDecimal("353.25"), updated.total());
 
-    mvc.perform(edit(id, "-1.00", "Invalid fee").with(ADMIN))
+    mvc.perform(edit(id, "-1.00", "Invalid fee").with(admin()))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     mvc.perform(
             patch(RULES + "/{id}", id)
                 .contentType(APPLICATION_JSON)
                 .content("{\"rate\":\"0.015\",\"reason\":\"Invalid fixed-rule parameter\"}")
-                .with(ADMIN))
+                .with(admin()))
         .andExpect(status().isBadRequest());
-    mvc.perform(edit(id, "3.25", "Already current").with(ADMIN)).andExpect(status().isOk());
-    mvc.perform(edit(id, "1.00", "Customer change").with(CUSTOMER))
+    mvc.perform(edit(id, "3.25", "Already current").with(admin())).andExpect(status().isOk());
+    mvc.perform(edit(id, "1.00", "Customer change").with(customer()))
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     assertEquals(updated, quote(pricing, SERVICE_ID));
@@ -240,7 +252,7 @@ class FeeAdminApiTest {
         .extracting(FeeRuleAudit.Change::reason)
         .containsExactly("Create test fee", "Adjust test fee");
     for (FeeRuleAudit.Change change : changes) {
-      assertEquals(ADMIN_ID, change.actorAccountId());
+      assertEquals(adminAccountId, change.actorAccountId());
       assertThat(change.correlationId()).isNotBlank();
       assertEquals(SERVICE_ID, change.after().serviceId());
       assertEquals(id, change.after().rule().id());
@@ -263,7 +275,7 @@ class FeeAdminApiTest {
         .when(audit)
         .append(any());
 
-    mvc.perform(edit(id, "3.25", "Try to adjust test fee").with(ADMIN))
+    mvc.perform(edit(id, "3.25", "Try to adjust test fee").with(admin()))
         .andExpect(status().is5xxServerError());
     assertEquals(original, quote(pricing, serviceId));
   }
@@ -273,12 +285,12 @@ class FeeAdminApiTest {
     Instant before = NOW.minusSeconds(60);
     Instant after = NOW.plusSeconds(60);
     UUID expired = create(promotion(BILLER_ID, before, NOW));
-    mvc.perform(postRule(promotion(BILLER_ID, before, after)).with(ADMIN))
+    mvc.perform(postRule(promotion(BILLER_ID, before, after)).with(admin()))
         .andExpect(status().isConflict());
     UUID active = create(promotion(BILLER_ID, NOW, after));
     UUID otherBiller = create(promotion(new UUID(0, 202), before, after));
 
-    JsonNode listed = read(get(RULES).with(ADMIN), 200);
+    JsonNode listed = read(get(RULES).with(admin()), 200);
     assertThat(listed.findValuesAsString("ruleId"))
         .contains(active.toString(), otherBiller.toString())
         .doesNotContain(expired.toString());
@@ -306,18 +318,18 @@ class FeeAdminApiTest {
     UUID serviceId = new UUID(0, 102);
     mvc.perform(
             postRule(tierDefinition.formatted(serviceId, NOW, "24.99", "201.00", "400.00"))
-                .with(ADMIN))
+                .with(admin()))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     mvc.perform(
             postRule(tierDefinition.formatted(serviceId, NOW, "25.00", "200.00", "400.00"))
-                .with(ADMIN))
+                .with(admin()))
         .andExpect(status().isBadRequest())
         .andExpect(
             jsonPath("$.message").value("Fee tiers must cover the permitted service amounts"));
     mvc.perform(
             postRule(tierDefinition.formatted(serviceId, NOW, "24.99", "200.00", "399.99"))
-                .with(ADMIN))
+                .with(admin()))
         .andExpect(status().isBadRequest())
         .andExpect(
             jsonPath("$.message").value("Fee tiers must cover the permitted service amounts"));
@@ -336,7 +348,7 @@ class FeeAdminApiTest {
                     """
         {"tiers":[{"lowerBound":"0.00","upperBound":null,"fee":"3.00"}],"reason":"Replace tiers"}
         """)
-                .with(ADMIN))
+                .with(admin()))
         .andExpect(status().isOk());
     assertEquals(new BigDecimal("3.00"), quote(pricing, serviceId).fee());
   }
@@ -348,12 +360,16 @@ class FeeAdminApiTest {
     mvc.perform(request)
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-    mvc.perform(request.header(HttpHeaders.AUTHORIZATION, "Bearer not-a-token"))
-        .andExpect(status().isUnauthorized())
-        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-    mvc.perform(request.with(CUSTOMER))
+    mvc.perform(request.with(customer()))
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+  }
+
+  @Test
+  void rejectsMalformedBearerTokens() throws Exception {
+    mvc.perform(get(RULES).with(bearer("not-a-token")))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
   }
 
   static Stream<MockHttpServletRequestBuilder> adminRequests() {
@@ -364,7 +380,7 @@ class FeeAdminApiTest {
   }
 
   private UUID create(String body) throws Exception {
-    return UUID.fromString(read(postRule(body).with(ADMIN), 201).required("ruleId").asString());
+    return UUID.fromString(read(postRule(body).with(admin()), 201).required("ruleId").asString());
   }
 
   private JsonNode read(MockHttpServletRequestBuilder request, int expectedStatus)
@@ -412,10 +428,66 @@ class FeeAdminApiTest {
                 .formatted(amount, reason));
   }
 
-  private static RequestPostProcessor actor(UUID accountId, String role) {
+  private void authenticate() throws Exception {
+    if (adminToken != null) {
+      return;
+    }
+    adminAccountId = register("fee.admin@example.test", "01000000031");
+    register("fee.customer@example.test", "01000000032");
+    jdbc.update("UPDATE accounts SET account_type = 'ADMIN' WHERE id = ?", adminAccountId);
+    adminToken = login("fee.admin@example.test");
+    customerToken = login("fee.customer@example.test");
+  }
+
+  private UUID register(String email, String phone) throws Exception {
+    byte[] body =
+        mvc.perform(
+                post("/api/v1/auth/register")
+                    .contentType(APPLICATION_JSON)
+                    .content(
+                        json.writeValueAsString(
+                            Map.of(
+                                "displayName",
+                                "Fee Admin Fixture",
+                                "email",
+                                email,
+                                "phone",
+                                phone,
+                                "password",
+                                FIXTURE_PASSWORD))))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsByteArray();
+    return UUID.fromString(json.readTree(body).required("accountId").asString());
+  }
+
+  private String login(String email) throws Exception {
+    byte[] body =
+        mvc.perform(
+                post("/api/v1/auth/login")
+                    .contentType(APPLICATION_JSON)
+                    .content(
+                        json.writeValueAsString(
+                            Map.of("email", email, "password", FIXTURE_PASSWORD))))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsByteArray();
+    return json.readTree(body).required("accessToken").asString();
+  }
+
+  private RequestPostProcessor admin() {
+    return bearer(adminToken);
+  }
+
+  private RequestPostProcessor customer() {
+    return bearer(customerToken);
+  }
+
+  private static RequestPostProcessor bearer(String token) {
     return request -> {
-      request.setUserPrincipal(accountId::toString);
-      request.addUserRole(role);
+      request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
       return request;
     };
   }

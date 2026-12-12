@@ -96,7 +96,7 @@ estimate on that rounded fee is `0.40`.
 
 [FeeAdminApiTest](../../src/test/java/com/paylink/fee/FeeAdminApiTest.java) specifies
 `GET`/`POST /api/v1/admin/fee-rules` and `PATCH /api/v1/admin/fee-rules/{ruleId}`.
-It uses a fixed clock, synthetic servlet principals and PostgreSQL Testcontainers.
+It uses a fixed clock, real K1 login tokens and PostgreSQL Testcontainers.
 An audit test double captures the actor, reason, correlation ID and before/after fee rule;
 it can also fail an append to exercise rollback. The production audit adapter depends on V4.
 
@@ -120,6 +120,23 @@ concurrent creates for the same scope returned one `201` and one `409`, with
 one audit append. The OpenAPI check found all three operations and their write
 schemas. A repeat migration after the V1 upgrade applied zero changes.
 
+### Real K1 authentication
+
+At red commit `cc11101`, `FeeAdminApiTest` applied the production security chain
+through `springSecurity()` and added a malformed-token case while keeping the
+synthetic principals. The targeted run failed **8 of 11 cases**: every synthetic
+admin call returned `401`, and the three customer-role checks returned `401`
+instead of `403`.
+
+The green step registers a customer and an administrator through the real
+`POST /api/v1/auth/register` route, promotes the administrator row to `ADMIN`,
+and logs both in through `POST /api/v1/auth/login` with a test-scoped signing
+key. Every admin request then sends the issued JWT as a Bearer token.
+`.\mvnw.cmd "-Dtest=FeeAdminApiTest" test -B` passed **12 cases with no skips**:
+missing and malformed tokens return `401 UNAUTHENTICATED`, the customer token
+returns `403 FORBIDDEN`, and an active admin token can list, create and edit
+rules. The audit test double records the token's account UUID as the actor.
+
 ### Catalog integration
 
 [FeeStoreConfiguration](../../src/main/java/com/paylink/fee/infrastructure/FeeStoreConfiguration.java)
@@ -137,7 +154,8 @@ error in `.\mvnw.cmd "-Dtest=FeeAdminApiTest,PaylinkApplicationTests" test -B`
 On 2026-12-10, `.\mvnw.cmd verify -B` passed **43 tests** on V3 sync `95f3d72`
 and **44 tests** after adding the real Catalog adapter and the default-startup
 check. Both runs had zero failures and zero skips. The fee admin tests still
-used synthetic principals and the audit test double.
+used synthetic principals and the audit test double; the real K1 token flow is
+recorded above.
 
 ### Before PR #15 is ready
 
@@ -155,7 +173,8 @@ used synthetic principals and the audit test double.
   electricity `00000000-0000-0000-0000-000000000001`,
   water `00000000-0000-0000-0000-000000000002` and mobile `00000000-0000-0000-0000-000000000003`.
   Verify a fresh install and a V1 upgrade through V5 with the real migrations.
-  The real K1 admin edit and persisted audit record still need verification.
+  The persisted audit record still needs verification; the real K1 admin edit
+  is covered above.
 
 ## A2 — ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
