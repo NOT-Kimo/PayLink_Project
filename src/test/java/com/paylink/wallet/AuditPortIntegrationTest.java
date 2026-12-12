@@ -2,6 +2,7 @@ package com.paylink.wallet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.paylink.wallet.api.AuditEvent;
 import com.paylink.wallet.api.AuditPort;
@@ -16,6 +17,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -32,6 +35,8 @@ class AuditPortIntegrationTest {
   @Autowired private AuditPort audit;
 
   @Autowired private JdbcTemplate jdbc;
+
+  @Autowired private PlatformTransactionManager transactionManager;
 
   @DynamicPropertySource
   static void configureProperties(DynamicPropertyRegistry registry) {
@@ -78,5 +83,36 @@ class AuditPortIntegrationTest {
         "{\"verificationLevel\": {\"new\": \"VERIFIED\", \"old\": \"BASIC\"}}",
         row.get("metadata"));
     assertNotNull(row.get("occurred_at"));
+  }
+
+  @Test
+  void rollsBackWithCallerTransaction() {
+    UUID subjectId = UUID.fromString("00000000-0000-4000-8000-000000000002");
+    TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            transactions.executeWithoutResult(
+                status -> {
+                  audit.append(
+                      new AuditEvent(
+                          "SYSTEM",
+                          Optional.empty(),
+                          "ACCOUNT_VERIFIED",
+                          "ACCOUNT",
+                          subjectId,
+                          Optional.empty(),
+                          Optional.of("Rollback fixture"),
+                          Optional.empty(),
+                          Map.of(),
+                          Instant.parse("2026-12-12T18:05:00Z")));
+                  throw new IllegalStateException("force rollback");
+                }));
+
+    assertEquals(
+        0,
+        jdbc.queryForObject(
+            "SELECT count(*) FROM audit_events WHERE subject_id = ?", Integer.class, subjectId));
   }
 }
