@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -115,16 +115,18 @@ class AccountAccessPortIntegrationTest {
                           }));
 
       assertTrue(lockAcquired.await(5, TimeUnit.SECONDS), "Customer lock was not acquired");
-      assertThrows(
-          CannotAcquireLockException.class,
-          () ->
-              new TransactionTemplate(transactionManager)
-                  .executeWithoutResult(
-                      transaction ->
-                          jdbc.queryForObject(
-                              "SELECT id FROM accounts WHERE id = ? FOR UPDATE NOWAIT",
-                              UUID.class,
-                              customer.accountId())));
+      UncategorizedSQLException lockFailure =
+          assertThrows(
+              UncategorizedSQLException.class,
+              () ->
+                  new TransactionTemplate(transactionManager)
+                      .executeWithoutResult(
+                          transaction ->
+                              jdbc.queryForObject(
+                                  "SELECT id FROM accounts WHERE id = ? FOR UPDATE NOWAIT",
+                                  UUID.class,
+                                  customer.accountId())));
+      assertEquals("55P03", lockFailure.getSQLException().getSQLState());
     } finally {
       releaseLock.countDown();
       if (lockHolder != null) {
