@@ -29,6 +29,9 @@ paylink:
   notifications:
     retry-count: ${PAYLINK_NOTIFICATIONS_RETRY_COUNT:3}
     retry-delay: ${PAYLINK_NOTIFICATIONS_RETRY_DELAY:1m}
+    poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
+    # V10 stays outside the default Flyway scan until V9 lands.
+    persistence-enabled: ${PAYLINK_NOTIFICATIONS_PERSISTENCE_ENABLED:false}
 
 management:
   endpoints:

@@ -13,6 +13,7 @@ import com.paylink.notification.api.NotificationReadPort;
 import com.paylink.notification.api.NotificationReadPort.NotificationSummary;
 import com.paylink.notification.domain.Notification;
 import com.paylink.notification.domain.NotificationChannel;
+import com.paylink.notification.domain.NotificationScheduler;
 import com.paylink.notification.domain.NotificationStore;
 import com.paylink.notification.domain.RenderedNotification;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -65,6 +67,7 @@ class NotificationStoreIntegrationTest {
   @Autowired private NotificationReadPort readPort;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private Flyway flyway;
+  @Autowired private ApplicationContext context;
 
   @BeforeEach
   void reset() {
@@ -146,6 +149,12 @@ class NotificationStoreIntegrationTest {
               assertEquals(NOW, summary.lastAttemptAt());
               assertEquals(null, summary.sentAt());
             });
+  }
+
+  @Test
+  void registersSchedulerAndPollerWhenPersistenceIsEnabled() {
+    assertThat(context.getBeansOfType(NotificationScheduler.class)).hasSize(1);
+    assertThat(context.getBeansOfType(NotificationPoller.class)).hasSize(1);
   }
 
   @Test

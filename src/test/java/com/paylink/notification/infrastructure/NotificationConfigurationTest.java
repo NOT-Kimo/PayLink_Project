@@ -24,6 +24,7 @@ class NotificationConfigurationTest {
           NotificationProperties properties = context.getBean(NotificationProperties.class);
           assertThat(properties.retryCount()).isEqualTo(2);
           assertThat(properties.retryDelay()).isEqualTo(Duration.ofSeconds(30));
+          assertThat(properties.pollInterval()).isEqualTo(Duration.ofSeconds(30));
         });
   }
 
@@ -48,6 +49,18 @@ class NotificationConfigurationTest {
               assertThat(context).hasFailed();
               assertThat(context.getStartupFailure())
                   .hasRootCauseMessage("paylink.notifications.retry-delay cannot be negative");
+            });
+  }
+
+  @Test
+  void rejectsANonPositivePollInterval() {
+    runner
+        .withPropertyValues("paylink.notifications.poll-interval=0s")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .hasRootCauseMessage("paylink.notifications.poll-interval must be positive");
             });
   }
 }
