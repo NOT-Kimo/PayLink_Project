@@ -50,14 +50,18 @@ class PaymentOutcomeNotifierTest {
     assertEquals(0, sms.retryCount());
     assertNull(sms.content().subject());
     assertEquals(COMPLETED_BODY, sms.content().body());
-    assertEquals("payment.outcome.v1:" + EVENT_ID + ":" + ACCOUNT_ID + ":SMS", sms.eventKey());
+    assertEquals("payment.outcome.v1:" + EVENT_ID, sms.eventKey());
+    assertEquals(ACCOUNT_ID, sms.recipientAccountId());
+    assertEquals("payment.outcome.v1.COMPLETED.SMS", sms.templateCode());
+    assertEquals("PL-DEMO-1", sms.paymentReference());
 
     Notification push = created.get(1);
     assertEquals(PUSH, push.channel());
     assertEquals(PUSH_TOKEN, push.destination());
     assertEquals("Payment completed", push.content().subject());
     assertEquals(COMPLETED_BODY, push.content().body());
-    assertEquals("payment.outcome.v1:" + EVENT_ID + ":" + ACCOUNT_ID + ":PUSH", push.eventKey());
+    assertEquals(sms.eventKey(), push.eventKey());
+    assertEquals("payment.outcome.v1.COMPLETED.PUSH", push.templateCode());
     assertEquals(2, store.size());
   }
 
