@@ -64,6 +64,271 @@ failure rolls back the catalog write. Live authentication and shared V4 audit
 persistence were not exercised. Without an audit provider, a valid
 authenticated admin write returns `503 CATALOG_AUDIT_UNAVAILABLE`.
 
+## E2 — Single-payment limits: first failing test (FR-18)
+
+On 2026-12-10, on `feat/payment-limits` based on `b38bee2`, ran:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+uses a fresh active, unrestricted VERIFIED customer fixture for each amount,
+with zero prior attempts and `0.00` EGP of bill principal used that Cairo day.
+The clock is fixed at `2026-12-10T10:00:00Z` in `Africa/Cairo`. The in-memory
+policy sets a `30,000.00` EGP daily cap. The synthetic catalog allows
+`1.00`–`20,000.00` EGP, so it covers all four inputs.
+
+| Bill principal (EGP, excluding fees) | Expected single-payment decision |
+|---:|---|
+| 4.99 | Reject: below the 5.00 minimum |
+| 5.00 | Allow |
+| 10,000.00 | Allow |
+| 10,000.01 | Reject: above the 10,000.00 maximum |
+
+**Observed: 4 cases ran, 4 failures, 0 errors, 0 skipped (exit 1).** All four
+stopped at the assertion that a rule chain was available. The first failure was:
+
+```text
+No FraudRuleChain implementation to evaluate 4.99 EGP ==> expected: not <null>
+```
+
+The other three reported the same missing implementation for their own amount.
+The [internal interface](../../src/main/java/com/paylink/fraud/domain/FraudRuleChain.java)
+declares the check, but no implementation was found. `check` was never called;
+none of the four expected decisions has been verified.
+
+Two earlier invocations stopped before JUnit: first `JAVA_HOME` was unset,
+then Spotless flagged formatting in the two new Java files. On the recorded
+run, `JAVA_HOME` pointed to JDK 25.0.2 for that shell, Spotless passed, and
+compilation targeted Java 21. Only `FraudRuleChainTest` ran.
+
+## E2 — Single-payment limits: passing implementation (FR-18)
+
+On 2026-12-10, `feat/payment-limits` ran the same four cases from `b45864c`
+against [ConfiguredFraudRuleChain](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+The rule looks up the customer's policy by verification level and compares the
+bill principal with the tighter of the policy and catalog bounds. The test's
+in-memory VERIFIED policy supplies both effective bounds in these four cases.
+
+| Bill principal (EGP) | Observed decision | Violated limit (EGP) |
+|---:|---|---:|
+| 4.99 | `BELOW_SINGLE_MINIMUM` | 5.00 |
+| 5.00 | `ALLOWED` | — |
+| 10,000.00 | `ALLOWED` | — |
+| 10,000.01 | `ABOVE_SINGLE_MAXIMUM` | 10,000.00 |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **4 passed**, 0 failures,
+  0 errors, 0 skipped. Each case reached the decision assertion.
+- `.\mvnw.cmd verify -B`: **25 tests passed**, including application startup
+  on PostgreSQL 16.16 with V1–V3. Packaging then failed because Maven could
+  not resolve the `repo.maven.apache.org` host to download build dependencies.
+- `.\mvnw.cmd -U verify -B`: the retry ran **25 tests**, with 0 failures,
+  0 errors and 0 skipped, packaged `target/app.jar`, and reported `BUILD SUCCESS`.
+
+The four decisions verify the single-payment rule with a test policy. V6
+database-backed policies and payment admission were not exercised by those cases.
+
+## E2 — BASIC daily payment limit: first failing test (FR-18)
+
+On 2026-12-11, the `feat/payment-limits` worktree at `309cc38` included the
+pending merge from `21fd290`. Before adding the daily-limit test, the combined
+tree passed all 33 existing tests with `.\mvnw.cmd verify -B` and built
+`target/app.jar`. For the new cases, ran:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+Each case in [FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+starts with a fresh active, unrestricted BASIC customer, zero recent attempts,
+and **4,800.00 EGP** of bill principal already used on **2026-12-10** in
+`Africa/Cairo` (fixed clock). The in-memory policy allows single payments of
+5.00–10,000.00 EGP and sets a 5,000.00 EGP daily limit. Both bills also fit
+the catalog bounds.
+
+| New bill (EGP) | Daily total (EGP) | Expected decision and limit | Observed decision and limit | Result |
+|---:|---:|---|---|---|
+| 200.00 | 5,000.00 | `ALLOWED`, no violated limit | `ALLOWED`, no violated limit | Pass |
+| 200.01 | 5,000.01 | `DAILY_LIMIT_EXCEEDED`, 5,000.00 EGP | `ALLOWED`, no violated limit | Fail |
+
+**6 cases ran: 5 passed, 1 failed, 0 errors, 0 skipped (exit 1).** Formatting
+and compilation passed. The four existing single-payment cases passed. Only
+the one-piaster-over case failed: both its decision and its reported limit
+were wrong. This test supplies prior usage directly; counting active holds
+and completed payments and excluding released holds is a separate check.
+
+## E2 — BASIC daily payment limit: passing implementation (FR-18)
+
+On 2026-12-11, the [test from `f16b583`](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+ran unchanged against the updated [rule](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+After checking the single-payment bounds, the rule adds the new bill principal
+to the supplied Cairo-day principal. It rejects only totals above the daily
+limit in the customer's policy. Each case started with 4,800.00 EGP already
+counted on the same fixed Cairo day.
+
+| New bill (EGP) | Daily total (EGP) | Observed decision | Violated limit (EGP) |
+|---:|---:|---|---:|
+| 200.00 | 5,000.00 | `ALLOWED` | — |
+| 200.01 | 5,000.01 | `DAILY_LIMIT_EXCEEDED` | 5,000.00 |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **6 passed**, including
+  all four single-payment cases; 0 failures, 0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **35 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+The daily cases verify the decision for supplied usage. Calculating that usage
+from active holds and completed payments, excluding releases, remains a separate
+integration check.
+
+## E2 — Distinct-attempt velocity limit: first failing test (FR-19)
+
+On 2026-12-11, ran the test as local edits on `feat/payment-limits` at `9aa781d`:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+uses a fresh active, unrestricted BASIC customer for each case, a valid
+`100.00` EGP bill, and `0.00` EGP already counted that Cairo day. The clock is
+fixed at `2026-12-10T10:00:00Z` in `Africa/Cairo`. The in-memory policy sets a
+cap of five distinct attempts in 60 seconds and a 10-minute block duration.
+The supplied count covers prior distinct attempts in that window; it excludes
+the distinct attempt being checked.
+
+| Prior distinct attempts | Current attempt | Expected decision | Observed decision | Result |
+|---:|---|---|---|---|
+| 4 | Fifth | `ALLOWED`, no block expiry | `ALLOWED`, no block expiry | Pass |
+| 5 | Sixth | `VELOCITY_LIMIT_EXCEEDED`, block until `2026-12-10T10:10:00Z` | `ALLOWED`, no block expiry | Fail |
+
+**8 cases ran: 7 passed, 1 failed, 0 errors, 0 skipped (exit 1).** Spotless
+passed. Maven ran with OpenJDK 25.0.2 via `JAVA_HOME` set for that shell and
+compiled for Java 21. The six existing amount cases and the fifth-attempt case
+passed. The sixth attempt failed on both the outcome and the expiry. Neither
+velocity case expected or returned a violated EGP limit.
+
+The rule still ignores the attempt count. These cases test only the decision
+given supplied usage. Counting attempts in the window, excluding same-key
+replays, applying an audited account block, and migrations remain separate work.
+
+## E2 — Distinct-attempt velocity limit: passing implementation (FR-19)
+
+On 2026-12-12, the [test from `55e54ad`](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+ran unchanged against the updated [rule](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+Before checking amounts, the rule compares the supplied prior-attempt count with
+the policy cap. At four prior attempts the current request is the fifth and
+continues to the amount checks. At five it is the sixth and is rejected, with an
+expiry of the current time plus the configured 10-minute duration.
+
+| Prior distinct attempts | Current attempt | Observed decision | Block expiry (UTC) |
+|---:|---|---|---|
+| 4 | Fifth | `ALLOWED` | — |
+| 5 | Sixth | `VELOCITY_LIMIT_EXCEEDED` | `2026-12-10T10:10:00Z` |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **8 passed**, including all
+  six amount cases; 0 failures, 0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **37 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+The rule reads time from a `Clock` bean when one exists and otherwise uses the
+system UTC clock, so the focused test uses its fixed clock without requiring a
+production clock bean. These cases verify the decision for supplied usage.
+Counting attempts in the 60-second window, excluding same-key replays, applying
+an audited account block, and migrations remain separate work.
+
+## E2 — Restricted-account check: first failing test (E2 fraud chain)
+
+On 2026-12-12, local edits on `feat/payment-limits` at `cbdc747` added two
+independent cases to
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java).
+Both use the fixed `2026-12-10T10:00:00Z` clock in `Africa/Cairo`, a valid
+`100.00` EGP bill inside the catalog and policy bounds, no prior principal, and
+no prior distinct attempts. The customer is BASIC and active in both cases; only
+the `restricted` flag changes.
+
+The first case is the control: an active, unrestricted customer must stay
+`ALLOWED`. The second requires the chain to reject a restricted customer with
+the new `ACCOUNT_RESTRICTED` outcome. Because no EGP limit is crossed and the
+`Customer` record carries no block expiry, both cases expect no violated limit
+and no block expiry.
+
+| Customer | Expected decision | Observed decision | Result |
+|---|---|---|---|
+| Active, unrestricted | `ALLOWED`, no limit, no expiry | `ALLOWED`, no limit, no expiry | Pass |
+| Active, restricted | `ACCOUNT_RESTRICTED`, no limit, no expiry | `ALLOWED`, no limit, no expiry | Fail |
+
+Command:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+**Observed: 10 cases ran, 9 passed, 1 failed, 0 errors, 0 skipped (exit 1).**
+Spotless and compilation passed with Java 21. The failure was:
+
+```text
+outcome ==> expected: <ACCOUNT_RESTRICTED> but was: <ALLOWED>
+```
+
+The test-compile step required the `ACCOUNT_RESTRICTED` enum constant, but the
+rule chain still ignores both `Customer.active` and `Customer.restricted`. The
+control case passed, and the restricted case's limit and expiry assertions also
+passed; only the outcome was wrong. This test covers supplied customer flags
+only. Disabled accounts (`active = false`), real Account-port restrictions, block
+expiry, database policies, and ordering against velocity and amount checks remain
+separate work.
+
+## E2 — Restricted-account check: passing implementation (E2 fraud chain)
+
+On 2026-12-12, the [test from `e21fcd6`](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+ran unchanged against the updated
+[rule](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+The rule now rejects an inactive or restricted customer with
+`ACCOUNT_RESTRICTED` before policy lookup, velocity and amount checks. The
+decision carries no violated EGP limit and no block expiry.
+
+| Customer | Observed decision | Violated limit | Block expiry |
+|---|---|---|---|
+| Active, unrestricted | `ALLOWED` | — | — |
+| Active, restricted | `ACCOUNT_RESTRICTED` | — | — |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **10 passed**, 0 failures,
+  0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **39 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+This verifies the decision for supplied customer flags. Disabled accounts
+(`active = false`) share the same rejection branch but do not yet have a
+dedicated case. Real Account-port restrictions, block expiry, database policies,
+and ordering against velocity and amount checks remain separate work.
+
+## E2 — Restricted-account coverage: disabled account and check order (E2 fraud chain)
+
+On 2026-12-12, local edits on `feat/payment-limits` after `e172fd4` added two
+coverage cases to
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java).
+Both use the fixed `2026-12-10T10:00:00Z` clock in `Africa/Cairo` and valid
+policy/catalog bounds unless stated otherwise.
+
+| Case | Customer and usage | Expected decision | Observed decision | Result |
+|---|---|---|---|---|
+| Disabled account | `active = false`, `restricted = false`, 0 attempts, `100.00` EGP bill | `ACCOUNT_RESTRICTED`, no limit, no expiry | `ACCOUNT_RESTRICTED`, no limit, no expiry | Pass |
+| Restriction before velocity/amount | `active = true`, `restricted = true`, 5 prior attempts, `4.99` EGP bill | `ACCOUNT_RESTRICTED`, no limit, no expiry | `ACCOUNT_RESTRICTED`, no limit, no expiry | Pass |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **12 passed**, 0 failures,
+  0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **45 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+Both cases passed immediately because the green fix already rejected inactive
+and restricted customers before other checks. This is coverage, not a new
+red/green step. It verifies the disabled branch and proves that a restricted
+customer with a velocity-cap count and a below-minimum bill is reported as
+`ACCOUNT_RESTRICTED`, not as a velocity or amount failure. Real Account-port
+restrictions, block expiry, database policies, and usage counting remain
+separate work.
+
 ## A2 — ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
@@ -90,7 +355,7 @@ reported healthy; the PayLink container reached `http://electroco:8080/health`.
 The timeout run exercises the provider side of HC2. PayLink's `Unknown`
 transition and wallet hold require the Payments integration.
 
-## Z2 — Notification delivery (FR-22, FR-23, HC5 domain behaviour)
+## Z2 - Notification delivery (FR-22, FR-23, HC5 domain behaviour)
 
 On 2026-12-12 `feat/notifications` passed `.\mvnw.cmd clean verify -B` with
 **64 tests** and no failures, errors or skips. The 31 notification tests cover:
@@ -111,7 +376,35 @@ scheduled poller, `AccountAccessPort.findContact`, and the Payments
 `PaymentOutcome.v1` publisher. Until those land, intake is exercised with the
 synthetic contract fixture only.
 
-## K2 — Wallet audit and idempotency (shared providers)
+## A2 - AquaCo water-biller mock (FR-15, HC3 provider fixture)
+
+On 2026-12-11 the [contract tests](../../mock-billers/aquaco/src/test/java/com/paylink/mock/aquaco/AquaCoContractTest.java)
+compiled and failed four times as expected: `GET /health` and the three
+`POST /soap` operations (inquiry, payment, status) returned `404`. There were
+no test errors or skips. The separate PayLink root `.\mvnw.cmd verify -B`
+passed all 29 tests.
+
+With the routes added, `.\mvnw.cmd -f mock-billers/aquaco/pom.xml verify -B`
+passed the **same four tests** on 2026-12-12 with no errors or skips, and the
+separate PayLink root `.\mvnw.cmd verify -B` passed all 33 tests.
+
+The [Docker build and wire examples](../../mock-billers/README.md#aquaco-v1)
+were checked on the local PayLink network. The build ran all four mock tests.
+Image `paylink-aquaco:v1` (`sha256:768b99f03d6f2ca22c24eb4b104bfd2379ca0a854e0761b5f56308777da803be`)
+reported healthy.
+
+| Live request | Observed result |
+|---|---|
+| Inquire for `2000000001`, pay `350.00` with `PL-A2-AQUA`, then look up the reference | Quote `350.00`, bill `AQ-INV-2000000001`; payment confirmed in 2.512 s; lookup returned `AQ-PL-A2-AQUA` in 0.006 s; the replay returned the same receipt. |
+| Pay `350.01` with `PL-A2-OVER`, then look up the reference | `REFUSED`, `OVER_BILL`; the lookup returned the same refusal in 0.009 s. |
+| Pay `350.00` for refusal fixture `2000000009` | `REFUSED`, `OVER_BILL`. |
+| Pay with a 1 s client timeout using `PL-A2-TIMEOUT` | The client timed out; a status lookup (no second submission) returned `CONFIRMED`, `AQ-PL-A2-TIMEOUT`. |
+| Reuse `PL-A2-AQUA` with `349.99`; look up an unknown reference | `409`; the unknown reference returned `404`. |
+
+The refusal run exercises the provider side of HC3. PayLink's `Failed`
+transition, hold release and SMS require the Payments and Notifications
+integration.
+## K2 - Wallet audit and idempotency (shared providers)
 
 **Owner: Karim.** Work is on local branch `feat/k2-audit-idempotency`, based on
 cached `origin/main` at `a63e0b6`. The base was not confirmed against GitHub
@@ -173,3 +466,32 @@ constraint.
 Outstanding K2 work: the HTTP `409 IDEMPOTENCY_CONFLICT` response belongs with
 the payment/top-up routes in K3/K4, which do not exist yet. The audit rollback
 check and admin audit-events route are complete.
+
+## A2 — TopUpNet mobile top-up mock (FR-14, HC6 provider fixture)
+
+On 2026-12-13 the [contract tests](../../mock-billers/topupnet/src/test/java/com/paylink/mock/topupnet/TopUpNetContractTest.java)
+compiled and failed six times as expected: `GET /health`, `POST /v1/topups`
+and `GET /v1/topups/{reference}` returned `404`. There were no test errors or
+skips. The separate PayLink root `.\mvnw.cmd verify -B` passed all 55 tests.
+
+With the routes added, `.\mvnw.cmd -f mock-billers/topupnet/pom.xml verify -B`
+passed the **same six tests** on 2026-12-13 with no errors or skips, and the
+separate PayLink root `.\mvnw.cmd verify -B` passed all 55 tests.
+
+The [Docker build and wire examples](../../mock-billers/README.md#topupnet-v1)
+were checked on the local PayLink network. The build ran all six mock tests.
+Image `paylink-topupnet:v1`
+(`sha256:d41533fd14b7ad9106c9559016ccb24a18a8a5a4802fa97ac4afd421bdf5a6f9`)
+reported healthy, and the mock called a host listener through
+`host.docker.internal`.
+
+| Live request | Observed result |
+|---|---|
+| Create `PL-A2-TOPUP` for `01000000001`, then look up the reference | `202` with `TU-PL-A2-TOPUP`; one `SUCCESS` callback arrived; the status became `SUCCESS`. |
+| Create `PL-A2-TOPUP-FAIL` for `01000000009` | `202`; the callback was `FAILED` with `PROVIDER_DECLINED`; the status matched. |
+| Create `PL-A2-TOPUP-DOUBLE` for `01000000012` | `202`; the same `SUCCESS` callback arrived twice (HC6 fixture). |
+| Reuse `PL-A2-TOPUP` with `51.00`; look up an unknown reference; send a 9-digit phone | `409`; `404`; `400`. |
+
+The double-callback run exercises the provider side of HC6. PayLink's single
+completion, duplicate-callback logging and wallet hold require the Payments
+integration.
