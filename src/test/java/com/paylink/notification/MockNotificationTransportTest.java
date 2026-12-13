@@ -16,10 +16,12 @@ import com.paylink.notification.infrastructure.MockNotificationTransport;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class MockNotificationTransportTest {
 
+  private static final UUID ACCOUNT_ID = new UUID(0, 1);
   private static final String PHONE = "01000000001";
   private static final RenderedNotification CONTENT =
       new RenderedNotification(null, "Payment completed");
@@ -72,7 +74,15 @@ class MockNotificationTransportTest {
   void deliveryEngineRecoversFromAMockOutage() {
     var transport = new MockNotificationTransport(SMS, 1);
     var delivery = new NotificationDelivery(Map.of(SMS, transport), 3, RETRY_DELAY);
-    Notification pending = Notification.pending("event:SMS", SMS, PHONE, CONTENT);
+    Notification pending =
+        Notification.pending(
+            "payment.outcome.v1:e1",
+            ACCOUNT_ID,
+            "payment.outcome.v1.COMPLETED.SMS",
+            "PL-DEMO-1",
+            SMS,
+            PHONE,
+            CONTENT);
 
     Notification retry = delivery.deliver(pending, NOW);
     Notification sent = delivery.deliver(retry, NOW.plus(RETRY_DELAY));

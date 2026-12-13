@@ -18,10 +18,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class NotificationSchedulerTest {
 
+  private static final UUID ACCOUNT_ID = new UUID(0, 1);
+  private static final String TEMPLATE = "payment.outcome.v1.COMPLETED.SMS";
+  private static final String PAYMENT_REFERENCE = "PL-DEMO-1";
   private static final String DESTINATION = "01000000001";
   private static final RenderedNotification CONTENT =
       new RenderedNotification(null, "Payment completed");
@@ -31,11 +35,11 @@ class NotificationSchedulerTest {
   @Test
   void deliversPendingAndDueRetriesOnly() {
     var store = new InMemoryNotificationStore();
-    store.save(Notification.pending("pending", SMS, DESTINATION, CONTENT));
-    store.save(state("retry-due", RETRY_PENDING, NOW.minusSeconds(1)));
-    store.save(state("retry-future", RETRY_PENDING, NOW.plus(RETRY_DELAY)));
-    store.save(state("sent", SENT, null));
-    store.save(state("undelivered", UNDELIVERED, null));
+    store.create(pending("pending"));
+    store.create(state("retry-due", RETRY_PENDING, NOW.minusSeconds(1)));
+    store.create(state("retry-future", RETRY_PENDING, NOW.plus(RETRY_DELAY)));
+    store.create(state("sent", SENT, null));
+    store.create(state("undelivered", UNDELIVERED, null));
     var transport = new MockNotificationTransport(SMS, 0);
     var scheduler = scheduler(store, transport);
 
@@ -53,8 +57,8 @@ class NotificationSchedulerTest {
   @Test
   void terminalNotificationsAreNotDeliveredAgain() {
     var store = new InMemoryNotificationStore();
-    store.save(Notification.pending("pending", SMS, DESTINATION, CONTENT));
-    store.save(state("retry-due", RETRY_PENDING, NOW.minusSeconds(1)));
+    store.create(pending("pending"));
+    store.create(state("retry-due", RETRY_PENDING, NOW.minusSeconds(1)));
     var transport = new MockNotificationTransport(SMS, 0);
     var scheduler = scheduler(store, transport);
     assertTrue(scheduler.deliverDue(NOW).size() == 2);
@@ -71,6 +75,11 @@ class NotificationSchedulerTest {
         store, new NotificationDelivery(Map.of(SMS, transport), 3, RETRY_DELAY));
   }
 
+  private static Notification pending(String eventKey) {
+    return Notification.pending(
+        eventKey, ACCOUNT_ID, TEMPLATE, PAYMENT_REFERENCE, SMS, DESTINATION, CONTENT);
+  }
+
   private static Notification state(
       String eventKey, NotificationStatus status, Instant nextAttemptAt) {
     int retryCount =
@@ -79,16 +88,13 @@ class NotificationSchedulerTest {
           case RETRY_PENDING -> 1;
           case SENT, UNDELIVERED -> 3;
         };
-    return new Notification(
-        eventKey,
-        SMS,
-        DESTINATION,
-        CONTENT,
-        status,
-        retryCount,
-        nextAttemptAt,
-        status == PENDING ? null : NOW,
-        status == SENT ? NOW : null,
-        status == RETRY_PENDING || status == UNDELIVERED ? "SMS_PROVIDER_DOWN" : null);
+    return pending(eventKey)
+        .withDeliveryState(
+            status,
+            retryCount,
+            nextAttemptAt,
+            status == PENDING ? null : NOW,
+            status == SENT ? NOW : null,
+            status == RETRY_PENDING || status == UNDELIVERED ? "SMS_PROVIDER_DOWN" : null);
   }
 }

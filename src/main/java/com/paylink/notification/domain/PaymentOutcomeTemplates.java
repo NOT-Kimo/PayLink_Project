@@ -7,6 +7,12 @@ import java.util.Objects;
 /** Renders the SMS, email and push content for a final payment outcome. */
 public final class PaymentOutcomeTemplates {
 
+  public String templateCode(NotificationChannel channel, PaymentOutcome outcome) {
+    Objects.requireNonNull(channel, "A notification channel is required");
+    Objects.requireNonNull(outcome, "A payment outcome is required");
+    return "payment.outcome.v1." + outcome.name() + "." + channel.name();
+  }
+
   public RenderedNotification render(
       NotificationChannel channel,
       PaymentOutcome outcome,

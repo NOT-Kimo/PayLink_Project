@@ -19,12 +19,12 @@ public final class NotificationScheduler {
   public List<Notification> deliverDue(Instant now) {
     Objects.requireNonNull(now, "The delivery time is required");
     List<Notification> updated = new ArrayList<>();
-    for (Notification notification : store.findUnfinished()) {
+    for (Notification notification : store.findUnfinished(now)) {
       if (notification.nextAttemptAt() != null && now.isBefore(notification.nextAttemptAt())) {
         continue;
       }
       Notification delivered = delivery.deliver(notification, now);
-      store.save(delivered);
+      store.update(delivered);
       updated.add(delivered);
     }
     return List.copyOf(updated);

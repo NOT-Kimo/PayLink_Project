@@ -19,17 +19,27 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class NotificationDeliveryTest {
 
-  private static final String EVENT_KEY =
-      "payment.outcome.v1:e1:00000000-0000-4000-8000-000000000001:SMS";
+  private static final UUID ACCOUNT_ID = new UUID(0, 1);
+  private static final String EVENT_KEY = "payment.outcome.v1:e1";
+  private static final String TEMPLATE = "payment.outcome.v1.COMPLETED.SMS";
+  private static final String PAYMENT_REFERENCE = "PL-DEMO-1";
   private static final String DESTINATION = "01000000001";
   private static final RenderedNotification CONTENT =
       new RenderedNotification(null, "Payment completed");
   private static final Notification PENDING =
-      Notification.pending(EVENT_KEY, NotificationChannel.SMS, DESTINATION, CONTENT);
+      Notification.pending(
+          EVENT_KEY,
+          ACCOUNT_ID,
+          TEMPLATE,
+          PAYMENT_REFERENCE,
+          NotificationChannel.SMS,
+          DESTINATION,
+          CONTENT);
   private static final Duration RETRY_DELAY = Duration.ofMinutes(1);
   private static final Instant NOW = Instant.parse("2026-12-12T12:00:00Z");
 
@@ -44,6 +54,10 @@ class NotificationDeliveryTest {
     assertEquals(NOW, result.sentAt());
     assertEquals(NOW, result.lastAttemptAt());
     assertNull(result.nextAttemptAt());
+    assertEquals(EVENT_KEY, result.eventKey());
+    assertEquals(ACCOUNT_ID, result.recipientAccountId());
+    assertEquals(TEMPLATE, result.templateCode());
+    assertEquals(PAYMENT_REFERENCE, result.paymentReference());
     assertEquals(1, transport.attempts());
   }
 

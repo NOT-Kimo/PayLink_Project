@@ -51,11 +51,7 @@ public final class NotificationDelivery {
     } else {
       status = NotificationStatus.UNDELIVERED;
     }
-    return new Notification(
-        notification.eventKey(),
-        notification.channel(),
-        notification.destination(),
-        notification.content(),
+    return notification.withDeliveryState(
         status,
         retryCount,
         nextAttemptAt,

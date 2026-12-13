@@ -42,24 +42,28 @@ public final class PaymentOutcomeNotifier {
     if (destination == null || destination.isBlank()) {
       return;
     }
-    String eventKey = eventKey(event, channel);
-    if (store.findByEventKey(eventKey).isPresent()) {
+    String eventKey = eventKey(event);
+    if (store.find(eventKey, event.recipientAccountId(), channel).isPresent()) {
       return;
     }
     RenderedNotification content =
         templates.render(
             channel, event.outcome(), event.billerCode(), event.billAmount(), event.message());
-    Notification notification = Notification.pending(eventKey, channel, destination, content);
-    store.save(notification);
-    created.add(notification);
+    Notification notification =
+        Notification.pending(
+            eventKey,
+            event.recipientAccountId(),
+            templates.templateCode(channel, event.outcome()),
+            event.paymentReference(),
+            channel,
+            destination,
+            content);
+    if (store.create(notification)) {
+      created.add(notification);
+    }
   }
 
-  private static String eventKey(PaymentOutcomeEvent event, NotificationChannel channel) {
-    return "payment.outcome.v1:"
-        + event.eventId()
-        + ":"
-        + event.recipientAccountId()
-        + ":"
-        + channel.name();
+  private static String eventKey(PaymentOutcomeEvent event) {
+    return "payment.outcome.v1:" + event.eventId();
   }
 }

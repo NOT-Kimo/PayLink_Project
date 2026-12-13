@@ -18,6 +18,16 @@ class PaymentOutcomeTemplatesTest {
   private static final PaymentOutcomeTemplates TEMPLATES = new PaymentOutcomeTemplates();
 
   @Test
+  void templateCodeIdentifiesTheOutcomeAndChannel() {
+    assertEquals(
+        "payment.outcome.v1.COMPLETED.SMS",
+        TEMPLATES.templateCode(NotificationChannel.SMS, PaymentOutcome.COMPLETED));
+    assertEquals(
+        "payment.outcome.v1.FAILED.PUSH",
+        TEMPLATES.templateCode(NotificationChannel.PUSH, PaymentOutcome.FAILED));
+  }
+
+  @Test
   void completedSmsNamesTheStateAmountAndBiller() {
     RenderedNotification rendered =
         render(NotificationChannel.SMS, PaymentOutcome.COMPLETED, "350.00");
