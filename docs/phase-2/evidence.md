@@ -211,6 +211,32 @@ failure rolls back the catalog write. Live authentication and shared V4 audit
 persistence were not exercised. Without an audit provider, a valid
 authenticated admin write returns `503 CATALOG_AUDIT_UNAVAILABLE`.
 
+On 2026-12-13 the catalog audit was wired to the shared V4 audit provider on
+`feat/catalog-audit` (based on `2694a93`). The new
+[CatalogAuditAdapter](../../src/main/java/com/paylink/biller/infrastructure/CatalogAuditAdapter.java)
+implements the catalog's internal `CatalogAudit` port using Karim's public
+`AuditPort`, so admin biller/service writes now persist `audit_events` rows in
+the same transaction as the catalog change instead of returning `503`.
+
+[CatalogAuditIntegrationTest](../../src/test/java/com/paylink/biller/CatalogAuditIntegrationTest.java)
+does not mock the audit port. It seeds a real ADMIN account (required by the
+`actor_account_id` foreign key), creates a biller and a service, and updates a
+biller, then asserts the `audit_events` rows (actor, action, subject type/ID,
+reason, correlation ID, before/after metadata, occurrence time) and that
+`GET /api/v1/admin/audit-events` returns the biller creation. Before the
+adapter, both cases failed with `503` where `201` was expected (2 failures,
+0 errors, 0 skipped). With the adapter both pass.
+`CatalogApiTest` still passes unchanged (16 cases) because its mock replaces
+the port in that suite. An earlier full run stopped on a Docker container
+startup failure after the local disk filled; the rerun below passed in full.
+
+- `.\mvnw.cmd "-Dtest=CatalogAuditIntegrationTest" test -B`: **2 passed**, no
+  failures, errors, or skips.
+- `.\mvnw.cmd "-Dtest=CatalogApiTest" test -B`: **16 passed**, no failures,
+  errors, or skips.
+- `.\mvnw.cmd verify -B`: **57 passed**, no failures, errors, or skips;
+  `BUILD SUCCESS`.
+
 ## E2 — Single-payment limits: first failing test (FR-18)
 
 On 2026-12-10, on `feat/payment-limits` based on `b38bee2`, ran:
@@ -592,3 +618,32 @@ constraint.
 Outstanding K2 work: the HTTP `409 IDEMPOTENCY_CONFLICT` response belongs with
 the payment/top-up routes in K3/K4, which do not exist yet. The audit rollback
 check and admin audit-events route are complete.
+
+## A2 — TopUpNet mobile top-up mock (FR-14, HC6 provider fixture)
+
+On 2026-12-13 the [contract tests](../../mock-billers/topupnet/src/test/java/com/paylink/mock/topupnet/TopUpNetContractTest.java)
+compiled and failed six times as expected: `GET /health`, `POST /v1/topups`
+and `GET /v1/topups/{reference}` returned `404`. There were no test errors or
+skips. The separate PayLink root `.\mvnw.cmd verify -B` passed all 55 tests.
+
+With the routes added, `.\mvnw.cmd -f mock-billers/topupnet/pom.xml verify -B`
+passed the **same six tests** on 2026-12-13 with no errors or skips, and the
+separate PayLink root `.\mvnw.cmd verify -B` passed all 55 tests.
+
+The [Docker build and wire examples](../../mock-billers/README.md#topupnet-v1)
+were checked on the local PayLink network. The build ran all six mock tests.
+Image `paylink-topupnet:v1`
+(`sha256:d41533fd14b7ad9106c9559016ccb24a18a8a5a4802fa97ac4afd421bdf5a6f9`)
+reported healthy, and the mock called a host listener through
+`host.docker.internal`.
+
+| Live request | Observed result |
+|---|---|
+| Create `PL-A2-TOPUP` for `01000000001`, then look up the reference | `202` with `TU-PL-A2-TOPUP`; one `SUCCESS` callback arrived; the status became `SUCCESS`. |
+| Create `PL-A2-TOPUP-FAIL` for `01000000009` | `202`; the callback was `FAILED` with `PROVIDER_DECLINED`; the status matched. |
+| Create `PL-A2-TOPUP-DOUBLE` for `01000000012` | `202`; the same `SUCCESS` callback arrived twice (HC6 fixture). |
+| Reuse `PL-A2-TOPUP` with `51.00`; look up an unknown reference; send a 9-digit phone | `409`; `404`; `400`. |
+
+The double-callback run exercises the provider side of HC6. PayLink's single
+completion, duplicate-callback logging and wallet hold require the Payments
+integration.
