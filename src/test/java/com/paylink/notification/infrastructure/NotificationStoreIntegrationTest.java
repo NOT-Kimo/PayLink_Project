@@ -13,9 +13,16 @@ import com.paylink.notification.api.NotificationReadPort;
 import com.paylink.notification.api.NotificationReadPort.NotificationSummary;
 import com.paylink.notification.domain.Notification;
 import com.paylink.notification.domain.NotificationChannel;
+import com.paylink.notification.domain.NotificationContact;
+import com.paylink.notification.domain.NotificationContactDirectory;
 import com.paylink.notification.domain.NotificationScheduler;
 import com.paylink.notification.domain.NotificationStore;
+import com.paylink.notification.domain.PaymentOutcome;
+import com.paylink.notification.domain.PaymentOutcomeEvent;
+import com.paylink.notification.domain.PaymentOutcomeNotifier;
+import com.paylink.notification.domain.PaymentOutcomeTemplates;
 import com.paylink.notification.domain.RenderedNotification;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -68,6 +75,8 @@ class NotificationStoreIntegrationTest {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private Flyway flyway;
   @Autowired private ApplicationContext context;
+  @Autowired private NotificationScheduler scheduler;
+  @Autowired private NotificationPoller poller;
 
   @BeforeEach
   void reset() {
@@ -155,6 +164,60 @@ class NotificationStoreIntegrationTest {
   void registersSchedulerAndPollerWhenPersistenceIsEnabled() {
     assertThat(context.getBeansOfType(NotificationScheduler.class)).hasSize(1);
     assertThat(context.getBeansOfType(NotificationPoller.class)).hasSize(1);
+  }
+
+  @Test
+  void notifierReplayCreatesNoSecondRowsThroughTheStore() {
+    NotificationContactDirectory contacts =
+        accountId ->
+            accountId.equals(ACCOUNT_ID)
+                ? Optional.of(new NotificationContact(ACCOUNT_ID, "01000000001", "push-token-1"))
+                : Optional.empty();
+    var notifier = new PaymentOutcomeNotifier(new PaymentOutcomeTemplates(), contacts, store);
+    var event =
+        new PaymentOutcomeEvent(
+            "event-replay",
+            NOW,
+            "corr-replay",
+            "PL-REPLAY",
+            ACCOUNT_ID,
+            "AQUACO",
+            new BigDecimal("350.00"),
+            PaymentOutcome.COMPLETED,
+            null,
+            null);
+
+    List<Notification> first = notifier.notify(event);
+    List<Notification> second = notifier.notify(event);
+
+    assertEquals(2, first.size());
+    assertTrue(second.isEmpty());
+    assertEquals(2, count());
+  }
+
+  @Test
+  void schedulerDeliversDueRowsThroughTheStore() {
+    Notification pending =
+        pending("payment.outcome.v1:scheduled", SMS, "01000000009", "PL-SCHEDULED");
+    assertTrue(store.create(pending));
+
+    List<Notification> updated = scheduler.deliverDue(NOW);
+
+    assertEquals(1, updated.size());
+    Notification stored = store.find(pending.eventKey(), ACCOUNT_ID, SMS).orElseThrow();
+    assertEquals(SENT, stored.status());
+    assertEquals(NOW, stored.sentAt());
+  }
+
+  @Test
+  void pollerDeliversPendingRowsThroughTheStore() {
+    Notification pending = pending("payment.outcome.v1:poller", SMS, "01000000010", "PL-POLLER");
+    assertTrue(store.create(pending));
+
+    poller.deliverDue();
+
+    Notification stored = store.find(pending.eventKey(), ACCOUNT_ID, SMS).orElseThrow();
+    assertEquals(SENT, stored.status());
   }
 
   @Test
