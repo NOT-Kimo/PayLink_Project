@@ -64,6 +64,32 @@ failure rolls back the catalog write. Live authentication and shared V4 audit
 persistence were not exercised. Without an audit provider, a valid
 authenticated admin write returns `503 CATALOG_AUDIT_UNAVAILABLE`.
 
+On 2026-12-13 the catalog audit was wired to the shared V4 audit provider on
+`feat/catalog-audit` (based on `2694a93`). The new
+[CatalogAuditAdapter](../../src/main/java/com/paylink/biller/infrastructure/CatalogAuditAdapter.java)
+implements the catalog's internal `CatalogAudit` port using Karim's public
+`AuditPort`, so admin biller/service writes now persist `audit_events` rows in
+the same transaction as the catalog change instead of returning `503`.
+
+[CatalogAuditIntegrationTest](../../src/test/java/com/paylink/biller/CatalogAuditIntegrationTest.java)
+does not mock the audit port. It seeds a real ADMIN account (required by the
+`actor_account_id` foreign key), creates a biller and a service, and updates a
+biller, then asserts the `audit_events` rows (actor, action, subject type/ID,
+reason, correlation ID, before/after metadata, occurrence time) and that
+`GET /api/v1/admin/audit-events` returns the biller creation. Before the
+adapter, both cases failed with `503` where `201` was expected (2 failures,
+0 errors, 0 skipped). With the adapter both pass.
+`CatalogApiTest` still passes unchanged (16 cases) because its mock replaces
+the port in that suite. An earlier full run stopped on a Docker container
+startup failure after the local disk filled; the rerun below passed in full.
+
+- `.\mvnw.cmd "-Dtest=CatalogAuditIntegrationTest" test -B`: **2 passed**, no
+  failures, errors, or skips.
+- `.\mvnw.cmd "-Dtest=CatalogApiTest" test -B`: **16 passed**, no failures,
+  errors, or skips.
+- `.\mvnw.cmd verify -B`: **57 passed**, no failures, errors, or skips;
+  `BUILD SUCCESS`.
+
 ## E2 — Single-payment limits: first failing test (FR-18)
 
 On 2026-12-10, on `feat/payment-limits` based on `b38bee2`, ran:
