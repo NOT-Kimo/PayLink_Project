@@ -21,6 +21,9 @@ spring:
 paylink:
   registration:
     minimum-password-length: 8
+  provisioning:
+    enabled: ${PAYLINK_PROVISIONING_ENABLED:false}
+    accounts: []
   login:
     jwt:
       ttl: ${PAYLINK_LOGIN_JWT_TTL:15m}

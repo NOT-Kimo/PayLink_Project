@@ -13,7 +13,7 @@ public final class AccountCredentialRules {
     return email == null ? null : email.strip().toLowerCase(Locale.ROOT);
   }
 
-  static boolean exceedsBcryptLimit(String password) {
+  public static boolean exceedsBcryptLimit(String password) {
     return password.getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_BYTES;
   }
 }
