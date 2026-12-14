@@ -530,8 +530,9 @@ transition and wallet hold require the Payments integration.
 
 ## Z2 - Notification delivery (FR-22, FR-23, HC5 domain behaviour)
 
-On 2026-12-13 `feat/notifications` passed `.\mvnw.cmd clean verify -B` with
-**96 tests** and no failures, errors or skips. The notification tests cover:
+On 2026-12-14 the branch head after merging current `main` passed
+`.\mvnw.cmd clean verify -B` with **127 tests** and no failures, errors or skips.
+The notification tests cover:
 
 | Area | Evidence |
 |---|---|
@@ -556,10 +557,25 @@ V3, V4 and V10 in a separate schema and proves a repeat migrate changes nothing.
 HC5's domain and persistence behaviour is proven: an outage produces
 `RETRY_PENDING`, recovery produces `SENT`, exhaustion produces `UNDELIVERED`, and
 the notification path never modifies the payment outcome. The end-to-end HC5 run
-still needs V9 to activate V10, `AccountAccessPort.findContact`, and the Payments
-`PaymentOutcome.v1` publisher. Until those land, intake is exercised with the
-synthetic contract fixture only. The temporary persistence switch must be
-removed when V9 and V10 become part of the default migration path.
+still needs V9 to activate V10 and the Payments `PaymentOutcome.v1` publisher.
+The temporary persistence switch must be removed when V9 and V10 become part of
+the default migration path.
+
+### Stage A intake wiring
+
+`AccountAccessNotificationContacts` adapts the wallet
+`AccountAccessPort.findContact` read model to notification destinations.
+`PaymentOutcomeListener` is an after-commit `PaymentOutcomeEvent` listener, and
+`NotificationPersistenceConfiguration` registers the listener and the
+`PaymentOutcomeNotifier` bean. An intake failure is logged and cannot escape to
+the already-committed payment transaction.
+
+The real-port integration test publishes a synthetic `Completed` outcome through
+the Spring event publisher and reads the Support history. It stores one SMS row
+for the seeded account and proves the adapter, listener, notifier and V10 store
+work together. Push remains a synthetic fixture because the frozen
+`AccountContact` contract has no device push token; adding one requires an
+account schema and contract change.
 
 ## A2 - AquaCo water-biller mock (FR-15, HC3 provider fixture)
 
