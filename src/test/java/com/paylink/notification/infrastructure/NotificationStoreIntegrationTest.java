@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -77,6 +78,7 @@ class NotificationStoreIntegrationTest {
   @Autowired private ApplicationContext context;
   @Autowired private NotificationScheduler scheduler;
   @Autowired private NotificationPoller poller;
+  @Autowired private ApplicationEventPublisher publisher;
 
   @BeforeEach
   void reset() {
@@ -193,6 +195,27 @@ class NotificationStoreIntegrationTest {
     assertEquals(2, first.size());
     assertTrue(second.isEmpty());
     assertEquals(2, count());
+  }
+
+  @Test
+  void publishedOutcomeCreatesOneSmsThroughTheRealContactAdapter() {
+    publisher.publishEvent(
+        new PaymentOutcomeEvent(
+            "event-intake",
+            NOW,
+            "corr-intake",
+            "PL-INTAKE",
+            ACCOUNT_ID,
+            "AQUACO",
+            new BigDecimal("350.00"),
+            PaymentOutcome.COMPLETED,
+            null,
+            null));
+
+    List<NotificationSummary> history = readPort.byPayment("PL-INTAKE");
+
+    assertEquals(1, history.size());
+    assertEquals(SMS, history.getFirst().channel());
   }
 
   @Test

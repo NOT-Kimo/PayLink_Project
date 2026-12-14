@@ -19,7 +19,9 @@ public final class NotificationPoller {
     this.clock = clock;
   }
 
-  @Scheduled(fixedDelayString = "${paylink.notifications.poll-interval:30s}")
+  @Scheduled(
+      fixedDelayString = "${paylink.notifications.poll-interval:30s}",
+      initialDelayString = "${paylink.notifications.poll-interval:30s}")
   public void deliverDue() {
     try {
       scheduler.deliverDue(clock.instant());

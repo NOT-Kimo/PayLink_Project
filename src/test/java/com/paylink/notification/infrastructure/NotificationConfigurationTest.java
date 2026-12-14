@@ -1,8 +1,10 @@
 package com.paylink.notification.infrastructure;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import com.paylink.notification.domain.NotificationDelivery;
+import com.paylink.wallet.api.AccountAccessPort;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -12,6 +14,7 @@ class NotificationConfigurationTest {
   private final ApplicationContextRunner runner =
       new ApplicationContextRunner()
           .withUserConfiguration(NotificationConfiguration.class)
+          .withBean(AccountAccessPort.class, () -> mock(AccountAccessPort.class))
           .withPropertyValues(
               "paylink.notifications.retry-count=2", "paylink.notifications.retry-delay=30s");
 

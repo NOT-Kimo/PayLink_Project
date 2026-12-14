@@ -1,8 +1,11 @@
 package com.paylink.notification.infrastructure;
 
+import com.paylink.notification.domain.NotificationContactDirectory;
 import com.paylink.notification.domain.NotificationDelivery;
 import com.paylink.notification.domain.NotificationScheduler;
 import com.paylink.notification.domain.NotificationStore;
+import com.paylink.notification.domain.PaymentOutcomeNotifier;
+import com.paylink.notification.domain.PaymentOutcomeTemplates;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
@@ -34,5 +37,18 @@ class NotificationPersistenceConfiguration {
   NotificationPoller notificationPoller(
       NotificationScheduler scheduler, ObjectProvider<Clock> clock) {
     return new NotificationPoller(scheduler, clock.getIfAvailable(Clock::systemUTC));
+  }
+
+  @Bean
+  PaymentOutcomeNotifier paymentOutcomeNotifier(
+      NotificationStore store,
+      NotificationContactDirectory contacts,
+      PaymentOutcomeTemplates templates) {
+    return new PaymentOutcomeNotifier(templates, contacts, store);
+  }
+
+  @Bean
+  PaymentOutcomeListener paymentOutcomeListener(PaymentOutcomeNotifier notifier) {
+    return new PaymentOutcomeListener(notifier);
   }
 }
