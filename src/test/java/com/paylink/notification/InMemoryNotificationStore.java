@@ -12,7 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Test double that keeps notifications in insertion order. */
-final class InMemoryNotificationStore implements NotificationStore {
+public final class InMemoryNotificationStore implements NotificationStore {
 
   private record Key(String eventKey, UUID recipientAccountId, NotificationChannel channel) {}
 
@@ -69,7 +69,7 @@ final class InMemoryNotificationStore implements NotificationStore {
         .orElse(null);
   }
 
-  int size() {
+  public int size() {
     return byKey.size();
   }
 }
