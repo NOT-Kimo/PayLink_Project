@@ -339,9 +339,13 @@ skips.
 
 ### PR readiness
 
-The Z1 code and persisted-audit checks are complete. The remaining work is
-process only: merge the latest `origin/main`, rerun validation, push the branch
-and complete PR #15 review.
+The Z1 code and persisted-audit checks are complete.
+
+On 2026-12-14 the synced branch head `c1c2599`, which includes current `main`,
+passed `.\mvnw.cmd clean verify -B` with **106 tests**, no failures, errors or
+skips. Spotless passed, and Flyway applied V1-V5 on PostgreSQL 16
+Testcontainers. The remaining work is process only: push the branch and
+complete PR #15 review and merge.
 ## E2 - Single-payment limits: first failing test (FR-18)
 On 2026-12-13 the catalog audit was wired to the shared V4 audit provider on
 `feat/catalog-audit` (based on `2694a93`). The new
