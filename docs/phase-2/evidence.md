@@ -211,6 +211,142 @@ failure rolls back the catalog write. Live authentication and shared V4 audit
 persistence were not exercised. Without an audit provider, a valid
 authenticated admin write returns `503 CATALOG_AUDIT_UNAVAILABLE`.
 
+## Z1 - Fee quotes
+
+[FeeQuotePort contract](contracts.md#mariam-azzam--pricing-and-delivery-history) ·
+[pricing strategies](../../src/main/java/com/paylink/fee/domain/FeeStrategy.java) ·
+[executable fixture](../../src/test/java/com/paylink/fee/FeeQuoteTest.java)
+
+For Payments, the fixture uses service `00000000-0000-0000-0000-000000000001`,
+biller `ELECTROCO`, principal `350.00` EGP, and `agentAssisted=true`. The ordinary
+fee rule is `00000000-0000-0000-0000-00000000000b`; the biller promotion is
+`00000000-0000-0000-0000-000000000015`. Both are synthetic rule IDs.
+
+| `pricedAt` (UTC) | Fee | Total | Commission rate / amount | Applied rules |
+|---|---:|---:|---|---|
+| `2026-12-09T23:59:59Z` | 2.50 | 352.50 | 0.40 / 1.00 | Ordinary |
+| `2026-12-10T00:00:00Z` (promotion starts) | 0.00 | 350.00 | 0.40 / 0.00 | Ordinary and promotion |
+| `2026-12-11T00:00:00Z` (promotion ends) | 2.50 | 352.50 | 0.40 / 1.00 | Ordinary |
+
+Run `.\mvnw.cmd "-Dtest=FeeQuoteTest" test -B` on Windows, or
+`./mvnw -Dtest=FeeQuoteTest test -B` on Linux/macOS. At red commit `744cde2`,
+the ten original cases failed with “Payments must be able to obtain a
+FeeQuotePort from the fee module”. The fixture supplies rule data to the
+calculator and exercises the [agreed promotion window](../requirements/open-questions.md).
+
+On 2026-12-09, `.\mvnw.cmd verify -B` for pricing commit `1dacb5c` passed all 11 pricing cases and the 4
+existing application/smoke tests, with no skips. The additional case uses a
+`67.55` mobile principal: the service fee rounds to `1.01` and the 40% agent
+estimate on that rounded fee is `0.40`.
+
+## Z1 — Admin fee rules
+
+[FeeAdminApiTest](../../src/test/java/com/paylink/fee/FeeAdminApiTest.java) specifies
+`GET`/`POST /api/v1/admin/fee-rules` and `PATCH /api/v1/admin/fee-rules/{ruleId}`.
+It uses a fixed clock, real K1 login tokens and PostgreSQL Testcontainers.
+An audit test double captures the actor, reason, correlation ID and before/after fee rule;
+it can also fail an append to exercise rollback. The production audit adapter will use the
+V4 `AuditPort`; it is the remaining Z1 item.
+
+At red commit `b87d3c9`, the seven original cases compiled and failed on missing
+routes (`404` instead of, for example, `201` on creation). Run the current tests
+with `.\mvnw.cmd "-Dtest=FeeAdminApiTest" test -B`.
+
+The PostgreSQL tests now exercise all three routes, the V5 seed prices, live
+repricing, tier replacement, adjacent and overlapping promotions, concurrent
+creates, role checks and rollback when audit fails. The tests use the production
+Flyway locations and placeholder defaults, whose electricity, water and mobile
+IDs match the real Catalog migration. The test SQL inserts only the additional
+billers and services for the admin scenarios after Flyway completes. The separate
+V1 upgrade applies V2, V3, V4 and V5, without synthetic migration versions or
+extra data.
+
+On 2026-12-09, `.\mvnw.cmd verify -B` passed **26 tests with no skips**:
+11 admin/database cases, 11 pricing cases and 4 startup/smoke tests, using
+synthetic Catalog identities and an audit test double. Two
+concurrent creates for the same scope returned one `201` and one `409`, with
+one audit append. The OpenAPI check found all three operations and their write
+schemas. A repeat migration after the V1 upgrade applied zero changes.
+
+### Real K1 authentication
+
+At red commit `cc11101`, `FeeAdminApiTest` applied the production security chain
+through `springSecurity()` and added a malformed-token case while keeping the
+synthetic principals. The targeted run failed **8 of 11 cases**: every synthetic
+admin call returned `401`, and the three customer-role checks returned `401`
+instead of `403`.
+
+The green step registers a customer and an administrator through the real
+`POST /api/v1/auth/register` route, promotes the administrator row to `ADMIN`,
+and logs both in through `POST /api/v1/auth/login` with a test-scoped signing
+key. Every admin request then sends the issued JWT as a Bearer token.
+`.\mvnw.cmd "-Dtest=FeeAdminApiTest" test -B` passed **12 cases with no skips**:
+missing and malformed tokens return `401 UNAUTHENTICATED`, the customer token
+returns `403 FORBIDDEN`, and an active admin token can list, create and edit
+rules. The audit test double records the token's account UUID as the actor.
+
+### Catalog integration
+
+[FeeStoreConfiguration](../../src/main/java/com/paylink/fee/infrastructure/FeeStoreConfiguration.java)
+maps `CatalogPort.findService` to the owning biller UUID, canonical code and
+permitted principal range. `FeeAdminApiTest` uses the real port and rejects
+tiers that miss either bound of a service. The tests now use the production
+Flyway location. The default startup test verifies that Flyway applies V5 and
+registers the fee store and quote provider.
+
+At red commit `3ea9936`, removing the Catalog double before adding the adapter
+produced five expected HTTP assertion failures and one missing `FeeQuotePort`
+error in `.\mvnw.cmd "-Dtest=FeeAdminApiTest,PaylinkApplicationTests" test -B`
+(15 tests, no skips).
+
+On 2026-12-10, `.\mvnw.cmd verify -B` passed **43 tests** on V3 sync `95f3d72`
+and **44 tests** after adding the real Catalog adapter and the default-startup
+check. Both runs had zero failures and zero skips. The fee admin tests still
+used synthetic principals and the audit test double; the real K1 token flow is
+recorded above.
+
+### V5 activation
+
+At red commit `bf985f1`, the startup test required V5, a `FeeRuleStore` bean and
+a working `FeeQuotePort`, and `FeeAdminApiTest` stopped using its test-only
+Flyway location and persistence switch. The targeted run failed 7 of 16 cases
+with `503` and one missing `FeeQuotePort`; normal startup still stopped at V4.
+
+The green step at `97e5eea` moved V5 into `db/migration`, defaulted the three
+catalog placeholders to the V3 IDs and removed the temporary persistence
+opt-in. `.\mvnw.cmd clean verify -B` passed **67 tests** with no failures, errors
+or skips. Default startup now applies V1-V5 and quotes the seeded electricity
+rule at `350.00` principal: fee `2.50`, total `352.50`, agent commission `1.00`.
+The V1-to-V5 upgrade applied V2-V5 and a repeat migrate applied zero changes.
+
+### Persisted audit
+
+At red commit `f213609`,
+[FeeRuleAuditIntegrationTest](../../src/test/java/com/paylink/fee/FeeRuleAuditIntegrationTest.java)
+created and edited a rule through the real admin API, then expected two rows in
+`audit_events`. The test failed with `503` because production had no
+`FeeRuleAudit` adapter.
+
+The green step at `63f2510` binds `FeeRuleAudit` to the shared
+`AuditPort.append` through `AuditPortFeeRuleAudit`, in the rule change's
+transaction. Creation writes `FEE_RULE_CREATED` with no `before`; an edit writes
+`FEE_RULE_UPDATED` with `before` and `after`. The event records the admin account
+as actor, the saved rule as subject, and the reason, correlation ID and redacted
+rule fields as JSONB metadata. `FeeAuditConfiguration` backs off when a test
+supplies its own `FeeRuleAudit`, so the admin rollback test double still works.
+`.\mvnw.cmd clean verify -B` passed **68 tests** with no failures, errors or
+skips.
+
+### PR readiness
+
+The Z1 code and persisted-audit checks are complete.
+
+On 2026-12-14 the synced branch head `c1c2599`, which includes current `main`,
+passed `.\mvnw.cmd clean verify -B` with **106 tests**, no failures, errors or
+skips. Spotless passed, and Flyway applied V1-V5 on PostgreSQL 16
+Testcontainers. The remaining work is process only: push the branch and
+complete PR #15 review and merge.
+## E2 - Single-payment limits: first failing test (FR-18)
 On 2026-12-13 the catalog audit was wired to the shared V4 audit provider on
 `feat/catalog-audit` (based on `2694a93`). The new
 [CatalogAuditAdapter](../../src/main/java/com/paylink/biller/infrastructure/CatalogAuditAdapter.java)
@@ -502,7 +638,7 @@ customer with a velocity-cap count and a below-minimum bill is reported as
 restrictions, block expiry, database policies, and usage counting remain
 separate work.
 
-## A2 — ElectroCo v1 mock (FR-15, HC2 provider fixture)
+## A2 - ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
 at `c466c82860b2b85ef8e8c10d026937d1b693e085` compiled and failed three times
