@@ -4,11 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.paylink.fee.api.FeeQuotePort;
+import com.paylink.fee.domain.FeeRuleStore;
 import com.paylink.notification.api.NotificationReadPort;
 import com.paylink.notification.domain.NotificationScheduler;
 import com.paylink.notification.domain.NotificationStore;
-import com.paylink.fee.api.FeeQuotePort;
-import com.paylink.fee.domain.FeeRuleStore;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -72,6 +72,9 @@ class PaylinkApplicationTests {
     assertTrue(context.getBeansOfType(NotificationStore.class).isEmpty());
     assertTrue(context.getBeansOfType(NotificationScheduler.class).isEmpty());
     assertTrue(context.getBeansOfType(NotificationReadPort.class).isEmpty());
+  }
+
+  @Test
   void defaultStartupAppliesFeeSchemaAndRegistersPricing() {
     var feeMigration = MigrationVersion.fromVersion("5");
     assertTrue(
