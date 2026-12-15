@@ -4,6 +4,7 @@ import com.paylink.wallet.api.ClaimResult;
 import com.paylink.wallet.api.FinancialSubject;
 import com.paylink.wallet.api.IdempotencyPort;
 import com.paylink.wallet.api.SavedResponse;
+import java.sql.Types;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -77,6 +78,19 @@ class JdbcIdempotencyAdapter implements IdempotencyPort {
   @Override
   @Transactional
   public void finish(UUID claimId, SavedResponse response, Optional<FinancialSubject> subject) {
+    UUID paymentId = null;
+    UUID topupId = null;
+    if (subject.isPresent()) {
+      FinancialSubject financialSubject = subject.get();
+      if ("PAYMENT".equals(financialSubject.subjectType())) {
+        paymentId = financialSubject.subjectId();
+      } else if ("TOPUP".equals(financialSubject.subjectType())) {
+        topupId = financialSubject.subjectId();
+      } else {
+        throw new IllegalArgumentException(
+            "Unknown financial subject type: " + financialSubject.subjectType());
+      }
+    }
     int updated =
         jdbc.update(
             """
@@ -84,12 +98,13 @@ class JdbcIdempotencyAdapter implements IdempotencyPort {
             SET status = 'COMPLETED',
                 response_status = ?,
                 response_body = ?,
+                payment_id = ?,
+                topup_id = ?,
                 finished_at = CURRENT_TIMESTAMP
             WHERE id = ? AND status = 'CLAIMED'
             """,
-            response.status(),
-            response.body(),
-            claimId);
+            new Object[] {response.status(), response.body(), paymentId, topupId, claimId},
+            new int[] {Types.INTEGER, Types.LONGVARCHAR, Types.OTHER, Types.OTHER, Types.OTHER});
     if (updated != 1) {
       throw new IllegalStateException("Unknown or already finished idempotency claim: " + claimId);
     }

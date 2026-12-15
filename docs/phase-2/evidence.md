@@ -192,6 +192,86 @@ Implementation files in the green commit:
 | 2026-12-13 | `7a7363b78be100e2d869801a342f98d00b11963e` (green) | `.\mvnw.cmd verify -B` | 79 passed, no failures, errors, or skips. This is the final K1 regression result for this branch head. |
 | 2026-12-13 | `7a7363b78be100e2d869801a342f98d00b11963e` (green) | `docker compose config --quiet` | Passed. |
 
+## K3 — Wallet reads and top-ups
+
+On `feat/wallet-topups`, branched from the merged `main` tip `8c093b0` after
+K1 (PR #28) and K2 (PR #25) landed, Karim's wallet reads and top-ups were
+delivered in this red/green sequence; no separate refactor commit was needed
+because the green code follows the existing controller/service/store patterns
+and is Spotless-clean:
+
+- `3d3a0f1` — red HTTP tests for wallet reads and both top-up routes
+- `4ff0941` — wallet reads, card/agent top-ups, ledger posting, idempotency
+  subject linkage, and an `JpaWalletStore` type-safety cleanup
+
+`GET /api/v1/wallet` returns the caller's wallet with `available` and `held`
+derived from ledger entries (credits minus debits per ledger account kind),
+never from a stored balance column.
+`GET /api/v1/wallet/transactions` returns the caller's newest-first history
+page (one row per journal, net signed amount for that wallet, reference =
+top-up ID) with the total number of distinct transactions. Callers without a
+wallet (SUPPORT/ADMIN) receive `403 FORBIDDEN` on both reads.
+
+Card top-ups (`POST /api/v1/wallet/topups/card`, CUSTOMER only) accept
+`demo-approved` and `demo-declined` synthetic tokens; the token is write-only,
+never stored, and never audited. An approved top-up claims the
+`Idempotency-Key`, posts one balanced journal (debit `TOPUP_CLEARING`, credit
+the customer's `WALLET_AVAILABLE`) with its `wallet_topups` row and
+`TOPUP_COMPLETED` audit in a single transaction, then finishes the claim with
+the saved `201` body and a `FinancialSubject` link (`topup_id`). A replay
+returns the identical status/body and posts nothing; the same key with a
+different amount returns `409 IDEMPOTENCY_CONFLICT`. A declined top-up saves
+only the `422 TOPUP_DECLINED` idempotency outcome — no top-up row, journal,
+entries or audit. Invalid amounts (missing, non-numeric, more than two
+decimal places, or not positive), an unknown token, or a missing
+`Idempotency-Key` return `400 VALIDATION_ERROR`, using exact `BigDecimal`
+scale-2 values.
+
+Agent cash top-ups (`POST /api/v1/agent/customers/{customerId}/topups/cash`,
+AGENT only) credit only the target customer and never debit the agent; the
+agent is recorded as the top-up initiator and audit actor. Unknown,
+non-customer, disabled or currently blocked targets return `404 NOT_FOUND`
+and post nothing (the claim rolls back with the transaction). No migration
+was needed: the V4 tables already exist, and the `TOPUP_CLEARING` system
+ledger account is ensured idempotently inside the posting transaction
+because no migration seeds it. The K2 follow-up is closed for top-ups:
+`JdbcIdempotencyAdapter.finish` now records `topup_id`/`payment_id` from the
+`FinancialSubject` (claim semantics unchanged; atomicity comes from the
+caller's transaction).
+
+Two test-helper fixes landed inside the green commit and are recorded here
+for honesty: the declined-case journal count is now scoped to the customer's
+wallet (it previously counted journals from other tests in the shared test
+database), and the balance helper normalizes SQL `0` to scale-2 `0.00`. The
+disabled/blocked-target test was also added in the green commit after a
+first run showed both targets wrongly returning `201`; the store status/block
+check then made it pass. In `JpaWalletStore`, native-query row reads use
+`Object[].class` with targeted `@SuppressWarnings("unchecked")` (JPA's native
+`Query.getResultList()` is raw by design); `javac -Xlint:unchecked` on the
+file reports no warnings.
+
+Implementation files in the green commit:
+
+- `src/main/java/com/paylink/wallet/api/AgentCashTopUpRequest.java`
+- `src/main/java/com/paylink/wallet/api/CardTopUpRequest.java`
+- `src/main/java/com/paylink/wallet/api/TopUpResponse.java`
+- `src/main/java/com/paylink/wallet/api/WalletController.java`
+- `src/main/java/com/paylink/wallet/api/WalletSummaryResponse.java`
+- `src/main/java/com/paylink/wallet/api/WalletTransactionPageResponse.java`
+- `src/main/java/com/paylink/wallet/domain/LedgerReader.java`
+- `src/main/java/com/paylink/wallet/domain/TopUpService.java`
+- `src/main/java/com/paylink/wallet/domain/WalletStore.java`
+- `src/main/java/com/paylink/wallet/infrastructure/JdbcIdempotencyAdapter.java` (modified: subject linkage)
+- `src/main/java/com/paylink/wallet/infrastructure/JpaWalletStore.java`
+- `src/test/java/com/paylink/wallet/WalletTopUpApiTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-15 | `8c093b043d04f76ca19284cedaef62b6ae791767` (baseline) | `.\mvnw.cmd verify -B` | 152 passed, no failures, errors, or skips (after starting Docker Desktop; the first attempt failed only on missing Docker). |
+| 2026-12-15 | `3d3a0f1af17242b2d29d7cf72b5e92a8df2ec779` (red) | `.\mvnw.cmd -Dtest=WalletTopUpApiTest test -B` | 10 run, 10 expected failures (`404` because the routes were absent), 0 errors, 0 skipped. |
+| 2026-12-15 | `4ff0941f68f956187e2560889333a3c6e01bdda6` (green) | `.\mvnw.cmd -Dtest=WalletTopUpApiTest test -B` | 11 passed, no failures, errors, or skips (the eleventh case covers disabled/blocked agent-cash targets). |
+| 2026-12-15 | `4ff0941f68f956187e2560889333a3c6e01bdda6` (green) | `.\mvnw.cmd verify -B` | 163 passed, no failures, errors, or skips. |
+
 ## A1 — Biller Catalog (FR-6, FR-7)
 
 [`4114464`](https://github.com/NOT-Kimo/PayLink_Project/commit/411446448cb226fb7609ce63c893de04f35c5c8a)
