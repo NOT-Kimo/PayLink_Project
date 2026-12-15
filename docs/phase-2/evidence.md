@@ -664,7 +664,56 @@ reported healthy; the PayLink container reached `http://electroco:8080/health`.
 The timeout run exercises the provider side of HC2. PayLink's `Unknown`
 transition and wallet hold require the Payments integration.
 
-## A2 — AquaCo water-biller mock (FR-15, HC3 provider fixture)
+## Z2 - Notification delivery (FR-22, FR-23, HC5 domain behaviour)
+
+On 2026-12-14 the branch head after merging current `main` passed
+`.\mvnw.cmd clean verify -B` with **127 tests** and no failures, errors or skips.
+The notification tests cover:
+
+| Area | Evidence |
+|---|---|
+| Templates | Completed and failed messages render for SMS, email and push with the state, two-decimal amount and biller; a blank failure reason is rejected. |
+| Intake | One SMS and one push row per `PaymentOutcome.v1` event, keyed `payment.outcome.v1:<eventId>` plus the composite identity `(event_key, recipient_account_id, channel)`; a replayed event creates no second row, and a recipient without a push token still gets the SMS. |
+| Retries | A failed attempt schedules `RETRY_PENDING` at the configured delay; early retries make no transport call; failure then success reaches `SENT`; three retries after the first attempt end in `UNDELIVERED`; terminal rows are never sent again. |
+| Provider outage | A thrown transport exception becomes `TRANSPORT_ERROR` inside the notification module and never reaches the caller, so a notification failure cannot roll back a payment. The mock transport simulates an outage for a configured number of attempts, records every attempt and logs it as `SIMULATED`. |
+| Persistence | The V10 table stores template code, destination, rendered subject/body, status, retry count, next/last attempt, error code and sent/created times. `findUnfinished` returns `PENDING` and due `RETRY_PENDING` rows; duplicate inserts are ignored; the Support read model returns channel, status, retry count and timestamps without destination or content. |
+| Scheduler | The Spring scheduler and scheduled poller deliver due rows through the JPA store. Future retries and terminal rows are untouched, and a second run makes no extra transport calls. |
+| Configuration | `paylink.notifications.retry-count` defaults to `3`, `retry-delay` to `1m` and `poll-interval` to `30s`, overridable through the corresponding environment variables; negative retry values and a non-positive poll interval stop startup. |
+
+### V10 persistence and migration order
+
+`V10__notifications.sql` lives under `src/main/resources/db/notification`, outside
+Flyway's default scan. The planning rule requires V10 after V9, and main still
+has no V9, so the schema is activated only by the temporary
+`paylink.notifications.persistence-enabled` switch in tests and local checks.
+Default startup verifies that V10 is not applied and that the store, scheduler
+and Support read port beans are absent. The V1-to-V10 test applies exactly V2,
+V3, V4 and V10 in a separate schema and proves a repeat migrate changes nothing.
+
+HC5's domain and persistence behaviour is proven: an outage produces
+`RETRY_PENDING`, recovery produces `SENT`, exhaustion produces `UNDELIVERED`, and
+the notification path never modifies the payment outcome. The end-to-end HC5 run
+still needs V9 to activate V10 and the Payments `PaymentOutcome.v1` publisher.
+The temporary persistence switch must be removed when V9 and V10 become part of
+the default migration path.
+
+### Stage A intake wiring
+
+`AccountAccessNotificationContacts` adapts the wallet
+`AccountAccessPort.findContact` read model to notification destinations.
+`PaymentOutcomeListener` is an after-commit `PaymentOutcomeEvent` listener, and
+`NotificationPersistenceConfiguration` registers the listener and the
+`PaymentOutcomeNotifier` bean. An intake failure is logged and cannot escape to
+the already-committed payment transaction.
+
+The real-port integration test publishes a synthetic `Completed` outcome through
+the Spring event publisher and reads the Support history. It stores one SMS row
+for the seeded account and proves the adapter, listener, notifier and V10 store
+work together. Push remains a synthetic fixture because the frozen
+`AccountContact` contract has no device push token; adding one requires an
+account schema and contract change.
+
+## A2 - AquaCo water-biller mock (FR-15, HC3 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/aquaco/src/test/java/com/paylink/mock/aquaco/AquaCoContractTest.java)
 compiled and failed four times as expected: `GET /health` and the three
@@ -692,7 +741,7 @@ reported healthy.
 The refusal run exercises the provider side of HC3. PayLink's `Failed`
 transition, hold release and SMS require the Payments and Notifications
 integration.
-## K2 — Wallet audit and idempotency (shared providers)
+## K2 - Wallet audit and idempotency (shared providers)
 
 **Owner: Karim.** Work is on local branch `feat/k2-audit-idempotency`, based on
 cached `origin/main` at `a63e0b6`. The base was not confirmed against GitHub

@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fee.domain.FeeRuleStore;
+import com.paylink.notification.api.NotificationReadPort;
+import com.paylink.notification.domain.NotificationScheduler;
+import com.paylink.notification.domain.NotificationStore;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -58,6 +61,17 @@ class PaylinkApplicationTests {
             .filter(migration -> migration.getVersion() != null)
             .anyMatch(migration -> "1".equals(migration.getVersion().getVersion()));
     assertTrue(baselineApplied, "The baseline migration must run at startup");
+  }
+
+  @Test
+  void defaultStartupLeavesNotificationPersistenceDisabledBeforeV9() {
+    var v10 = MigrationVersion.fromVersion("10");
+    assertTrue(
+        Arrays.stream(flyway.info().applied())
+            .noneMatch(migration -> v10.equals(migration.getVersion())));
+    assertTrue(context.getBeansOfType(NotificationStore.class).isEmpty());
+    assertTrue(context.getBeansOfType(NotificationScheduler.class).isEmpty());
+    assertTrue(context.getBeansOfType(NotificationReadPort.class).isEmpty());
   }
 
   @Test
