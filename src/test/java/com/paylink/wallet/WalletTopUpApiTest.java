@@ -217,7 +217,7 @@ class WalletTopUpApiTest {
         () -> assertDeclined(replay),
         () -> assertEquals(BigDecimal.ZERO.setScale(2), availableBalance(walletIdFor(accountId))),
         () -> assertEquals(0, topUpCount(walletIdFor(accountId))),
-        () -> assertEquals(0, ledgerTransactionCount()),
+        () -> assertEquals(0, ledgerTransactionCount(walletIdFor(accountId))),
         () -> assertEquals(0, auditCountByActor(accountId, "TOPUP_COMPLETED")));
   }
 
@@ -360,6 +360,61 @@ class WalletTopUpApiTest {
   }
 
   @Test
+  void agentCashTopUpToDisabledOrBlockedCustomerReturns404() throws Exception {
+    UUID agentId = accountIdFor(AGENT_EMAIL);
+    String agentToken = loginAccessToken(AGENT_EMAIL, PROVISIONED_PASSWORD);
+
+    UUID disabledId = registerCustomer("wallet.agent-disabled@example.test", "01000000069");
+    assertEquals(
+        1, jdbc.update("UPDATE accounts SET status = 'DISABLED' WHERE id = ?", disabledId));
+
+    UUID blockedId = registerCustomer("wallet.agent-blocked@example.test", "01000000070");
+    assertEquals(
+        1,
+        jdbc.update(
+            """
+            UPDATE accounts
+            SET is_blocked = TRUE,
+                block_source = 'MANUAL',
+                block_reason_code = 'MANUAL_REVIEW',
+                block_reason = 'Manual review',
+                blocked_by_account_id = ?,
+                blocked_at = CURRENT_TIMESTAMP,
+                blocked_until = NULL
+            WHERE id = ?
+            """,
+            agentId,
+            blockedId));
+
+    HttpResponse<String> toDisabled =
+        postTopUp(
+            "/api/v1/agent/customers/" + disabledId + "/topups/cash",
+            agentToken,
+            "agent-disabled-404",
+            Map.of("amount", "100.00"));
+    HttpResponse<String> toBlocked =
+        postTopUp(
+            "/api/v1/agent/customers/" + blockedId + "/topups/cash",
+            agentToken,
+            "agent-blocked-404",
+            Map.of("amount", "100.00"));
+
+    assertAll(
+        () -> assertEquals(404, toDisabled.statusCode(), toDisabled.body()),
+        () -> assertEquals(404, toBlocked.statusCode(), toBlocked.body()),
+        () ->
+            assertEquals(
+                "NOT_FOUND", objectMapper.readTree(toDisabled.body()).path("code").asString()),
+        () ->
+            assertEquals(
+                "NOT_FOUND", objectMapper.readTree(toBlocked.body()).path("code").asString()),
+        () -> assertEquals(BigDecimal.ZERO.setScale(2), availableBalance(walletIdFor(disabledId))),
+        () -> assertEquals(BigDecimal.ZERO.setScale(2), availableBalance(walletIdFor(blockedId))),
+        () -> assertEquals(0, topUpCount(walletIdFor(disabledId))),
+        () -> assertEquals(0, topUpCount(walletIdFor(blockedId))));
+  }
+
+  @Test
   void agentCashTopUpToUnknownCustomerReturns404() throws Exception {
     String agentToken = loginAccessToken(AGENT_EMAIL, PROVISIONED_PASSWORD);
     UUID unknownId = UUID.randomUUID();
@@ -430,14 +485,15 @@ class WalletTopUpApiTest {
 
   private BigDecimal availableBalance(UUID walletId) {
     return jdbc.queryForObject(
-        """
-        SELECT COALESCE(SUM(CASE WHEN e.entry_side = 'CREDIT' THEN e.amount ELSE -e.amount END), 0)
-        FROM ledger_entries e
-        JOIN ledger_accounts la ON la.id = e.ledger_account_id
-        WHERE la.wallet_id = ? AND la.account_kind = 'WALLET_AVAILABLE'
-        """,
-        BigDecimal.class,
-        walletId);
+            """
+            SELECT COALESCE(SUM(CASE WHEN e.entry_side = 'CREDIT' THEN e.amount ELSE -e.amount END), 0)
+            FROM ledger_entries e
+            JOIN ledger_accounts la ON la.id = e.ledger_account_id
+            WHERE la.wallet_id = ? AND la.account_kind = 'WALLET_AVAILABLE'
+            """,
+            BigDecimal.class,
+            walletId)
+        .setScale(2);
   }
 
   private int topUpCount(UUID walletId) {
@@ -457,9 +513,17 @@ class WalletTopUpApiTest {
         "SELECT count(*) FROM ledger_transactions WHERE topup_id = ?", Integer.class, topUpId);
   }
 
-  private int ledgerTransactionCount() {
+  private int ledgerTransactionCount(UUID walletId) {
     return jdbc.queryForObject(
-        "SELECT count(*) FROM ledger_transactions WHERE topup_id IS NOT NULL", Integer.class);
+        """
+        SELECT count(DISTINCT t.id)
+        FROM ledger_transactions t
+        JOIN ledger_entries e ON e.transaction_id = t.id
+        JOIN ledger_accounts la ON la.id = e.ledger_account_id
+        WHERE la.wallet_id = ? AND t.topup_id IS NOT NULL
+        """,
+        Integer.class,
+        walletId);
   }
 
   private int entryCount(UUID topUpId) {
