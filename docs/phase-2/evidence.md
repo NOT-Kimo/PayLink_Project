@@ -787,6 +787,40 @@ and fraud imports no wallet/payment types.
 AccountAccess mapping (Option 1 vs 2), audited velocity-block application,
 payment usage counting and admin limit routes remain separate slices.
 
+## E2 — Account access mapping to the fraud customer (Option 1)
+
+On 2026-12-16, on `feat/e2-limit-policies` after `48f3724`, added the
+`AccountAccessPort`-to-fraud-`Customer` mapping test-first (draft PR #32).
+Red commit `5bce899` added the `CustomerLookup` domain port, an empty-stub
+`AccountAccessCustomerLookup`, and `AccountCustomerLookupTest`: 10 run,
+9 failures, 0 errors (the unknown-account case passed against the stub).
+
+Green implements the Option 1 mapping in
+[AccountAccessCustomerLookup](../../src/main/java/com/paylink/fraud/infrastructure/AccountAccessCustomerLookup.java):
+`active` is `"ACTIVE".equals(status)` (the wallet entity’s own predicate);
+`restricted` is a present restriction with no expiry or an expiry strictly
+after the lookup clock (the wallet store already returns only effective
+restrictions, and the fraud side re-checks expiry so it is correct for any
+`AccountAccess` snapshot; a restriction expiring exactly now is not
+restricted, matching `AccountEntity.effectiveRestrictionAt`); the level is
+`VerificationLevel.valueOf(...)`, failing fast on unknown values. The
+`Customer` record and chain decisions are unchanged, so an active wallet
+restriction still yields `ACCOUNT_RESTRICTED` with empty limit/expiry.
+Cases cover: ACTIVE BASIC/VERIFIED unrestricted, DISABLED inactive,
+manual restriction without expiry, unexpired velocity restriction,
+expired-by-one-second and expiring-exactly-now restrictions, DISABLED with
+both flags, unknown account, and unknown level.
+
+- `.\mvnw.cmd "-Dtest=AccountCustomerLookupTest,FraudRuleChainTest" test -B`:
+  **22 passed** (10 new mapping tests, 12 unchanged chain tests).
+- `.\mvnw.cmd verify -B`: **180 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar`, BUILD SUCCESS.
+
+The lookup bean is not called by production code yet; the fraud admission
+service (separate slice) will consume `CustomerLookup`, deciding then
+whether it needs the locked variant (`lockCustomer`). Usage counting,
+audited velocity-block application and admin limit routes remain separate.
+
 ## A2 - ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
