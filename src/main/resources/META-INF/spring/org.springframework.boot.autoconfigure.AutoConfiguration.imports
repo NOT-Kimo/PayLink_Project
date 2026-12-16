@@ -1,3 +1,4 @@
 com.paylink.fee.infrastructure.FeeAuditConfiguration
 com.paylink.fee.infrastructure.FeePricingConfiguration
 com.paylink.fee.infrastructure.FeeStoreConfiguration
+com.paylink.fraud.infrastructure.LimitPolicyAdministrationConfiguration

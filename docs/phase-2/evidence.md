@@ -718,6 +718,146 @@ customer with a velocity-cap count and a below-minimum bill is reported as
 restrictions, block expiry, database policies, and usage counting remain
 separate work.
 
+## E2 — V6 limit policies migration: seeds, upgrade and constraints
+
+On 2026-12-16, on `feat/e2-limit-policies` branched from `b0e2cbc` (the PR #31
+merge, after V5 fees landed), added
+[V6__limit_policies.sql](../../src/main/resources/db/migration/V6__limit_policies.sql)
+test-first. Red commit `c136e7c` added
+[LimitPolicyMigrationTest](../../src/test/java/com/paylink/fraud/LimitPolicyMigrationTest.java)
+only: 4 run, 1 failure (a V5 database upgraded by no migration instead of `6`),
+3 errors (`relation "limit_policies" does not exist`).
+
+V6 creates `limit_policies` with the er-model columns (`verification_level`,
+`min_payment`, `max_payment`, `daily_payment_limit`, `velocity_max_payments`,
+`velocity_window_seconds`, `velocity_block_seconds`, `effective_from`,
+`effective_to`, `created_at`), `UNIQUE (verification_level, effective_from)`,
+checks for a known level, positive amounts/counts, `min_payment <= max_payment`,
+non-NaN money, and a sane effective period, plus a gist exclusion constraint so
+effective periods for one level cannot overlap (the `btree_gist` extension is
+created by V5). Seeds: both levels single 5.00–10,000.00 EGP, velocity 5
+attempts / 60 seconds / 600-second block from `1970-01-01`; daily limit BASIC
+5,000.00 EGP and VERIFIED 30,000.00 EGP. V1–V5 untouched. The two existing
+upgrade assertions that enumerate applied migrations
+(`FeeAdminApiTest`, `NotificationStoreIntegrationTest`) now expect `6` as well.
+
+- Baseline on fresh `b0e2cbc`: `FraudRuleChainTest` **12 passed**; full
+  `verify -B` **163 passed**, 0 failures/errors/skips.
+- `.\mvnw.cmd "-Dtest=LimitPolicyMigrationTest" test -B` after V6: **4 passed**.
+- `.\mvnw.cmd verify -B` after V6 and the expectation updates: **167 passed**,
+  0 failures, 0 errors, 0 skipped; Maven built `target/app.jar`, BUILD SUCCESS.
+- One intervening full run failed once in the pre-existing
+  `WalletTopUpApiTest.agentCashTopUpToDisabledOrBlockedCustomerReturns404`
+  (expected 404, got 201); that class passed 11/11 on rerun alone and the full
+  suite then passed 167/167. The top-up path does not read `limit_policies`, so
+  this is recorded as a pre-existing intermittent failure, unchanged here.
+
+The DB-backed `PolicyLookup` adapter, AccountAccess mapping, audited velocity
+block application, payment usage counting and admin limit routes remain
+separate slices; no production Java changed in this slice.
+
+## E2 — DB-backed limit policy lookup adapter
+
+On 2026-12-16, on `feat/e2-limit-policies` after `c3cb63b` (V6), added the
+production `PolicyLookup` bean test-first. Red commit `c7d2fcf` added
+[LimitPolicyLookupIntegrationTest](../../src/test/java/com/paylink/fraud/LimitPolicyLookupIntegrationTest.java)
+only: 3 run, 3 failures, 0 errors — every case failed the “a DB-backed
+PolicyLookup bean” assertion because no such bean existed (for a
+non-restricted customer the chain would throw `IllegalStateException`).
+
+Green adds
+[JpaLimitPolicyLookup](../../src/main/java/com/paylink/fraud/infrastructure/JpaLimitPolicyLookup.java),
+a package-private `@Repository` (the `JpaAccountAccessStore` pattern) using an
+`EntityManager` native query. It selects the currently effective
+`limit_policies` row for the level (`effective_from <= now`, not yet expired,
+latest `effective_from` first) and maps it to `LimitPolicy`, converting the
+second columns to `Duration`s. The clock follows the `CatalogAuditAdapter`
+pattern (`Optional<Clock>`, system UTC fallback; no production `Clock` bean
+exists today). `FraudRuleChain` and `ConfiguredFraudRuleChain` are unchanged,
+and fraud imports no wallet/payment types.
+
+- `.\mvnw.cmd "-Dtest=LimitPolicyLookupIntegrationTest,FraudRuleChainTest" test -B`:
+  **15 passed** (3 new adapter tests, 12 unchanged chain tests), 0 skipped.
+  The delete-the-row case runs in a rolled-back transaction and proves the
+  values come from the database rather than constants.
+- `.\mvnw.cmd verify -B`: **170 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar`, BUILD SUCCESS. No intermittent
+  `WalletTopUpApiTest` failure occurred in this run.
+
+AccountAccess mapping (Option 1 vs 2), audited velocity-block application,
+payment usage counting and admin limit routes remain separate slices.
+
+## E2 — Account access mapping to the fraud customer (Option 1)
+
+On 2026-12-16, on `feat/e2-limit-policies` after `48f3724`, added the
+`AccountAccessPort`-to-fraud-`Customer` mapping test-first (draft PR #32).
+Red commit `5bce899` added the `CustomerLookup` domain port, an empty-stub
+`AccountAccessCustomerLookup`, and `AccountCustomerLookupTest`: 10 run,
+9 failures, 0 errors (the unknown-account case passed against the stub).
+
+Green implements the Option 1 mapping in
+[AccountAccessCustomerLookup](../../src/main/java/com/paylink/fraud/infrastructure/AccountAccessCustomerLookup.java):
+`active` is `"ACTIVE".equals(status)` (the wallet entity’s own predicate);
+`restricted` is a present restriction with no expiry or an expiry strictly
+after the lookup clock (the wallet store already returns only effective
+restrictions, and the fraud side re-checks expiry so it is correct for any
+`AccountAccess` snapshot; a restriction expiring exactly now is not
+restricted, matching `AccountEntity.effectiveRestrictionAt`); the level is
+`VerificationLevel.valueOf(...)`, failing fast on unknown values. The
+`Customer` record and chain decisions are unchanged, so an active wallet
+restriction still yields `ACCOUNT_RESTRICTED` with empty limit/expiry.
+Cases cover: ACTIVE BASIC/VERIFIED unrestricted, DISABLED inactive,
+manual restriction without expiry, unexpired velocity restriction,
+expired-by-one-second and expiring-exactly-now restrictions, DISABLED with
+both flags, unknown account, and unknown level.
+
+- `.\mvnw.cmd "-Dtest=AccountCustomerLookupTest,FraudRuleChainTest" test -B`:
+  **22 passed** (10 new mapping tests, 12 unchanged chain tests).
+- `.\mvnw.cmd verify -B`: **180 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar`, BUILD SUCCESS.
+
+The lookup bean is not called by production code yet; the fraud admission
+service (separate slice) will consume `CustomerLookup`, deciding then
+whether it needs the locked variant (`lockCustomer`). Usage counting,
+audited velocity-block application and admin limit routes remain separate.
+
+## E2 — Admin limit routes with audited revisions
+
+On 2026-12-16, on `feat/e2-limit-policies` after `dd79a1f`, added the two
+audited admin routes from E2 guide item 04 test-first, following the Z1
+fee-admin patterns. Red commit `c56dc75` added `LimitAdminApiTest` only:
+9 run, 8 failures, 0 errors (all routes returned 404; the unauthenticated
+401 case passed).
+
+Green adds `LimitAdminController` (`GET /api/v1/admin/limits`,
+`PATCH /api/v1/admin/limits/{verificationLevel}`), domain
+`LimitPolicyAdministration`/`LimitPolicyStore`/`LimitPolicyAudit`, JPA store,
+`AuditPortLimitPolicyAudit`, and conditional auto-configuration. PATCH is
+full replacement of the three amounts (decimal strings, `reason` required):
+amounts must be positive with min ≤ max, otherwise 400 and nothing changes.
+The currently effective row is locked (`FOR UPDATE`), closed with
+`effective_to = now`, and a new revision inserted with the unchanged
+velocity values; the `LIMIT_POLICY_UPDATED` audit event (actor, reason,
+correlation, before/after metadata) appends in the same transaction. A
+no-change patch returns the current policy without writing. Admin-only
+access follows the fee controller (401 unauthenticated, 403 non-ADMIN);
+unknown levels are 400. Responses carry velocity fields so the effective
+policy is fully visible, and because the lookup adapter reads the effective
+row per call, patches affect new checks without restart.
+
+- `.\mvnw.cmd "-Dtest=LimitAdminApiTest" test -B`: **9 passed** — seeded
+  listing, 401/403 gates, valid PATCH reflected in GET and in
+  `PolicyLookup`, revision closing + audit contents, and min>max /
+  non-positive / missing-reason / unknown-level patches leaving the seeded
+  row and audit count intact.
+- `.\mvnw.cmd verify -B`: **189 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar`, BUILD SUCCESS.
+
+Concurrent PATCHes are serialized by the row lock but have no dedicated
+concurrency test yet. Velocity amounts are not patchable (guide patch body
+has no velocity fields). Usage counting and the audited velocity block in
+the admission flow remain the separate Slice C / E3 work.
+
 ## A2 - ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
