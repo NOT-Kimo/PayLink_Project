@@ -718,6 +718,44 @@ customer with a velocity-cap count and a below-minimum bill is reported as
 restrictions, block expiry, database policies, and usage counting remain
 separate work.
 
+## E2 — V6 limit policies migration: seeds, upgrade and constraints
+
+On 2026-12-16, on `feat/e2-limit-policies` branched from `b0e2cbc` (the PR #31
+merge, after V5 fees landed), added
+[V6__limit_policies.sql](../../src/main/resources/db/migration/V6__limit_policies.sql)
+test-first. Red commit `c136e7c` added
+[LimitPolicyMigrationTest](../../src/test/java/com/paylink/fraud/LimitPolicyMigrationTest.java)
+only: 4 run, 1 failure (a V5 database upgraded by no migration instead of `6`),
+3 errors (`relation "limit_policies" does not exist`).
+
+V6 creates `limit_policies` with the er-model columns (`verification_level`,
+`min_payment`, `max_payment`, `daily_payment_limit`, `velocity_max_payments`,
+`velocity_window_seconds`, `velocity_block_seconds`, `effective_from`,
+`effective_to`, `created_at`), `UNIQUE (verification_level, effective_from)`,
+checks for a known level, positive amounts/counts, `min_payment <= max_payment`,
+non-NaN money, and a sane effective period, plus a gist exclusion constraint so
+effective periods for one level cannot overlap (the `btree_gist` extension is
+created by V5). Seeds: both levels single 5.00–10,000.00 EGP, velocity 5
+attempts / 60 seconds / 600-second block from `1970-01-01`; daily limit BASIC
+5,000.00 EGP and VERIFIED 30,000.00 EGP. V1–V5 untouched. The two existing
+upgrade assertions that enumerate applied migrations
+(`FeeAdminApiTest`, `NotificationStoreIntegrationTest`) now expect `6` as well.
+
+- Baseline on fresh `b0e2cbc`: `FraudRuleChainTest` **12 passed**; full
+  `verify -B` **163 passed**, 0 failures/errors/skips.
+- `.\mvnw.cmd "-Dtest=LimitPolicyMigrationTest" test -B` after V6: **4 passed**.
+- `.\mvnw.cmd verify -B` after V6 and the expectation updates: **167 passed**,
+  0 failures, 0 errors, 0 skipped; Maven built `target/app.jar`, BUILD SUCCESS.
+- One intervening full run failed once in the pre-existing
+  `WalletTopUpApiTest.agentCashTopUpToDisabledOrBlockedCustomerReturns404`
+  (expected 404, got 201); that class passed 11/11 on rerun alone and the full
+  suite then passed 167/167. The top-up path does not read `limit_policies`, so
+  this is recorded as a pre-existing intermittent failure, unchanged here.
+
+The DB-backed `PolicyLookup` adapter, AccountAccess mapping, audited velocity
+block application, payment usage counting and admin limit routes remain
+separate slices; no production Java changed in this slice.
+
 ## A2 - ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
