@@ -41,6 +41,20 @@ paylink:
     poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
     # V10 stays outside the default Flyway scan until V9 lands.
     persistence-enabled: ${PAYLINK_NOTIFICATIONS_PERSISTENCE_ENABLED:false}
+  integration:
+    # Live biller calls stop at this deadline and become NO_FINAL_RESULT.
+    deadline: ${PAYLINK_BILLER_DEADLINE:10s}
+    adapters:
+      electroco:
+        biller-code: ${PAYLINK_ELECTROCO_BILLER_CODE:ELECTROCO}
+        base-url: ${PAYLINK_ELECTROCO_BASE_URL:http://localhost:8081}
+      aquaco:
+        biller-code: ${PAYLINK_AQUACO_BILLER_CODE:AQUACO}
+        base-url: ${PAYLINK_AQUACO_BASE_URL:http://localhost:8082}
+      topupnet:
+        biller-code: ${PAYLINK_TOPUPNET_BILLER_CODE:TOPUPNET}
+        base-url: ${PAYLINK_TOPUPNET_BASE_URL:http://localhost:8083}
+        callback-url: ${PAYLINK_TOPUPNET_CALLBACK_URL:http://localhost:8080/api/v1/callbacks/topupnet}
 
 management:
   endpoints:
