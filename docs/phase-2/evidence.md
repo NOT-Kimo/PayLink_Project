@@ -1052,3 +1052,56 @@ reported healthy, and the mock called a host listener through
 The double-callback run exercises the provider side of HC6. PayLink's single
 completion, duplicate-callback logging and wallet hold require the Payments
 integration.
+
+## K4 — Payment wallet reserve port (V7 dependency)
+
+On `feat/wallet-reserve`, branched from the merged `main` tip `fa8d92f`
+(PR #32), Karim's `WalletPort.reserve` slice was delivered in a red/green
+sequence so Mariam ElSayed's V7 payment work (PR #33) can hold real money:
+
+- `69104bafa451ffb1e229b4a5bc78493763c10a0d` — red contract tests plus the
+  public `WalletPort` and `ReserveResult` API
+- `a1db5321def46c7913ee885084168136093f3993` — `WalletPostingService`, the
+  JPA store and three test-helper corrections
+
+`WalletPort.reserve(paymentId, walletId, total, audit)` must run inside the
+caller's transaction so the payment row, hold, journal and audit commit or roll
+back together; without one it throws `IllegalStateException`. It locks the
+wallet row (`FOR UPDATE`), then either replays the existing hold for that
+payment, returns `CONFLICT` for a different amount, returns
+`INSUFFICIENT_FUNDS` when the ledger-derived available balance is too small, or
+posts one balanced `HOLD` journal (debit `WALLET_AVAILABLE`, credit
+`WALLET_HELD`), the `wallet_holds` row and a `HOLD_RESERVED` audit event linked
+to that journal. A failed or rolled-back caller leaves no hold, journal, entries
+or audit. Identical retries move no money and write no second audit. Amounts
+must be positive with at most two decimals; unknown wallets are rejected.
+Customer-first locking remains the caller's responsibility
+(`AccountAccessPort.lockCustomer`), and the store locks only the wallet.
+
+Two concurrent `352.50` payments against one `500.00` wallet serialize on the
+wallet row: exactly one holds, the other reports `INSUFFICIENT_FUNDS`, and the
+available balance never goes negative. Capture, release, `ledgerByPayment`,
+HTTP routes and the V8 payment foreign keys remain for the next K4 slice.
+
+Three test-helper corrections landed inside the green commit and are recorded
+here for honesty: the rollback case compared a whole `ReserveResult` to the
+`HELD` enum (now compares `.status()`), the three-decimal case passed through a
+helper that pre-rounded the amount (now passes the raw `352.501`), and the
+unknown-wallet check moved into the service because Spring wraps exceptions
+thrown inside a repository bean, which hid the expected
+`IllegalArgumentException`.
+
+Implementation files:
+
+- `src/main/java/com/paylink/wallet/api/WalletPort.java`
+- `src/main/java/com/paylink/wallet/api/ReserveResult.java`
+- `src/main/java/com/paylink/wallet/domain/WalletPostingStore.java`
+- `src/main/java/com/paylink/wallet/domain/WalletPostingService.java`
+- `src/main/java/com/paylink/wallet/infrastructure/JpaWalletPostingStore.java`
+- `src/test/java/com/paylink/wallet/WalletReservePortIntegrationTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `69104bafa451ffb1e229b4a5bc78493763c10a0d` (red) | `.\mvnw.cmd "-Dtest=WalletReservePortIntegrationTest" test -B` | 8 run, 3 failures and 5 errors, all "no qualifying bean of type `WalletPort`"; 0 skipped. |
+| 2026-12-17 | `a1db5321def46c7913ee885084168136093f3993` (green) | `.\mvnw.cmd "-Dtest=WalletReservePortIntegrationTest" test -B` | 8 passed, no failures, errors, or skips. |
+| 2026-12-17 | `a1db5321def46c7913ee885084168136093f3993` (green) | `.\mvnw.cmd verify -B` | 197 passed (189 existing + 8 new), no failures, errors, or skips; BUILD SUCCESS. |
