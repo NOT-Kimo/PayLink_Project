@@ -25,6 +25,13 @@ spring:
 paylink:
   fees:
     commission-rate: "0.40"
+  payments:
+    quote-validity: ${PAYLINK_PAYMENT_QUOTE_VALIDITY:5m}
+  billers:
+    inquiry:
+      fixture-enabled: ${PAYLINK_BILLER_INQUIRY_FIXTURE_ENABLED:true}
+    fixture:
+      bill-amount: ${PAYLINK_BILLER_FIXTURE_BILL_AMOUNT:350.00}
   registration:
     minimum-password-length: 8
   provisioning:

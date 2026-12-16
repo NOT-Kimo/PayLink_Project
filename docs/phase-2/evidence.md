@@ -1095,3 +1095,24 @@ include migration 7. The focused run passed 6/6. Full `.\mvnw.cmd verify -B` ran
 **195 passed, 1 failed, 0 errors, 0 skipped**; Flyway applied V1–V7. The only failure was
 the intentional red `PaymentReplayTest` (`404` on the inquiry/payment routes), so Maven
 stopped before packaging. E1 inquiry and E3 admission remain unimplemented.
+
+## E1 — Bill inquiry endpoint with fixture biller and validated quote (FR-8)
+
+On 2026-12-17, the bill-inquiry route was added test-first. Red commit `7a2054f` added
+`BillInquiryApiTest` and `BillInquiryUnavailableApiTest`. Focused
+`.\mvnw.cmd "-Dtest=BillInquiryApiTest,BillInquiryUnavailableApiTest" test -B` compiled and
+ran 5 tests: 4 failed and 1 error, 0 skipped, because `POST /api/v1/bill-inquiries` returned
+`404`.
+
+The green step added `BillInquiryController`, `BillInquiryService`, `BillInquiryStore` /
+`JpaBillInquiryStore`, and `BillerInquiryPort` with the temporary
+`FixtureBillerInquiryAdapter`. The fixture returns the configured `350.00` bill amount (and
+synthetic biller reference) for the seeded billers; it is disabled with
+`paylink.billers.inquiry.fixture-enabled=false`, and a missing adapter returns
+`503 BILLER_UNAVAILABLE` without persisting a row. The route uses the real `CatalogPort` and
+`FeeQuotePort`, applies configurable `paylink.payments.quote-validity` (default `5m`), and
+persists a `QUOTED` row in V7 `bill_inquiries`. The focused run passed 5/5. Full
+`.\mvnw.cmd verify -B` ran 201 tests: **200 passed, 1 failed, 0 errors, 0 skipped**. The
+only failure is the intentional red `PaymentReplayTest`: its funding and inquiry fixtures
+now pass, and it fails only because `POST /api/v1/payments` is still `404`. Maven stopped
+before packaging. The real biller adapter remains pending Alaa's integration port.

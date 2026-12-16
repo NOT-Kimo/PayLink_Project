@@ -1,0 +1,49 @@
+package com.paylink.payment.infrastructure;
+
+import com.paylink.biller.api.CatalogPort;
+import com.paylink.fee.api.FeeQuotePort;
+import com.paylink.payment.domain.BillInquiryService;
+import com.paylink.payment.domain.BillInquiryStore;
+import com.paylink.payment.domain.BillerInquiryPort;
+import java.math.BigDecimal;
+import java.time.Clock;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(PaymentProperties.class)
+class PaymentConfiguration {
+
+  @Bean
+  @ConditionalOnProperty(
+      name = "paylink.billers.inquiry.fixture-enabled",
+      havingValue = "true",
+      matchIfMissing = true)
+  @ConditionalOnMissingBean(BillerInquiryPort.class)
+  BillerInquiryPort fixtureBillerInquiryPort(
+      @Value("${paylink.billers.fixture.bill-amount:350.00}") BigDecimal billAmount) {
+    return new FixtureBillerInquiryAdapter(billAmount);
+  }
+
+  @Bean
+  BillInquiryService billInquiryService(
+      CatalogPort catalog,
+      FeeQuotePort feeQuotes,
+      BillInquiryStore store,
+      ObjectProvider<BillerInquiryPort> billerInquiries,
+      ObjectProvider<Clock> clock,
+      PaymentProperties properties) {
+    return new BillInquiryService(
+        catalog,
+        feeQuotes,
+        store,
+        billerInquiries,
+        clock.getIfAvailable(Clock::systemUTC),
+        properties.quoteValidity());
+  }
+}
