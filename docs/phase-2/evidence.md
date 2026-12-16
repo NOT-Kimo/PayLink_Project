@@ -1077,3 +1077,21 @@ Because the inquiry route was missing, the two requests used a synthetic quote I
 the payment route. A passing run requires a funded wallet and a real quote returned by the
 inquiry route. The identical-response, single-payment and single `352.50` EGP hold checks
 were **not reached**; this is the red checkpoint, not proof of duplicate-charge protection.
+
+## E3 — V7 payments, inquiries and status history migration
+
+On 2026-12-17, the V7 schema slice added the three Payment Processing tables from the
+approved ER model test-first. The red commit `6f9e51e` added
+[PaymentMigrationTest](../../src/test/java/com/paylink/payment/PaymentMigrationTest.java).
+Run `.\mvnw.cmd "-Dtest=PaymentMigrationTest" test -B` compiled and ran 6 tests:
+2 failed and 4 errors, 0 skipped. The fresh database was still at migration 6, the V6→V7
+upgrade returned no V7 migration, and inserts failed because `bill_inquiries`, `payments`
+and `payment_status_history` did not exist.
+
+The green step added `V7__payments.sql` with the three tables, amount/status/commission/
+history checks, indexes and the append-only history trigger. Existing upgrade expectations
+in `FeeAdminApiTest`, `LimitPolicyMigrationTest` and `NotificationStoreIntegrationTest` now
+include migration 7. The focused run passed 6/6. Full `.\mvnw.cmd verify -B` ran 196 tests:
+**195 passed, 1 failed, 0 errors, 0 skipped**; Flyway applied V1–V7. The only failure was
+the intentional red `PaymentReplayTest` (`404` on the inquiry/payment routes), so Maven
+stopped before packaging. E1 inquiry and E3 admission remain unimplemented.
