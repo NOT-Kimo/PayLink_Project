@@ -756,6 +756,37 @@ The DB-backed `PolicyLookup` adapter, AccountAccess mapping, audited velocity
 block application, payment usage counting and admin limit routes remain
 separate slices; no production Java changed in this slice.
 
+## E2 — DB-backed limit policy lookup adapter
+
+On 2026-12-16, on `feat/e2-limit-policies` after `c3cb63b` (V6), added the
+production `PolicyLookup` bean test-first. Red commit `c7d2fcf` added
+[LimitPolicyLookupIntegrationTest](../../src/test/java/com/paylink/fraud/LimitPolicyLookupIntegrationTest.java)
+only: 3 run, 3 failures, 0 errors — every case failed the “a DB-backed
+PolicyLookup bean” assertion because no such bean existed (for a
+non-restricted customer the chain would throw `IllegalStateException`).
+
+Green adds
+[JpaLimitPolicyLookup](../../src/main/java/com/paylink/fraud/infrastructure/JpaLimitPolicyLookup.java),
+a package-private `@Repository` (the `JpaAccountAccessStore` pattern) using an
+`EntityManager` native query. It selects the currently effective
+`limit_policies` row for the level (`effective_from <= now`, not yet expired,
+latest `effective_from` first) and maps it to `LimitPolicy`, converting the
+second columns to `Duration`s. The clock follows the `CatalogAuditAdapter`
+pattern (`Optional<Clock>`, system UTC fallback; no production `Clock` bean
+exists today). `FraudRuleChain` and `ConfiguredFraudRuleChain` are unchanged,
+and fraud imports no wallet/payment types.
+
+- `.\mvnw.cmd "-Dtest=LimitPolicyLookupIntegrationTest,FraudRuleChainTest" test -B`:
+  **15 passed** (3 new adapter tests, 12 unchanged chain tests), 0 skipped.
+  The delete-the-row case runs in a rolled-back transaction and proves the
+  values come from the database rather than constants.
+- `.\mvnw.cmd verify -B`: **170 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar`, BUILD SUCCESS. No intermittent
+  `WalletTopUpApiTest` failure occurred in this run.
+
+AccountAccess mapping (Option 1 vs 2), audited velocity-block application,
+payment usage counting and admin limit routes remain separate slices.
+
 ## A2 - ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
