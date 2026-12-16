@@ -17,10 +17,30 @@ spring:
 
   flyway:
     enabled: true
+    placeholders:
+      feeElectricityServiceId: "${PAYLINK_FEE_ELECTRICITY_SERVICE_ID:00000000-0000-0000-0000-000000000001}"
+      feeWaterServiceId: "${PAYLINK_FEE_WATER_SERVICE_ID:00000000-0000-0000-0000-000000000002}"
+      feeMobileServiceId: "${PAYLINK_FEE_MOBILE_SERVICE_ID:00000000-0000-0000-0000-000000000003}"
 
 paylink:
+  fees:
+    commission-rate: "0.40"
   registration:
     minimum-password-length: 8
+  provisioning:
+    enabled: ${PAYLINK_PROVISIONING_ENABLED:false}
+    accounts: []
+  login:
+    jwt:
+      ttl: ${PAYLINK_LOGIN_JWT_TTL:15m}
+      # Supply a Base64-encoded key of at least 32 random bytes in local configuration.
+      signing-key: ${PAYLINK_LOGIN_JWT_SIGNING_KEY:}
+  notifications:
+    retry-count: ${PAYLINK_NOTIFICATIONS_RETRY_COUNT:3}
+    retry-delay: ${PAYLINK_NOTIFICATIONS_RETRY_DELAY:1m}
+    poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
+    # V10 stays outside the default Flyway scan until V9 lands.
+    persistence-enabled: ${PAYLINK_NOTIFICATIONS_PERSISTENCE_ENABLED:false}
 
 management:
   endpoints:

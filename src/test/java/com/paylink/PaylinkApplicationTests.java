@@ -1,19 +1,30 @@
 package com.paylink;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.paylink.fee.api.FeeQuotePort;
+import com.paylink.fee.domain.FeeRuleStore;
+import com.paylink.notification.api.NotificationReadPort;
+import com.paylink.notification.domain.NotificationScheduler;
+import com.paylink.notification.domain.NotificationStore;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
+import java.util.UUID;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
@@ -32,6 +43,8 @@ class PaylinkApplicationTests {
 
   @Autowired private Flyway flyway;
 
+  @Autowired private ApplicationContext context;
+
   @Autowired private ObjectMapper objectMapper;
 
   @DynamicPropertySource
@@ -48,6 +61,36 @@ class PaylinkApplicationTests {
             .filter(migration -> migration.getVersion() != null)
             .anyMatch(migration -> "1".equals(migration.getVersion().getVersion()));
     assertTrue(baselineApplied, "The baseline migration must run at startup");
+  }
+
+  @Test
+  void defaultStartupLeavesNotificationPersistenceDisabledBeforeV9() {
+    var v10 = MigrationVersion.fromVersion("10");
+    assertTrue(
+        Arrays.stream(flyway.info().applied())
+            .noneMatch(migration -> v10.equals(migration.getVersion())));
+    assertTrue(context.getBeansOfType(NotificationStore.class).isEmpty());
+    assertTrue(context.getBeansOfType(NotificationScheduler.class).isEmpty());
+    assertTrue(context.getBeansOfType(NotificationReadPort.class).isEmpty());
+  }
+
+  @Test
+  void defaultStartupAppliesFeeSchemaAndRegistersPricing() {
+    var feeMigration = MigrationVersion.fromVersion("5");
+    assertTrue(
+        Arrays.stream(flyway.info().applied())
+            .anyMatch(migration -> feeMigration.equals(migration.getVersion())));
+    assertFalse(context.getBeansOfType(FeeRuleStore.class).isEmpty());
+    FeeQuotePort pricing = context.getBean(FeeQuotePort.class);
+    var quote =
+        pricing.quote(
+            UUID.fromString("00000000-0000-0000-0000-000000000001"),
+            "ELECTROCO",
+            new BigDecimal("350.00"),
+            true,
+            Instant.parse("2026-12-12T00:00:00Z"));
+    assertEquals(new BigDecimal("352.50"), quote.total());
+    assertEquals(new BigDecimal("1.00"), quote.agentCommission().orElseThrow().amount());
   }
 
   @Test

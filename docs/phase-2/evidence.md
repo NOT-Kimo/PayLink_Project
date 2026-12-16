@@ -1,5 +1,277 @@
 # Phase 2 evidence
 
+## K1 — Customer signup and login (US #1, US #2)
+
+**Owner: Karim.** [Signup PR #16](https://github.com/NOT-Kimo/PayLink_Project/pull/16)
+delivered `POST /api/v1/auth/register` and the
+[V2 account and wallet migration](../../src/main/resources/db/migration/V2__accounts_wallets_ledger_accounts.sql).
+The login step implements `POST /api/v1/auth/login` under the
+[Phase 2 account contracts](contracts.md).
+
+[AccountApiTest](../../src/test/java/com/paylink/wallet/AccountApiTest.java) uses
+real HTTP and PostgreSQL 16 Testcontainers with synthetic accounts and a signing
+key generated for the test run. It verifies wallet and ledger provisioning,
+duplicate signup rejection, and login with case-varied, padded email. It checks
+the JWT signature, UUID subject and 900-second default lifetime; matching `401`
+responses for unknown email and incorrect password; and `403` for a current
+block or disabled account with valid credentials. Expired and scheduled blocks
+do not prevent login, indefinite manual blocks remain effective, and an expired
+block does not re-enable a disabled account.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-09 | `a2b6aab86d53418d2619981338a6bf79fa3e38a9` (red) | `.\mvnw.cmd -Dtest=AccountApiTest test -B` | Signup passed; five expected login failures (`404` because the route was absent). No errors or skips. |
+| 2026-12-10 | `ed82ce40fb9078bd60134b5afe59a2022a0569bd` (green) | `.\mvnw.cmd -Dtest=AccountApiTest test -B` | 9 passed, no failures, errors, or skips. |
+| 2026-12-10 | `ed82ce40fb9078bd60134b5afe59a2022a0569bd` (green) | `.\mvnw.cmd verify -B` | 13 passed, no failures, errors, or skips. |
+
+The 2026-12-10 integration check combined the green commit with
+[`b38bee2`](https://github.com/NOT-Kimo/PayLink_Project/commit/b38bee28803046bf34c67d9cbbb35ac957579fdd)
+([PR #17](https://github.com/NOT-Kimo/PayLink_Project/pull/17)). The first
+targeted attempt stopped at Testcontainers initialization because Docker
+Desktop was off. After starting Docker, the same targeted command passed all
+**9 tests** and `.\mvnw.cmd verify -B` passed all **29 tests**, with no
+failures, errors, or skips. The combined tests applied V1–V3 on fresh
+PostgreSQL 16 and upgraded a separate V1 schema through V3.
+
+### Protected-route authentication
+
+On 2026-12-11, the tests recorded in `0dadc2e` showed that `GET /api/v1/billers`
+returned `401` even with a valid login token. The implementation now accepts
+the token for an active Customer (`200`) and returns `403` with that same token
+after a block, disable, or role change to Support. Missing, invalidly signed, and
+expired tokens return `401`.
+
+The local implementation on `feat/account-access` passed all **13** account
+tests with `.\mvnw.cmd -Dtest=AccountApiTest test -B` and all **33** tests with
+`.\mvnw.cmd verify -B`, with no failures, errors, or skips.
+
+## K1 — Account access port
+
+On `feat/k1-account-access`, Karim's AccountAccessPort work was delivered in this
+red/green sequence:
+
+- `13c35fb` — contract-presence test
+- `6f0ae42` — public account-access API and DTOs
+- `f078f4a` — PostgreSQL integration tests
+- `890e2f5` — wallet-owned implementation and passing tests
+
+The public API is in `com.paylink.wallet.api`. `AccountAccessPort` exposes
+`findById`, `lockCustomer`, `findContact`, and `applyVelocityBlock`. An account
+snapshot contains the account ID, optional wallet ID, role, verification level,
+status, and optional effective restriction. For example, an active BASIC
+customer with a wallet and no current restriction is represented as
+`AccountAccess(id, Optional.of(walletId), "CUSTOMER", "BASIC", "ACTIVE", Optional.empty())`.
+Contact snapshots contain email and an optional phone number.
+
+The PostgreSQL tests check account and contact lookup, that a customer row lock
+remains held until the caller's transaction ends, and velocity-block behavior.
+Velocity blocks affect active customers, preserve an existing manual block, and
+leave disabled accounts unchanged; a non-customer target is rejected with
+`IllegalStateException`. Lookup recalculates whether a velocity restriction is
+currently effective after expiry, but does not clear the stored expired block
+fields.
+
+This is a port and persistence implementation, not the remaining K1 user-facing
+features. No verification or support block/unblock endpoints, staff provisioning,
+or top-ups were added. K2 `AuditPort` was not available: the optional audit
+reason is saved in V2's `block_reason` field, but this operation does not append
+an audit event. The existing V2 migration was not changed.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `890e2f5e1247219d51939ddd2b42219d8fb1cf70` | `.\mvnw.cmd -Dtest=AccountAccessPortContractTest test -B` | 1 passed, no failures, errors, or skips; Spotless check passed. |
+| 2026-12-12 | `890e2f5e1247219d51939ddd2b42219d8fb1cf70` | `.\mvnw.cmd verify -B` | 42 passed, no failures, errors, or skips. PostgreSQL 16 Testcontainers, Flyway fresh and V1-upgrade migrations through V3, startup/OpenAPI checks, and Spotless ran. |
+
+## K1 — Local synthetic staff and agent provisioning
+
+Provisioning is opt-in and runs only with the Spring `local` profile. Credentials are supplied through local environment configuration and are not committed; stored passwords use BCrypt. The configured `AGENT` receives one wallet with `WALLET_AVAILABLE` and `WALLET_HELD` ledger accounts. `SUPPORT` and `ADMIN` accounts have no wallet by default. Public signup still creates only `CUSTOMER` / `BASIC` accounts. A same-role account already using a configured email is retained; using an email already assigned to another role stops startup safely.
+
+The red/green implementation commits were `b3723f5` (configured staff and agent provisioning tests) and `97b2956` (local provisioning implementation). The integration coverage is in [AccountApiTest](../../src/test/java/com/paylink/wallet/AccountApiTest.java).
+
+Implementation files in the green commit:
+
+- `.env.example`
+- `docker-compose.yml`
+- `src/main/java/com/paylink/wallet/domain/AccountCredentialRules.java`
+- `src/main/java/com/paylink/wallet/infrastructure/AccountEntity.java`
+- `src/main/java/com/paylink/wallet/infrastructure/LocalAccountProvisioningRunner.java`
+- `src/main/java/com/paylink/wallet/infrastructure/LocalProvisioningConfiguration.java`
+- `src/main/java/com/paylink/wallet/infrastructure/LocalProvisioningProperties.java`
+- `src/main/resources/application.yml`
+- `src/test/java/com/paylink/wallet/AccountApiTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `97b2956f479aa37ef6028b5243a171b1507d4f95` | `.\mvnw.cmd verify -B` | 44 passed, no failures, errors, or skips. PostgreSQL Testcontainers and Spotless ran. |
+| 2026-12-12 | `97b2956f479aa37ef6028b5243a171b1507d4f95` | `docker compose config --quiet` | Passed. |
+| 2026-12-12 | `97b2956f479aa37ef6028b5243a171b1507d4f95` | `git diff --check` | Passed. |
+
+## K1 — Mock verification (FR-2)
+
+On `feat/k1-account-access`, Karim's mock verification was delivered in this
+red/green sequence; no separate refactor commit was needed because the green
+code already mirrors the existing controller/service/store patterns and is
+Spotless-clean:
+
+- `57f0b67` — red HTTP tests for `POST /api/v1/me/verification`
+- `d363592` — verification endpoint, service, store and audit
+
+Only a logged-in `CUSTOMER` can call the route; other roles receive `403
+FORBIDDEN` and unauthenticated callers receive `401` from the shared security
+filter. The request carries only a mock identity fixture,
+`{"mockId": "demo-verified-id"}`; the value is validated and discarded, never
+stored and never written to audit metadata. A `BASIC` account becomes
+`VERIFIED` (`200` with `accountId` and `verificationLevel`); an invalid,
+missing or blank fixture returns `400 VALIDATION_ERROR`, and an already
+verified account returns `400 ALREADY_VERIFIED` ("Customer is already
+verified"). A second verification creates no second wallet. The upgrade and
+its `ACCOUNT_VERIFIED` audit event (actor = the customer, reason "Mock
+identity fixture", correlation ID from `X-Correlation-Id` when supplied,
+`verificationLevel` old `BASIC` → new `VERIFIED`) commit in one transaction
+through the K2 `AuditPort`. No migration was needed: V2 already allows
+`BASIC` and `VERIFIED`, and daily limits follow the level through the fraud
+limit policies.
+
+Implementation files in the green commit:
+
+- `src/main/java/com/paylink/wallet/api/VerificationController.java`
+- `src/main/java/com/paylink/wallet/api/VerificationRequest.java`
+- `src/main/java/com/paylink/wallet/api/VerificationResponse.java`
+- `src/main/java/com/paylink/wallet/domain/VerificationService.java`
+- `src/main/java/com/paylink/wallet/domain/VerificationStore.java`
+- `src/main/java/com/paylink/wallet/infrastructure/JpaVerificationStore.java`
+- `src/test/java/com/paylink/wallet/VerificationApiTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `57f0b679f660f8a846b5a8018c73744efe43685e` (red) | `.\mvnw.cmd -Dtest=VerificationApiTest test -B` | 6 run, 5 expected failures (`404` because the route was absent), 0 errors, 0 skipped; the authentication test already passed through the existing security filter. |
+| 2026-12-12 | `d3635926dd4af5b30e41e497b79bc67719e11fc5` (green) | `.\mvnw.cmd -Dtest=VerificationApiTest test -B` | 6 passed, no failures, errors, or skips. |
+| 2026-12-12 | `d3635926dd4af5b30e41e497b79bc67719e11fc5` (green) | `.\mvnw.cmd verify -B` | 72 passed, no failures, errors, or skips. |
+
+## K1 — Support block and unblock
+
+On `feat/k1-account-access`, Karim's support block/unblock operations were
+delivered in this red/green sequence; no separate refactor commit was needed
+for the same reason as mock verification:
+
+- `3342271` — red HTTP tests for the support block/unblock routes
+- `7a7363b` — support endpoints, service, store and audit
+
+Only a logged-in `SUPPORT` account can call
+`POST /api/v1/support/accounts/{accountId}/block` and `.../unblock`; both
+require a non-blank `reason` (`400 VALIDATION_ERROR` otherwise). Unknown
+accounts return `404 NOT_FOUND` and other roles return `403 FORBIDDEN`.
+Success returns `200` with the effective restriction afterwards
+(`accountId`, `blocked`, `blockSource`, `blockReasonCode`, `blockedUntil`).
+Blocking sets an indefinite manual block (`MANUAL` / `MANUAL_REVIEW`, reason
+text, support actor, no expiry) under the target account row lock; an
+already-issued JWT then receives `403 ACCOUNT_BLOCKED` on protected routes.
+Unblocking clears all block fields together only when the effective source
+is `MANUAL`; an active velocity block is preserved and reported unchanged,
+and an expired velocity row counts as no effective restriction. Changes
+write `ACCOUNT_BLOCKED` / `ACCOUNT_UNBLOCKED` audit events in the same
+transaction (actor = support user, supplied reason, correlation ID, old/new
+restriction source); no-change outcomes write no audit row. A manual block
+applied after an expired velocity block has no expiry, so the old velocity
+expiry cannot weaken it.
+
+Implementation files in the green commit:
+
+- `src/main/java/com/paylink/wallet/api/SupportAccountController.java`
+- `src/main/java/com/paylink/wallet/api/SupportAccountRequest.java`
+- `src/main/java/com/paylink/wallet/api/SupportAccountResponse.java`
+- `src/main/java/com/paylink/wallet/domain/AccountRestrictionService.java`
+- `src/main/java/com/paylink/wallet/domain/AccountRestrictionStore.java`
+- `src/main/java/com/paylink/wallet/infrastructure/JpaAccountRestrictionStore.java`
+- `src/test/java/com/paylink/wallet/AccountBlockApiTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `3342271f6c55c0b2c40752305ad56ea4ec4df6b8` (red) | `.\mvnw.cmd -Dtest=AccountBlockApiTest test -B` | 7 run, 7 expected failures (`404` because the routes were absent), 0 errors, 0 skipped. |
+| 2026-12-13 | `7a7363b78be100e2d869801a342f98d00b11963e` (green) | `.\mvnw.cmd -Dtest=AccountBlockApiTest test -B` | 7 passed, no failures, errors, or skips. |
+| 2026-12-13 | `7a7363b78be100e2d869801a342f98d00b11963e` (green) | `.\mvnw.cmd verify -B` | 79 passed, no failures, errors, or skips. This is the final K1 regression result for this branch head. |
+| 2026-12-13 | `7a7363b78be100e2d869801a342f98d00b11963e` (green) | `docker compose config --quiet` | Passed. |
+
+## K3 — Wallet reads and top-ups
+
+On `feat/wallet-topups`, branched from the merged `main` tip `8c093b0` after
+K1 (PR #28) and K2 (PR #25) landed, Karim's wallet reads and top-ups were
+delivered in this red/green sequence; no separate refactor commit was needed
+because the green code follows the existing controller/service/store patterns
+and is Spotless-clean:
+
+- `3d3a0f1` — red HTTP tests for wallet reads and both top-up routes
+- `4ff0941` — wallet reads, card/agent top-ups, ledger posting, idempotency
+  subject linkage, and an `JpaWalletStore` type-safety cleanup
+
+`GET /api/v1/wallet` returns the caller's wallet with `available` and `held`
+derived from ledger entries (credits minus debits per ledger account kind),
+never from a stored balance column.
+`GET /api/v1/wallet/transactions` returns the caller's newest-first history
+page (one row per journal, net signed amount for that wallet, reference =
+top-up ID) with the total number of distinct transactions. Callers without a
+wallet (SUPPORT/ADMIN) receive `403 FORBIDDEN` on both reads.
+
+Card top-ups (`POST /api/v1/wallet/topups/card`, CUSTOMER only) accept
+`demo-approved` and `demo-declined` synthetic tokens; the token is write-only,
+never stored, and never audited. An approved top-up claims the
+`Idempotency-Key`, posts one balanced journal (debit `TOPUP_CLEARING`, credit
+the customer's `WALLET_AVAILABLE`) with its `wallet_topups` row and
+`TOPUP_COMPLETED` audit in a single transaction, then finishes the claim with
+the saved `201` body and a `FinancialSubject` link (`topup_id`). A replay
+returns the identical status/body and posts nothing; the same key with a
+different amount returns `409 IDEMPOTENCY_CONFLICT`. A declined top-up saves
+only the `422 TOPUP_DECLINED` idempotency outcome — no top-up row, journal,
+entries or audit. Invalid amounts (missing, non-numeric, more than two
+decimal places, or not positive), an unknown token, or a missing
+`Idempotency-Key` return `400 VALIDATION_ERROR`, using exact `BigDecimal`
+scale-2 values.
+
+Agent cash top-ups (`POST /api/v1/agent/customers/{customerId}/topups/cash`,
+AGENT only) credit only the target customer and never debit the agent; the
+agent is recorded as the top-up initiator and audit actor. Unknown,
+non-customer, disabled or currently blocked targets return `404 NOT_FOUND`
+and post nothing (the claim rolls back with the transaction). No migration
+was needed: the V4 tables already exist, and the `TOPUP_CLEARING` system
+ledger account is ensured idempotently inside the posting transaction
+because no migration seeds it. The K2 follow-up is closed for top-ups:
+`JdbcIdempotencyAdapter.finish` now records `topup_id`/`payment_id` from the
+`FinancialSubject` (claim semantics unchanged; atomicity comes from the
+caller's transaction).
+
+Two test-helper fixes landed inside the green commit and are recorded here
+for honesty: the declined-case journal count is now scoped to the customer's
+wallet (it previously counted journals from other tests in the shared test
+database), and the balance helper normalizes SQL `0` to scale-2 `0.00`. The
+disabled/blocked-target test was also added in the green commit after a
+first run showed both targets wrongly returning `201`; the store status/block
+check then made it pass. In `JpaWalletStore`, native-query row reads use
+`Object[].class` with targeted `@SuppressWarnings("unchecked")` (JPA's native
+`Query.getResultList()` is raw by design); `javac -Xlint:unchecked` on the
+file reports no warnings.
+
+Implementation files in the green commit:
+
+- `src/main/java/com/paylink/wallet/api/AgentCashTopUpRequest.java`
+- `src/main/java/com/paylink/wallet/api/CardTopUpRequest.java`
+- `src/main/java/com/paylink/wallet/api/TopUpResponse.java`
+- `src/main/java/com/paylink/wallet/api/WalletController.java`
+- `src/main/java/com/paylink/wallet/api/WalletSummaryResponse.java`
+- `src/main/java/com/paylink/wallet/api/WalletTransactionPageResponse.java`
+- `src/main/java/com/paylink/wallet/domain/LedgerReader.java`
+- `src/main/java/com/paylink/wallet/domain/TopUpService.java`
+- `src/main/java/com/paylink/wallet/domain/WalletStore.java`
+- `src/main/java/com/paylink/wallet/infrastructure/JdbcIdempotencyAdapter.java` (modified: subject linkage)
+- `src/main/java/com/paylink/wallet/infrastructure/JpaWalletStore.java`
+- `src/test/java/com/paylink/wallet/WalletTopUpApiTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-15 | `8c093b043d04f76ca19284cedaef62b6ae791767` (baseline) | `.\mvnw.cmd verify -B` | 152 passed, no failures, errors, or skips (after starting Docker Desktop; the first attempt failed only on missing Docker). |
+| 2026-12-15 | `3d3a0f1af17242b2d29d7cf72b5e92a8df2ec779` (red) | `.\mvnw.cmd -Dtest=WalletTopUpApiTest test -B` | 10 run, 10 expected failures (`404` because the routes were absent), 0 errors, 0 skipped. |
+| 2026-12-15 | `4ff0941f68f956187e2560889333a3c6e01bdda6` (green) | `.\mvnw.cmd -Dtest=WalletTopUpApiTest test -B` | 11 passed, no failures, errors, or skips (the eleventh case covers disabled/blocked agent-cash targets). |
+| 2026-12-15 | `4ff0941f68f956187e2560889333a3c6e01bdda6` (green) | `.\mvnw.cmd verify -B` | 163 passed, no failures, errors, or skips. |
+
 ## A1 — Biller Catalog (FR-6, FR-7)
 
 [`4114464`](https://github.com/NOT-Kimo/PayLink_Project/commit/411446448cb226fb7609ce63c893de04f35c5c8a)
@@ -18,6 +290,628 @@ the actor, reason, correlation ID and before/after values, and an append
 failure rolls back the catalog write. Live authentication and shared V4 audit
 persistence were not exercised. Without an audit provider, a valid
 authenticated admin write returns `503 CATALOG_AUDIT_UNAVAILABLE`.
+
+## Z1 - Fee quotes
+
+[FeeQuotePort contract](contracts.md#mariam-azzam--pricing-and-delivery-history) ·
+[pricing strategies](../../src/main/java/com/paylink/fee/domain/FeeStrategy.java) ·
+[executable fixture](../../src/test/java/com/paylink/fee/FeeQuoteTest.java)
+
+For Payments, the fixture uses service `00000000-0000-0000-0000-000000000001`,
+biller `ELECTROCO`, principal `350.00` EGP, and `agentAssisted=true`. The ordinary
+fee rule is `00000000-0000-0000-0000-00000000000b`; the biller promotion is
+`00000000-0000-0000-0000-000000000015`. Both are synthetic rule IDs.
+
+| `pricedAt` (UTC) | Fee | Total | Commission rate / amount | Applied rules |
+|---|---:|---:|---|---|
+| `2026-12-09T23:59:59Z` | 2.50 | 352.50 | 0.40 / 1.00 | Ordinary |
+| `2026-12-10T00:00:00Z` (promotion starts) | 0.00 | 350.00 | 0.40 / 0.00 | Ordinary and promotion |
+| `2026-12-11T00:00:00Z` (promotion ends) | 2.50 | 352.50 | 0.40 / 1.00 | Ordinary |
+
+Run `.\mvnw.cmd "-Dtest=FeeQuoteTest" test -B` on Windows, or
+`./mvnw -Dtest=FeeQuoteTest test -B` on Linux/macOS. At red commit `744cde2`,
+the ten original cases failed with “Payments must be able to obtain a
+FeeQuotePort from the fee module”. The fixture supplies rule data to the
+calculator and exercises the [agreed promotion window](../requirements/open-questions.md).
+
+On 2026-12-09, `.\mvnw.cmd verify -B` for pricing commit `1dacb5c` passed all 11 pricing cases and the 4
+existing application/smoke tests, with no skips. The additional case uses a
+`67.55` mobile principal: the service fee rounds to `1.01` and the 40% agent
+estimate on that rounded fee is `0.40`.
+
+## Z1 — Admin fee rules
+
+[FeeAdminApiTest](../../src/test/java/com/paylink/fee/FeeAdminApiTest.java) specifies
+`GET`/`POST /api/v1/admin/fee-rules` and `PATCH /api/v1/admin/fee-rules/{ruleId}`.
+It uses a fixed clock, real K1 login tokens and PostgreSQL Testcontainers.
+An audit test double captures the actor, reason, correlation ID and before/after fee rule;
+it can also fail an append to exercise rollback. The production audit adapter will use the
+V4 `AuditPort`; it is the remaining Z1 item.
+
+At red commit `b87d3c9`, the seven original cases compiled and failed on missing
+routes (`404` instead of, for example, `201` on creation). Run the current tests
+with `.\mvnw.cmd "-Dtest=FeeAdminApiTest" test -B`.
+
+The PostgreSQL tests now exercise all three routes, the V5 seed prices, live
+repricing, tier replacement, adjacent and overlapping promotions, concurrent
+creates, role checks and rollback when audit fails. The tests use the production
+Flyway locations and placeholder defaults, whose electricity, water and mobile
+IDs match the real Catalog migration. The test SQL inserts only the additional
+billers and services for the admin scenarios after Flyway completes. The separate
+V1 upgrade applies V2, V3, V4 and V5, without synthetic migration versions or
+extra data.
+
+On 2026-12-09, `.\mvnw.cmd verify -B` passed **26 tests with no skips**:
+11 admin/database cases, 11 pricing cases and 4 startup/smoke tests, using
+synthetic Catalog identities and an audit test double. Two
+concurrent creates for the same scope returned one `201` and one `409`, with
+one audit append. The OpenAPI check found all three operations and their write
+schemas. A repeat migration after the V1 upgrade applied zero changes.
+
+### Real K1 authentication
+
+At red commit `cc11101`, `FeeAdminApiTest` applied the production security chain
+through `springSecurity()` and added a malformed-token case while keeping the
+synthetic principals. The targeted run failed **8 of 11 cases**: every synthetic
+admin call returned `401`, and the three customer-role checks returned `401`
+instead of `403`.
+
+The green step registers a customer and an administrator through the real
+`POST /api/v1/auth/register` route, promotes the administrator row to `ADMIN`,
+and logs both in through `POST /api/v1/auth/login` with a test-scoped signing
+key. Every admin request then sends the issued JWT as a Bearer token.
+`.\mvnw.cmd "-Dtest=FeeAdminApiTest" test -B` passed **12 cases with no skips**:
+missing and malformed tokens return `401 UNAUTHENTICATED`, the customer token
+returns `403 FORBIDDEN`, and an active admin token can list, create and edit
+rules. The audit test double records the token's account UUID as the actor.
+
+### Catalog integration
+
+[FeeStoreConfiguration](../../src/main/java/com/paylink/fee/infrastructure/FeeStoreConfiguration.java)
+maps `CatalogPort.findService` to the owning biller UUID, canonical code and
+permitted principal range. `FeeAdminApiTest` uses the real port and rejects
+tiers that miss either bound of a service. The tests now use the production
+Flyway location. The default startup test verifies that Flyway applies V5 and
+registers the fee store and quote provider.
+
+At red commit `3ea9936`, removing the Catalog double before adding the adapter
+produced five expected HTTP assertion failures and one missing `FeeQuotePort`
+error in `.\mvnw.cmd "-Dtest=FeeAdminApiTest,PaylinkApplicationTests" test -B`
+(15 tests, no skips).
+
+On 2026-12-10, `.\mvnw.cmd verify -B` passed **43 tests** on V3 sync `95f3d72`
+and **44 tests** after adding the real Catalog adapter and the default-startup
+check. Both runs had zero failures and zero skips. The fee admin tests still
+used synthetic principals and the audit test double; the real K1 token flow is
+recorded above.
+
+### V5 activation
+
+At red commit `bf985f1`, the startup test required V5, a `FeeRuleStore` bean and
+a working `FeeQuotePort`, and `FeeAdminApiTest` stopped using its test-only
+Flyway location and persistence switch. The targeted run failed 7 of 16 cases
+with `503` and one missing `FeeQuotePort`; normal startup still stopped at V4.
+
+The green step at `97e5eea` moved V5 into `db/migration`, defaulted the three
+catalog placeholders to the V3 IDs and removed the temporary persistence
+opt-in. `.\mvnw.cmd clean verify -B` passed **67 tests** with no failures, errors
+or skips. Default startup now applies V1-V5 and quotes the seeded electricity
+rule at `350.00` principal: fee `2.50`, total `352.50`, agent commission `1.00`.
+The V1-to-V5 upgrade applied V2-V5 and a repeat migrate applied zero changes.
+
+### Persisted audit
+
+At red commit `f213609`,
+[FeeRuleAuditIntegrationTest](../../src/test/java/com/paylink/fee/FeeRuleAuditIntegrationTest.java)
+created and edited a rule through the real admin API, then expected two rows in
+`audit_events`. The test failed with `503` because production had no
+`FeeRuleAudit` adapter.
+
+The green step at `63f2510` binds `FeeRuleAudit` to the shared
+`AuditPort.append` through `AuditPortFeeRuleAudit`, in the rule change's
+transaction. Creation writes `FEE_RULE_CREATED` with no `before`; an edit writes
+`FEE_RULE_UPDATED` with `before` and `after`. The event records the admin account
+as actor, the saved rule as subject, and the reason, correlation ID and redacted
+rule fields as JSONB metadata. `FeeAuditConfiguration` backs off when a test
+supplies its own `FeeRuleAudit`, so the admin rollback test double still works.
+`.\mvnw.cmd clean verify -B` passed **68 tests** with no failures, errors or
+skips.
+
+### PR readiness
+
+The Z1 code and persisted-audit checks are complete.
+
+On 2026-12-14 the synced branch head `c1c2599`, which includes current `main`,
+passed `.\mvnw.cmd clean verify -B` with **106 tests**, no failures, errors or
+skips. Spotless passed, and Flyway applied V1-V5 on PostgreSQL 16
+Testcontainers. The remaining work is process only: push the branch and
+complete PR #15 review and merge.
+## E2 - Single-payment limits: first failing test (FR-18)
+On 2026-12-13 the catalog audit was wired to the shared V4 audit provider on
+`feat/catalog-audit` (based on `2694a93`). The new
+[CatalogAuditAdapter](../../src/main/java/com/paylink/biller/infrastructure/CatalogAuditAdapter.java)
+implements the catalog's internal `CatalogAudit` port using Karim's public
+`AuditPort`, so admin biller/service writes now persist `audit_events` rows in
+the same transaction as the catalog change instead of returning `503`.
+
+[CatalogAuditIntegrationTest](../../src/test/java/com/paylink/biller/CatalogAuditIntegrationTest.java)
+does not mock the audit port. It seeds a real ADMIN account (required by the
+`actor_account_id` foreign key), creates a biller and a service, and updates a
+biller, then asserts the `audit_events` rows (actor, action, subject type/ID,
+reason, correlation ID, before/after metadata, occurrence time) and that
+`GET /api/v1/admin/audit-events` returns the biller creation. Before the
+adapter, both cases failed with `503` where `201` was expected (2 failures,
+0 errors, 0 skipped). With the adapter both pass.
+`CatalogApiTest` still passes unchanged (16 cases) because its mock replaces
+the port in that suite. An earlier full run stopped on a Docker container
+startup failure after the local disk filled; the rerun below passed in full.
+
+- `.\mvnw.cmd "-Dtest=CatalogAuditIntegrationTest" test -B`: **2 passed**, no
+  failures, errors, or skips.
+- `.\mvnw.cmd "-Dtest=CatalogApiTest" test -B`: **16 passed**, no failures,
+  errors, or skips.
+- `.\mvnw.cmd verify -B`: **57 passed**, no failures, errors, or skips;
+  `BUILD SUCCESS`.
+
+## E2 — Single-payment limits: first failing test (FR-18)
+
+On 2026-12-10, on `feat/payment-limits` based on `b38bee2`, ran:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+uses a fresh active, unrestricted VERIFIED customer fixture for each amount,
+with zero prior attempts and `0.00` EGP of bill principal used that Cairo day.
+The clock is fixed at `2026-12-10T10:00:00Z` in `Africa/Cairo`. The in-memory
+policy sets a `30,000.00` EGP daily cap. The synthetic catalog allows
+`1.00`–`20,000.00` EGP, so it covers all four inputs.
+
+| Bill principal (EGP, excluding fees) | Expected single-payment decision |
+|---:|---|
+| 4.99 | Reject: below the 5.00 minimum |
+| 5.00 | Allow |
+| 10,000.00 | Allow |
+| 10,000.01 | Reject: above the 10,000.00 maximum |
+
+**Observed: 4 cases ran, 4 failures, 0 errors, 0 skipped (exit 1).** All four
+stopped at the assertion that a rule chain was available. The first failure was:
+
+```text
+No FraudRuleChain implementation to evaluate 4.99 EGP ==> expected: not <null>
+```
+
+The other three reported the same missing implementation for their own amount.
+The [internal interface](../../src/main/java/com/paylink/fraud/domain/FraudRuleChain.java)
+declares the check, but no implementation was found. `check` was never called;
+none of the four expected decisions has been verified.
+
+Two earlier invocations stopped before JUnit: first `JAVA_HOME` was unset,
+then Spotless flagged formatting in the two new Java files. On the recorded
+run, `JAVA_HOME` pointed to JDK 25.0.2 for that shell, Spotless passed, and
+compilation targeted Java 21. Only `FraudRuleChainTest` ran.
+
+## E2 — Single-payment limits: passing implementation (FR-18)
+
+On 2026-12-10, `feat/payment-limits` ran the same four cases from `b45864c`
+against [ConfiguredFraudRuleChain](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+The rule looks up the customer's policy by verification level and compares the
+bill principal with the tighter of the policy and catalog bounds. The test's
+in-memory VERIFIED policy supplies both effective bounds in these four cases.
+
+| Bill principal (EGP) | Observed decision | Violated limit (EGP) |
+|---:|---|---:|
+| 4.99 | `BELOW_SINGLE_MINIMUM` | 5.00 |
+| 5.00 | `ALLOWED` | — |
+| 10,000.00 | `ALLOWED` | — |
+| 10,000.01 | `ABOVE_SINGLE_MAXIMUM` | 10,000.00 |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **4 passed**, 0 failures,
+  0 errors, 0 skipped. Each case reached the decision assertion.
+- `.\mvnw.cmd verify -B`: **25 tests passed**, including application startup
+  on PostgreSQL 16.16 with V1–V3. Packaging then failed because Maven could
+  not resolve the `repo.maven.apache.org` host to download build dependencies.
+- `.\mvnw.cmd -U verify -B`: the retry ran **25 tests**, with 0 failures,
+  0 errors and 0 skipped, packaged `target/app.jar`, and reported `BUILD SUCCESS`.
+
+The four decisions verify the single-payment rule with a test policy. V6
+database-backed policies and payment admission were not exercised by those cases.
+
+## E2 — BASIC daily payment limit: first failing test (FR-18)
+
+On 2026-12-11, the `feat/payment-limits` worktree at `309cc38` included the
+pending merge from `21fd290`. Before adding the daily-limit test, the combined
+tree passed all 33 existing tests with `.\mvnw.cmd verify -B` and built
+`target/app.jar`. For the new cases, ran:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+Each case in [FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+starts with a fresh active, unrestricted BASIC customer, zero recent attempts,
+and **4,800.00 EGP** of bill principal already used on **2026-12-10** in
+`Africa/Cairo` (fixed clock). The in-memory policy allows single payments of
+5.00–10,000.00 EGP and sets a 5,000.00 EGP daily limit. Both bills also fit
+the catalog bounds.
+
+| New bill (EGP) | Daily total (EGP) | Expected decision and limit | Observed decision and limit | Result |
+|---:|---:|---|---|---|
+| 200.00 | 5,000.00 | `ALLOWED`, no violated limit | `ALLOWED`, no violated limit | Pass |
+| 200.01 | 5,000.01 | `DAILY_LIMIT_EXCEEDED`, 5,000.00 EGP | `ALLOWED`, no violated limit | Fail |
+
+**6 cases ran: 5 passed, 1 failed, 0 errors, 0 skipped (exit 1).** Formatting
+and compilation passed. The four existing single-payment cases passed. Only
+the one-piaster-over case failed: both its decision and its reported limit
+were wrong. This test supplies prior usage directly; counting active holds
+and completed payments and excluding released holds is a separate check.
+
+## E2 — BASIC daily payment limit: passing implementation (FR-18)
+
+On 2026-12-11, the [test from `f16b583`](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+ran unchanged against the updated [rule](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+After checking the single-payment bounds, the rule adds the new bill principal
+to the supplied Cairo-day principal. It rejects only totals above the daily
+limit in the customer's policy. Each case started with 4,800.00 EGP already
+counted on the same fixed Cairo day.
+
+| New bill (EGP) | Daily total (EGP) | Observed decision | Violated limit (EGP) |
+|---:|---:|---|---:|
+| 200.00 | 5,000.00 | `ALLOWED` | — |
+| 200.01 | 5,000.01 | `DAILY_LIMIT_EXCEEDED` | 5,000.00 |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **6 passed**, including
+  all four single-payment cases; 0 failures, 0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **35 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+The daily cases verify the decision for supplied usage. Calculating that usage
+from active holds and completed payments, excluding releases, remains a separate
+integration check.
+
+## E2 — Distinct-attempt velocity limit: first failing test (FR-19)
+
+On 2026-12-11, ran the test as local edits on `feat/payment-limits` at `9aa781d`:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+uses a fresh active, unrestricted BASIC customer for each case, a valid
+`100.00` EGP bill, and `0.00` EGP already counted that Cairo day. The clock is
+fixed at `2026-12-10T10:00:00Z` in `Africa/Cairo`. The in-memory policy sets a
+cap of five distinct attempts in 60 seconds and a 10-minute block duration.
+The supplied count covers prior distinct attempts in that window; it excludes
+the distinct attempt being checked.
+
+| Prior distinct attempts | Current attempt | Expected decision | Observed decision | Result |
+|---:|---|---|---|---|
+| 4 | Fifth | `ALLOWED`, no block expiry | `ALLOWED`, no block expiry | Pass |
+| 5 | Sixth | `VELOCITY_LIMIT_EXCEEDED`, block until `2026-12-10T10:10:00Z` | `ALLOWED`, no block expiry | Fail |
+
+**8 cases ran: 7 passed, 1 failed, 0 errors, 0 skipped (exit 1).** Spotless
+passed. Maven ran with OpenJDK 25.0.2 via `JAVA_HOME` set for that shell and
+compiled for Java 21. The six existing amount cases and the fifth-attempt case
+passed. The sixth attempt failed on both the outcome and the expiry. Neither
+velocity case expected or returned a violated EGP limit.
+
+The rule still ignores the attempt count. These cases test only the decision
+given supplied usage. Counting attempts in the window, excluding same-key
+replays, applying an audited account block, and migrations remain separate work.
+
+## E2 — Distinct-attempt velocity limit: passing implementation (FR-19)
+
+On 2026-12-12, the [test from `55e54ad`](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+ran unchanged against the updated [rule](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+Before checking amounts, the rule compares the supplied prior-attempt count with
+the policy cap. At four prior attempts the current request is the fifth and
+continues to the amount checks. At five it is the sixth and is rejected, with an
+expiry of the current time plus the configured 10-minute duration.
+
+| Prior distinct attempts | Current attempt | Observed decision | Block expiry (UTC) |
+|---:|---|---|---|
+| 4 | Fifth | `ALLOWED` | — |
+| 5 | Sixth | `VELOCITY_LIMIT_EXCEEDED` | `2026-12-10T10:10:00Z` |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **8 passed**, including all
+  six amount cases; 0 failures, 0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **37 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+The rule reads time from a `Clock` bean when one exists and otherwise uses the
+system UTC clock, so the focused test uses its fixed clock without requiring a
+production clock bean. These cases verify the decision for supplied usage.
+Counting attempts in the 60-second window, excluding same-key replays, applying
+an audited account block, and migrations remain separate work.
+
+## E2 — Restricted-account check: first failing test (E2 fraud chain)
+
+On 2026-12-12, local edits on `feat/payment-limits` at `cbdc747` added two
+independent cases to
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java).
+Both use the fixed `2026-12-10T10:00:00Z` clock in `Africa/Cairo`, a valid
+`100.00` EGP bill inside the catalog and policy bounds, no prior principal, and
+no prior distinct attempts. The customer is BASIC and active in both cases; only
+the `restricted` flag changes.
+
+The first case is the control: an active, unrestricted customer must stay
+`ALLOWED`. The second requires the chain to reject a restricted customer with
+the new `ACCOUNT_RESTRICTED` outcome. Because no EGP limit is crossed and the
+`Customer` record carries no block expiry, both cases expect no violated limit
+and no block expiry.
+
+| Customer | Expected decision | Observed decision | Result |
+|---|---|---|---|
+| Active, unrestricted | `ALLOWED`, no limit, no expiry | `ALLOWED`, no limit, no expiry | Pass |
+| Active, restricted | `ACCOUNT_RESTRICTED`, no limit, no expiry | `ALLOWED`, no limit, no expiry | Fail |
+
+Command:
+
+```powershell
+.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B
+```
+
+**Observed: 10 cases ran, 9 passed, 1 failed, 0 errors, 0 skipped (exit 1).**
+Spotless and compilation passed with Java 21. The failure was:
+
+```text
+outcome ==> expected: <ACCOUNT_RESTRICTED> but was: <ALLOWED>
+```
+
+The test-compile step required the `ACCOUNT_RESTRICTED` enum constant, but the
+rule chain still ignores both `Customer.active` and `Customer.restricted`. The
+control case passed, and the restricted case's limit and expiry assertions also
+passed; only the outcome was wrong. This test covers supplied customer flags
+only. Disabled accounts (`active = false`), real Account-port restrictions, block
+expiry, database policies, and ordering against velocity and amount checks remain
+separate work.
+
+## E2 — Restricted-account check: passing implementation (E2 fraud chain)
+
+On 2026-12-12, the [test from `e21fcd6`](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java)
+ran unchanged against the updated
+[rule](../../src/main/java/com/paylink/fraud/domain/ConfiguredFraudRuleChain.java).
+The rule now rejects an inactive or restricted customer with
+`ACCOUNT_RESTRICTED` before policy lookup, velocity and amount checks. The
+decision carries no violated EGP limit and no block expiry.
+
+| Customer | Observed decision | Violated limit | Block expiry |
+|---|---|---|---|
+| Active, unrestricted | `ALLOWED` | — | — |
+| Active, restricted | `ACCOUNT_RESTRICTED` | — | — |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **10 passed**, 0 failures,
+  0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **39 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+This verifies the decision for supplied customer flags. Disabled accounts
+(`active = false`) share the same rejection branch but do not yet have a
+dedicated case. Real Account-port restrictions, block expiry, database policies,
+and ordering against velocity and amount checks remain separate work.
+
+## E2 — Restricted-account coverage: disabled account and check order (E2 fraud chain)
+
+On 2026-12-12, local edits on `feat/payment-limits` after `e172fd4` added two
+coverage cases to
+[FraudRuleChainTest](../../src/test/java/com/paylink/fraud/FraudRuleChainTest.java).
+Both use the fixed `2026-12-10T10:00:00Z` clock in `Africa/Cairo` and valid
+policy/catalog bounds unless stated otherwise.
+
+| Case | Customer and usage | Expected decision | Observed decision | Result |
+|---|---|---|---|---|
+| Disabled account | `active = false`, `restricted = false`, 0 attempts, `100.00` EGP bill | `ACCOUNT_RESTRICTED`, no limit, no expiry | `ACCOUNT_RESTRICTED`, no limit, no expiry | Pass |
+| Restriction before velocity/amount | `active = true`, `restricted = true`, 5 prior attempts, `4.99` EGP bill | `ACCOUNT_RESTRICTED`, no limit, no expiry | `ACCOUNT_RESTRICTED`, no limit, no expiry | Pass |
+
+- `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B`: **12 passed**, 0 failures,
+  0 errors, 0 skipped.
+- `.\mvnw.cmd verify -B`: **45 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar` and reported `BUILD SUCCESS`.
+
+Both cases passed immediately because the green fix already rejected inactive
+and restricted customers before other checks. This is coverage, not a new
+red/green step. It verifies the disabled branch and proves that a restricted
+customer with a velocity-cap count and a below-minimum bill is reported as
+`ACCOUNT_RESTRICTED`, not as a velocity or amount failure. Real Account-port
+restrictions, block expiry, database policies, and usage counting remain
+separate work.
+
+## A2 - ElectroCo v1 mock (FR-15, HC2 provider fixture)
+
+On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
+at `c466c82860b2b85ef8e8c10d026937d1b693e085` compiled and failed three times
+as expected: `GET /health` and both `POST /v1/inquiries` calls returned `404`.
+These results were reproduced in a clean local checkout. With the working-tree
+implementation added to that checkout, the **same three tests passed** with
+`.\mvnw.cmd -f mock-billers/electroco/pom.xml verify -B` (no errors or skips).
+The separate PayLink root `.\mvnw.cmd verify -B` passed all 29 tests.
+
+The [Docker build and wire examples](../../mock-billers/README.md#electroco-v1)
+were checked on the local PayLink network. The build ran all three mock tests.
+Image `paylink-electroco:v1` (`sha256:5490048f29baf021a28d20a85baffa886af95f343411ee97c611b58ec83851c5`)
+reported healthy; the PayLink container reached `http://electroco:8080/health`.
+
+| Live request | Observed result |
+|---|---|
+| Inquire for `1000000001`, pay `350.00` with `PL-A2-FAST`, then look up the reference | Quote `350.00`, invoice `EL-INV-1000000001`; payment confirmed in 0.151 s; lookup and identical replay both returned `EL-PL-A2-FAST`. |
+| Inquire for `1000000012`, then pay `350.00` with `PL-A2-SLOW` | Same quote amount; payment confirmed in 12.094 s. Status returned the same receipt. |
+| Pay the slow meter with a 10 s client timeout using `PL-A2-TIMEOUT` | Client timed out at 10.021 s. A status lookup (no second submission) took 0.037 s and returned `CONFIRMED`, `EL-PL-A2-TIMEOUT`. |
+| Submit conflicting payments concurrently under one reference | One `200`, one `409`. A lookup and replay of the accepted payment returned the original receipt. |
+| Send an invalid meter or zero principal; look up the rejected reference | Invalid requests returned `400`; the lookup returned `404`. |
+
+The timeout run exercises the provider side of HC2. PayLink's `Unknown`
+transition and wallet hold require the Payments integration.
+
+## Z2 - Notification delivery (FR-22, FR-23, HC5 domain behaviour)
+
+On 2026-12-14 the branch head after merging current `main` passed
+`.\mvnw.cmd clean verify -B` with **127 tests** and no failures, errors or skips.
+The notification tests cover:
+
+| Area | Evidence |
+|---|---|
+| Templates | Completed and failed messages render for SMS, email and push with the state, two-decimal amount and biller; a blank failure reason is rejected. |
+| Intake | One SMS and one push row per `PaymentOutcome.v1` event, keyed `payment.outcome.v1:<eventId>` plus the composite identity `(event_key, recipient_account_id, channel)`; a replayed event creates no second row, and a recipient without a push token still gets the SMS. |
+| Retries | A failed attempt schedules `RETRY_PENDING` at the configured delay; early retries make no transport call; failure then success reaches `SENT`; three retries after the first attempt end in `UNDELIVERED`; terminal rows are never sent again. |
+| Provider outage | A thrown transport exception becomes `TRANSPORT_ERROR` inside the notification module and never reaches the caller, so a notification failure cannot roll back a payment. The mock transport simulates an outage for a configured number of attempts, records every attempt and logs it as `SIMULATED`. |
+| Persistence | The V10 table stores template code, destination, rendered subject/body, status, retry count, next/last attempt, error code and sent/created times. `findUnfinished` returns `PENDING` and due `RETRY_PENDING` rows; duplicate inserts are ignored; the Support read model returns channel, status, retry count and timestamps without destination or content. |
+| Scheduler | The Spring scheduler and scheduled poller deliver due rows through the JPA store. Future retries and terminal rows are untouched, and a second run makes no extra transport calls. |
+| Configuration | `paylink.notifications.retry-count` defaults to `3`, `retry-delay` to `1m` and `poll-interval` to `30s`, overridable through the corresponding environment variables; negative retry values and a non-positive poll interval stop startup. |
+
+### V10 persistence and migration order
+
+`V10__notifications.sql` lives under `src/main/resources/db/notification`, outside
+Flyway's default scan. The planning rule requires V10 after V9, and main still
+has no V9, so the schema is activated only by the temporary
+`paylink.notifications.persistence-enabled` switch in tests and local checks.
+Default startup verifies that V10 is not applied and that the store, scheduler
+and Support read port beans are absent. The V1-to-V10 test applies exactly V2,
+V3, V4 and V10 in a separate schema and proves a repeat migrate changes nothing.
+
+HC5's domain and persistence behaviour is proven: an outage produces
+`RETRY_PENDING`, recovery produces `SENT`, exhaustion produces `UNDELIVERED`, and
+the notification path never modifies the payment outcome. The end-to-end HC5 run
+still needs V9 to activate V10 and the Payments `PaymentOutcome.v1` publisher.
+The temporary persistence switch must be removed when V9 and V10 become part of
+the default migration path.
+
+### Stage A intake wiring
+
+`AccountAccessNotificationContacts` adapts the wallet
+`AccountAccessPort.findContact` read model to notification destinations.
+`PaymentOutcomeListener` is an after-commit `PaymentOutcomeEvent` listener, and
+`NotificationPersistenceConfiguration` registers the listener and the
+`PaymentOutcomeNotifier` bean. An intake failure is logged and cannot escape to
+the already-committed payment transaction.
+
+The real-port integration test publishes a synthetic `Completed` outcome through
+the Spring event publisher and reads the Support history. It stores one SMS row
+for the seeded account and proves the adapter, listener, notifier and V10 store
+work together. Push remains a synthetic fixture because the frozen
+`AccountContact` contract has no device push token; adding one requires an
+account schema and contract change.
+
+## A2 - AquaCo water-biller mock (FR-15, HC3 provider fixture)
+
+On 2026-12-11 the [contract tests](../../mock-billers/aquaco/src/test/java/com/paylink/mock/aquaco/AquaCoContractTest.java)
+compiled and failed four times as expected: `GET /health` and the three
+`POST /soap` operations (inquiry, payment, status) returned `404`. There were
+no test errors or skips. The separate PayLink root `.\mvnw.cmd verify -B`
+passed all 29 tests.
+
+With the routes added, `.\mvnw.cmd -f mock-billers/aquaco/pom.xml verify -B`
+passed the **same four tests** on 2026-12-12 with no errors or skips, and the
+separate PayLink root `.\mvnw.cmd verify -B` passed all 33 tests.
+
+The [Docker build and wire examples](../../mock-billers/README.md#aquaco-v1)
+were checked on the local PayLink network. The build ran all four mock tests.
+Image `paylink-aquaco:v1` (`sha256:768b99f03d6f2ca22c24eb4b104bfd2379ca0a854e0761b5f56308777da803be`)
+reported healthy.
+
+| Live request | Observed result |
+|---|---|
+| Inquire for `2000000001`, pay `350.00` with `PL-A2-AQUA`, then look up the reference | Quote `350.00`, bill `AQ-INV-2000000001`; payment confirmed in 2.512 s; lookup returned `AQ-PL-A2-AQUA` in 0.006 s; the replay returned the same receipt. |
+| Pay `350.01` with `PL-A2-OVER`, then look up the reference | `REFUSED`, `OVER_BILL`; the lookup returned the same refusal in 0.009 s. |
+| Pay `350.00` for refusal fixture `2000000009` | `REFUSED`, `OVER_BILL`. |
+| Pay with a 1 s client timeout using `PL-A2-TIMEOUT` | The client timed out; a status lookup (no second submission) returned `CONFIRMED`, `AQ-PL-A2-TIMEOUT`. |
+| Reuse `PL-A2-AQUA` with `349.99`; look up an unknown reference | `409`; the unknown reference returned `404`. |
+
+The refusal run exercises the provider side of HC3. PayLink's `Failed`
+transition, hold release and SMS require the Payments and Notifications
+integration.
+## K2 - Wallet audit and idempotency (shared providers)
+
+**Owner: Karim.** Work is on local branch `feat/k2-audit-idempotency`, based on
+cached `origin/main` at `a63e0b6`. The base was not confirmed against GitHub
+because `git fetch origin` could not connect during the session.
+
+The [V4 migration](../../src/main/resources/db/migration/V4__wallet_ledger_audit_idempotency.sql)
+adds wallet top-ups, ledger journals and entries, wallet holds, audit events
+and idempotency records. It enforces positive two-decimal money amounts,
+`DEBIT`/`CREDIT` entry sides, a unique ledger operation key, scoped
+`(initiator, operation, idempotency key)` uniqueness, unique hold/capture/
+release transaction references, and audit lookup indexes. Payment foreign keys
+are deferred to V8.
+
+The `com.paylink.wallet.api` package publishes `AuditEvent`,
+`FinancialSubject`, `SavedResponse`, `ClaimResult`, `AuditPort`,
+`IdempotencyPort`, `AuditQueryPort`, `AuditSearch` and `AuditRecord`.
+`JdbcAuditAdapter` writes audit rows with JSONB metadata in the caller's
+transaction, so a failed financial write leaves no success audit.
+`JdbcIdempotencyAdapter` claims a scoped key with `INSERT ... ON CONFLICT DO
+NOTHING`, replays a completed response, and stores the response and
+`finished_at` when the claim finishes. `JdbcAuditQueryAdapter` backs the
+admin-only `GET /api/v1/admin/audit-events` search route with optional actor,
+action, subject, correlation and time-range filters, newest-first ordering and
+a `1..200` limit. The route returns identifiers and reasons but never the stored
+JSONB metadata, credentials or sensitive inputs.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-12 | `6383469` (audit green) | `.\mvnw.cmd -Dtest=AuditPortIntegrationTest test -B` | 1 passed, no failures, errors, or skips. |
+| 2026-12-12 | `e147aa7` (idempotency red) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 1 error: no `IdempotencyPort` bean. Flyway applied V1–V4. |
+| 2026-12-12 | `b90661f` (idempotency green) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 1 passed, no failures, errors, or skips. |
+| 2026-12-12 | `84ada77` (concurrency test) | `.\mvnw.cmd -Dtest=IdempotencyPortIntegrationTest test -B` | 2 passed, no failures, errors, or skips. |
+| 2026-12-12 | `57023bf` (audit rollback) | `.\mvnw.cmd -Dtest=AuditPortIntegrationTest test -B` | 2 passed, no failures, errors, or skips. The rollback test passed on first run as a regression check. |
+| 2026-12-12 | `2bf513e` (admin audit red) | `.\mvnw.cmd -Dtest=AdminAuditApiTest test -B` | 4 failures, 0 errors, 0 skipped; every request returned `404` because the route was absent. |
+| 2026-12-12 | `ac8d267` (admin audit green) | `.\mvnw.cmd -Dtest=AdminAuditApiTest test -B` | 4 passed, no failures, errors, or skips. |
+
+`AuditIntegrationTest` checks the V4 tables, required columns and the scoped
+idempotency unique constraint. `K2ContractPresenceTest` checks the public DTOs
+and port signatures. `AuditPortIntegrationTest` appends a synthetic `SYSTEM`
+event, asserts every persisted field and the JSONB metadata, and forces a
+caller transaction to roll back to prove the audit row disappears with it.
+`IdempotencyPortIntegrationTest` expects `NEW` plus a claim ID for the first
+claim, `CONFLICT` when the same key carries a different request hash, and
+`REPLAY` of the saved `201` response after `finish` when the original hash
+returns. A second test holds the winner's transaction open, asserts the
+concurrent same-intent claim waits, and checks one stored row replays the
+winner's saved response. `AdminAuditApiTest` covers the admin-only search,
+newest-first ordering, every supported filter, the response limit, forbidden
+customer/support access and metadata redaction. Payment/top-up linkage through
+`FinancialSubject` is deferred to those slices.
+
+Full validation at `ac8d267` passed `.\mvnw.cmd verify -B` with **43 tests**, no
+failures, errors, or skips; `docker compose config --quiet` also passed. The
+earlier validation at `84ada77` passed 38 tests. A separate V1-to-V4 Flyway
+upgrade check on PostgreSQL 16 applied exactly V2–V4 over V1, preserved the V1
+checksum, created all 12 tables, and kept the scoped idempotency unique
+constraint.
+
+Outstanding K2 work: the HTTP `409 IDEMPOTENCY_CONFLICT` response belongs with
+the payment/top-up routes in K3/K4, which do not exist yet. The audit rollback
+check and admin audit-events route are complete.
+
+## A2 — TopUpNet mobile top-up mock (FR-14, HC6 provider fixture)
+
+On 2026-12-13 the [contract tests](../../mock-billers/topupnet/src/test/java/com/paylink/mock/topupnet/TopUpNetContractTest.java)
+compiled and failed six times as expected: `GET /health`, `POST /v1/topups`
+and `GET /v1/topups/{reference}` returned `404`. There were no test errors or
+skips. The separate PayLink root `.\mvnw.cmd verify -B` passed all 55 tests.
+
+With the routes added, `.\mvnw.cmd -f mock-billers/topupnet/pom.xml verify -B`
+passed the **same six tests** on 2026-12-13 with no errors or skips, and the
+separate PayLink root `.\mvnw.cmd verify -B` passed all 55 tests.
+
+The [Docker build and wire examples](../../mock-billers/README.md#topupnet-v1)
+were checked on the local PayLink network. The build ran all six mock tests.
+Image `paylink-topupnet:v1`
+(`sha256:d41533fd14b7ad9106c9559016ccb24a18a8a5a4802fa97ac4afd421bdf5a6f9`)
+reported healthy, and the mock called a host listener through
+`host.docker.internal`.
+
+| Live request | Observed result |
+|---|---|
+| Create `PL-A2-TOPUP` for `01000000001`, then look up the reference | `202` with `TU-PL-A2-TOPUP`; one `SUCCESS` callback arrived; the status became `SUCCESS`. |
+| Create `PL-A2-TOPUP-FAIL` for `01000000009` | `202`; the callback was `FAILED` with `PROVIDER_DECLINED`; the status matched. |
+| Create `PL-A2-TOPUP-DOUBLE` for `01000000012` | `202`; the same `SUCCESS` callback arrived twice (HC6 fixture). |
+| Reuse `PL-A2-TOPUP` with `51.00`; look up an unknown reference; send a 9-digit phone | `409`; `404`; `400`. |
+
+The double-callback run exercises the provider side of HC6. PayLink's single
+completion, duplicate-callback logging and wallet hold require the Payments
+integration.
 
 ## E3 — Two simultaneous payment requests (HC1, first red)
 
