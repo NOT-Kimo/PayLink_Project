@@ -821,6 +821,43 @@ service (separate slice) will consume `CustomerLookup`, deciding then
 whether it needs the locked variant (`lockCustomer`). Usage counting,
 audited velocity-block application and admin limit routes remain separate.
 
+## E2 — Admin limit routes with audited revisions
+
+On 2026-12-16, on `feat/e2-limit-policies` after `dd79a1f`, added the two
+audited admin routes from E2 guide item 04 test-first, following the Z1
+fee-admin patterns. Red commit `c56dc75` added `LimitAdminApiTest` only:
+9 run, 8 failures, 0 errors (all routes returned 404; the unauthenticated
+401 case passed).
+
+Green adds `LimitAdminController` (`GET /api/v1/admin/limits`,
+`PATCH /api/v1/admin/limits/{verificationLevel}`), domain
+`LimitPolicyAdministration`/`LimitPolicyStore`/`LimitPolicyAudit`, JPA store,
+`AuditPortLimitPolicyAudit`, and conditional auto-configuration. PATCH is
+full replacement of the three amounts (decimal strings, `reason` required):
+amounts must be positive with min ≤ max, otherwise 400 and nothing changes.
+The currently effective row is locked (`FOR UPDATE`), closed with
+`effective_to = now`, and a new revision inserted with the unchanged
+velocity values; the `LIMIT_POLICY_UPDATED` audit event (actor, reason,
+correlation, before/after metadata) appends in the same transaction. A
+no-change patch returns the current policy without writing. Admin-only
+access follows the fee controller (401 unauthenticated, 403 non-ADMIN);
+unknown levels are 400. Responses carry velocity fields so the effective
+policy is fully visible, and because the lookup adapter reads the effective
+row per call, patches affect new checks without restart.
+
+- `.\mvnw.cmd "-Dtest=LimitAdminApiTest" test -B`: **9 passed** — seeded
+  listing, 401/403 gates, valid PATCH reflected in GET and in
+  `PolicyLookup`, revision closing + audit contents, and min>max /
+  non-positive / missing-reason / unknown-level patches leaving the seeded
+  row and audit count intact.
+- `.\mvnw.cmd verify -B`: **189 passed**, 0 failures, 0 errors, 0 skipped;
+  Maven built `target/app.jar`, BUILD SUCCESS.
+
+Concurrent PATCHes are serialized by the row lock but have no dedicated
+concurrency test yet. Velocity amounts are not patchable (guide patch body
+has no velocity fields). Usage counting and the audited velocity block in
+the admission flow remain the separate Slice C / E3 work.
+
 ## A2 - ElectroCo v1 mock (FR-15, HC2 provider fixture)
 
 On 2026-12-11 the [contract tests](../../mock-billers/electroco/src/test/java/com/paylink/mock/electroco/ElectroCoV1ContractTest.java)
