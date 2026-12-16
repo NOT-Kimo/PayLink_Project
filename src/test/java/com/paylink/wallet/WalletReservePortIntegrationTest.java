@@ -170,7 +170,8 @@ class WalletReservePortIntegrationTest {
                 .executeWithoutResult(
                     status -> {
                       assertEquals(
-                          ReserveResult.Status.HELD, reserve(paymentId, customer, "352.50"));
+                          ReserveResult.Status.HELD,
+                          reserve(paymentId, customer, "352.50").status());
                       throw new IllegalStateException("Payment admission failed after the hold");
                     }));
 
@@ -236,7 +237,15 @@ class WalletReservePortIntegrationTest {
         () ->
             assertThrows(
                 IllegalArgumentException.class,
-                () -> inTransaction(() -> reserve(paymentId, customer, "352.501"))),
+                () ->
+                    inTransaction(
+                        () ->
+                            walletPort()
+                                .reserve(
+                                    paymentId,
+                                    customer.walletId(),
+                                    new BigDecimal("352.501"),
+                                    customerAudit(customer.accountId())))),
         () ->
             assertThrows(
                 IllegalArgumentException.class,
