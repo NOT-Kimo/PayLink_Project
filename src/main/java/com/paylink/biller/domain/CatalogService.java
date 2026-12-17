@@ -78,6 +78,15 @@ public class CatalogService implements CatalogPort {
     return store.findService(serviceId).map(CatalogService::identity);
   }
 
+  @Override
+  public Optional<UUID> findBillerId(String billerCode) {
+    try {
+      return store.findBiller(CatalogRules.code(billerCode)).map(Biller::id);
+    } catch (IllegalArgumentException invalidCode) {
+      return Optional.empty();
+    }
+  }
+
   private static Map<String, String> normalizeInputs(
       ServiceDefinition service, Map<String, String> inputs) {
     if (inputs == null) {

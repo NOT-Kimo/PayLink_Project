@@ -41,6 +41,11 @@ paylink:
     poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
     # V10 stays outside the default Flyway scan until V9 lands.
     persistence-enabled: ${PAYLINK_NOTIFICATIONS_PERSISTENCE_ENABLED:false}
+  reconciliation:
+    # V11 stays outside the default Flyway scan until V7-V10 land.
+    persistence-enabled: ${PAYLINK_RECONCILIATION_PERSISTENCE_ENABLED:false}
+    settlement-dir: ${PAYLINK_SETTLEMENT_DIR:}
+    cron: "${PAYLINK_RECONCILIATION_CRON:0 0 1 * * *}"
   integration:
     # Live biller calls stop at this deadline and become NO_FINAL_RESULT.
     deadline: ${PAYLINK_BILLER_DEADLINE:10s}

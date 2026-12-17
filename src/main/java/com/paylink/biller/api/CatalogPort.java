@@ -9,4 +9,6 @@ public interface CatalogPort {
       String billerCode, String serviceCode, Map<String, String> inputs);
 
   Optional<ServiceIdentity> findService(UUID serviceId);
+
+  Optional<UUID> findBillerId(String billerCode);
 }
