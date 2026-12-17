@@ -22,6 +22,15 @@ spring:
       feeWaterServiceId: "${PAYLINK_FEE_WATER_SERVICE_ID:00000000-0000-0000-0000-000000000002}"
       feeMobileServiceId: "${PAYLINK_FEE_MOBILE_SERVICE_ID:00000000-0000-0000-0000-000000000003}"
 
+  # Stage B broker connection. No producer or consumer uses it yet; the V12
+  # outbox publisher (ElSayed) and the consumer bindings (Z3) come next.
+  rabbitmq:
+    host: ${PAYLINK_RABBITMQ_HOST:rabbitmq}
+    port: ${PAYLINK_RABBITMQ_PORT:5672}
+    username: ${PAYLINK_RABBITMQ_USERNAME:paylink}
+    password: ${PAYLINK_RABBITMQ_PASSWORD:paylink}
+    virtual-host: ${PAYLINK_RABBITMQ_VIRTUAL_HOST:/}
+
 paylink:
   fees:
     commission-rate: "0.40"
