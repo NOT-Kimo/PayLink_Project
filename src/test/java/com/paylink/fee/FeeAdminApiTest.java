@@ -187,7 +187,7 @@ class FeeAdminApiTest {
             .load();
     assertThat(upgraded.migrate().migrations)
         .extracting(migration -> migration.version)
-        .containsExactly("2", "3", "4", "5", "6");
+        .containsExactly("2", "3", "4", "5", "6", "7");
     upgraded.validate();
     assertEquals(0, upgraded.migrate().migrationsExecuted);
   }
