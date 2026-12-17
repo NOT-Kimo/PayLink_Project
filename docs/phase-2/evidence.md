@@ -1259,3 +1259,44 @@ Implementation files:
 - `src/test/java/com/paylink/fraud/FraudAdmissionServiceIntegrationTest.java`
 - `src/test/java/com/paylink/fraud/infrastructure/AccountCustomerLookupTest.java`
 - `src/test/java/com/paylink/fraud/FraudRuleChainTest.java`
+
+## E2 - Real payment usage adapter over V7 payments (Slice C)
+
+`JdbcPaymentUsagePort` implements `PaymentUsagePort` over the V7 `payments` table. For a
+customer and Cairo day, `usedBillPrincipal` is the sum of `bill_amount` (fees excluded)
+for payments created inside that `Africa/Cairo` day (`[day start, next day start)`) with
+status `FundsHeld`, `SentToBiller`, `Unknown` or `Completed`; `Initiated`, `Failed`,
+`Rejected` and `Refunded` are excluded. `recentDistinctAttempts` counts that customer's
+payment rows with `created_at` inside the inclusive `[windowStart, windowEnd]` window
+regardless of status; each row is one attempt, other customers are excluded, and E3
+idempotency means same-key replays create no additional row. Amounts are returned with
+scale 2 (`HALF_UP`); no payments returns `0.00` and `0`.
+
+Red commit `ec05b22` (`test: cover payment usage port daily principal and velocity
+attempts (OpenCode)`) added `PaymentUsagePortIntegrationTest` with real seeded accounts,
+wallets and payments. Focused
+`.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest" test -B` ran 5 tests: 5 failed,
+0 errors, 0 skipped, all on the missing `PaymentUsagePort` bean.
+
+The green step added `JdbcPaymentUsagePort`. `FraudAdmissionServiceIntegrationTest` now
+marks its recording usage bean `@Primary` so its full-context test still selects the
+fake alongside the new real adapter bean. Focused
+`.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest,FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B`
+passed 24/24.
+
+| Date | Tested state | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `ec05b22` (red) | `.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest" test -B` | 5 run, 5 failed, 0 errors, 0 skipped (no `PaymentUsagePort` bean). |
+| 2026-12-17 | green working tree | `.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest,FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B` | 24 passed (5 usage + 7 admission + 12 lookup), 0 failures/errors/skips. |
+| 2026-12-17 | green working tree | `.\mvnw.cmd verify -B` | 229 run: 228 passed, 1 failed, 0 errors, 0 skipped. The only failure is the intentional red `PaymentReplayTest` (`POST /api/v1/payments` returns 404 until E3 is implemented); Maven stops before packaging. |
+
+What remains for E3: wiring `FraudAdmissionService` and `PaymentUsagePort` into
+`POST /api/v1/payments` with idempotency claim before the usage read, quote
+validation/reprice, wallet reserve, payment + history persistence, and the read/agent
+routes.
+
+Implementation files:
+
+- `src/main/java/com/paylink/payment/infrastructure/JdbcPaymentUsagePort.java`
+- `src/test/java/com/paylink/payment/PaymentUsagePortIntegrationTest.java`
+- `src/test/java/com/paylink/fraud/FraudAdmissionServiceIntegrationTest.java`

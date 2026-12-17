@@ -71,6 +71,7 @@ class FraudAdmissionServiceIntegrationTest {
     }
 
     @Bean
+    @Primary
     RecordingPaymentUsage recordingPaymentUsage() {
       return new RecordingPaymentUsage();
     }
