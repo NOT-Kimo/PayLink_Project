@@ -4,7 +4,7 @@ These standalone servers simulate the providers in [the biller contracts](../doc
 
 | Biller    | Service            | Protocol               | Status             |
 |-----------|--------------------|------------------------|--------------------|
-| ElectroCo | Electricity bills  | REST / JSON            | [v1](#electroco-v1) |
+| ElectroCo | Electricity bills  | REST / JSON            | [v2](#electroco-v2) (v1 retained) |
 | AquaCo    | Water bills        | SOAP-style XML / HTTP  | [v1](#aquaco-v1)   |
 | TopUpNet  | Mobile top-up      | REST / JSON (async)    | [v1](#topupnet-v1) |
 | NetCo     | Internet bills     | Daily batch CSV        | Future / Optional  |
@@ -52,6 +52,31 @@ missing reference on payment or a nonpositive amount) return `400`.
 | `ELECTROCO_BILL_AMOUNT_EGP` | `350.00` | Amount quoted for a ten-digit meter |
 | `ELECTROCO_SLOW_METER_NUMBER` | `1000000012` | Meter whose payment reply is delayed |
 | `ELECTROCO_SLOW_PAYMENT_DELAY` | `12s` | How long that reply waits |
+| `ELECTROCO_SIGNING_SECRET` | `paylink-local-electroco-secret` | Local HMAC key for the v2 signature |
+
+## ElectroCo v2
+
+The v2 wire is the one PayLink's ElectroCo adapter uses. Amounts are integer
+piasters (`350.00` EGP is `35000`), field names changed, and every request must
+carry an `X-ElectroCo-Signature` header. The v1 routes above stay available as
+the saved baseline.
+
+Sign every request with HMAC-SHA256 using `ELECTROCO_SIGNING_SECRET`. The signed
+bytes are UTF-8 `METHOD` + newline + the raw request path + newline + the raw
+request body (empty for `GET`). Send lowercase hex in `X-ElectroCo-Signature`.
+The mock checks the signature before reading the body or touching payments:
+a missing, malformed or mismatched signature returns `401` and has no effect.
+
+| Request | JSON body | Response (`200`) |
+|---|---|---|
+| `POST /v2/inquiries` | `{"meterId":"1000000001"}` | `{"amountPiasters":35000,"invoiceRef":"EL-INV-1000000001"}` |
+| `POST /v2/payments` | `{"requestRef":"PL-001","meterId":"1000000001","amountPiasters":35000}` | `{"status":"CONFIRMED","receiptRef":"EL-PL-001"}` |
+| `GET /v2/payments/PL-001` | — | `{"status":"CONFIRMED","receiptRef":"EL-PL-001"}` |
+
+`amountPiasters` must be a positive JSON integer; decimals such as `35000.5`
+and strings such as `"35000"` return `400`. The `1000000001` / `1000000012`
+fixtures, replay rules, `409` conflicts and `404` unknown references behave as
+in v1.
 
 ## AquaCo v1
 
