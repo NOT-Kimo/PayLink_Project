@@ -37,9 +37,12 @@ changed. That risked dropping the recipient, template or payment reference. The
 correction added `withDeliveryState`, so every retry and terminal transition
 preserves the identity.
 
-V10 persistence is implemented but deliberately inactive until V9 lands. The
-temporary `paylink.notifications.persistence-enabled` switch is expected to be
-removed when the normal migration path is ready.
+V10 persistence was initially gated behind a temporary
+`paylink.notifications.persistence-enabled` switch while it lived outside
+Flyway's default scan. Once V9 landed, the switch was removed and V10 moved
+into the default migration path, so the store, scheduler, and after-commit
+listener now register at normal startup (see the
+[Z2 activation evidence](../phase-2/evidence.md#z2---v10-activation-in-the-default-flyway-path)).
 
 ## Final code and tests
 

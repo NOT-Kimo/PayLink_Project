@@ -44,11 +44,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-@SpringBootTest(
-    properties = {
-      "paylink.notifications.persistence-enabled=true",
-      "paylink.notifications.poll-interval=1h"
-    })
+@SpringBootTest(properties = {"paylink.notifications.poll-interval=1h"})
 @Testcontainers
 class NotificationStoreIntegrationTest {
   private static final UUID ACCOUNT_ID = new UUID(0, 1);
@@ -64,8 +60,6 @@ class NotificationStoreIntegrationTest {
     properties.add("spring.datasource.url", postgres::getJdbcUrl);
     properties.add("spring.datasource.username", postgres::getUsername);
     properties.add("spring.datasource.password", postgres::getPassword);
-    properties.add(
-        "spring.flyway.locations", () -> "classpath:db/migration,classpath:db/notification");
     properties.add(
         "paylink.login.jwt.signing-key",
         () -> Base64.getEncoder().encodeToString(TEST_SIGNING_KEY));
