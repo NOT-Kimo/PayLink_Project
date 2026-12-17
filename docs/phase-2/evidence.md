@@ -1793,3 +1793,63 @@ The synchronization logs are in `C:\Users\PC\AppData\Local\Temp\opencode\` as
 `k5-audit-sync-main-cc43c53-clean-verify-java21.log` and
 `k5-audit-sync-main-cc43c53-topupnet-verify-java21.log`. Merge edits and the exact
 merge commit still require separate approval; no push or PR has been made.
+
+## Z5 - Deploy from main and prove rollback (draft, execution blocked)
+
+On 2026-12-17 the `feat/local-deployment` branch, based on `9d04d00`, implements
+the Z5 deploy path as a draft. **No deployment has executed**: there is no
+registered self-hosted runner yet, so this section records design and local
+validation only — hosted deploy/rollback evidence remains to be captured after
+the blockers below clear.
+
+- `.github/workflows/ci.yml`: the existing `build` job (the required check,
+  unchanged) gains a main-push-only packaging step that builds the app and
+  three mock images tagged by commit SHA via the new
+  `docker-compose.deploy.yml` override, saves them to a 7-day artifact
+  (`deploy-images-<sha>.tar`), and prints their image IDs. A new `deploy` job
+  `needs: build` and runs only on `push` to `main` (branch/PR/tag pushes and
+  failed builds can never deploy), on `[self-hosted, paylink-local]`,
+  serialized with `cancel-in-progress: false`. It snapshots the previous
+  manifest, loads the exact tested images (`docker load`, no rebuild), brings
+  up Compose project `paylink-local` with the persistent host env
+  (`$HOME/paylink-local-deployment/.env`) plus a generated `.release.env`
+  selecting the candidate SHA tag, probes health/OpenAPI, and records the new
+  manifest (SHA, run URL, image IDs). The ElectroCo v2 payment probe step is
+  gated off (`PAYLINK_DEPLOY_PROBE_V2_PAYMENT=false`) and fails loudly if
+  enabled before the v2 adapter and payments flow exist.
+- `docker-compose.deploy.yml`: deploy-only override pinning
+  `paylink-app/electroco/aquaco/topupnet:${PAYLINK_IMAGE_TAG:-local}`.
+  Normal local development still uses `docker-compose.yml` alone.
+- `docs/deployment/local-runbook.md`: host prerequisites (runner labels,
+  persistent host `.env`, ports), the manual rehearsal commands mirroring the
+  job, the rollback drill (redeploy previous SHA tag on the same
+  project/volume, repeat probes and wallet/ledger data checks, never
+  `down -v`), the backward-compatible-migrations rule, and the evidence each
+  real deployment must capture.
+
+Local validation on this branch:
+
+- `ci.yml` parsed as YAML in a throwaway container and structurally asserted:
+  jobs are exactly `build` + `deploy`; `deploy.needs == build`; deploy and
+  packaging steps carry `github.event_name == 'push' && github.ref ==
+  'refs/heads/main'`; `runs-on == [self-hosted, paylink-local]`;
+  `cancel-in-progress == false`; required `build` job unchanged/hosted.
+- `docker compose --env-file .env.example -f docker-compose.yml
+  -f docker-compose.deploy.yml config` resolved image tags
+  `paylink-*:local` by default and `paylink-*:deadbeefcafe` with
+  `PAYLINK_IMAGE_TAG=deadbeefcafe` (app/electroco/aquaco/topupnet), with
+  postgres/rabbitmq keeping their pinned upstream tags.
+- Full smoke with the override (`up -d --build --wait`): all six services
+  healthy using `paylink-*:local` images, `/actuator/health` UP; stack
+  removed with `down --volumes --remove-orphans` (disposable smoke project
+  only — the deploy project `paylink-local` and its volumes are never
+  recreated by these checks).
+
+Blocked before any real deploy evidence: (1) no `self-hosted`/`paylink-local`
+runner is registered on the team host yet — deploy jobs queue by design until
+one is; (2) the ElectroCo v2 payment probe needs Alaa's v2 adapter/mock and
+ElSayed's merged payments flow, neither of which exists on `main`; (3) the
+rollback drill needs its paired rehearsal with Karim (before/after
+wallet/ledger checks on synthetic data); (4) the host
+`$HOME/paylink-local-deployment/.env` must be prepared by the operator. The
+runbook lists these as preconditions rather than claiming a deployment.
