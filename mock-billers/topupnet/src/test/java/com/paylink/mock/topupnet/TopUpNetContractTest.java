@@ -32,11 +32,12 @@ import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(
     classes = TopUpNetContractTest.TestServer.class,
-    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = "topupnet.callback-token=test-topupnet-callback-token")
 class TopUpNetContractTest {
 
   private final HttpClient client = HttpClient.newHttpClient();
-  private final BlockingQueue<String> callbacks = new ArrayBlockingQueue<>(10);
+  private final BlockingQueue<CapturedCallback> callbacks = new ArrayBlockingQueue<>(10);
   private HttpServer callbackServer;
   private String callbackUrl;
 
@@ -51,7 +52,8 @@ class TopUpNetContractTest {
         exchange -> {
           String body =
               new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-          callbacks.add(body);
+          String token = exchange.getRequestHeaders().getFirst("X-Mock-Callback-Token");
+          callbacks.add(new CapturedCallback(body, token));
           byte[] accepted = "{}".getBytes(StandardCharsets.UTF_8);
           exchange.getResponseHeaders().add("Content-Type", "application/json");
           exchange.sendResponseHeaders(200, accepted.length);
@@ -90,7 +92,8 @@ class TopUpNetContractTest {
 
     assertEquals("PENDING", status("PL-TOPUP-OK").path("status").asString());
 
-    JsonNode callback = json.readTree(awaitCallback());
+    JsonNode callback = awaitCallback();
+    assertEquals("evt-PL-TOPUP-OK", callback.path("eventId").asString());
     assertEquals("PL-TOPUP-OK", callback.path("reference").asString());
     assertEquals(providerRef, callback.path("providerRef").asString());
     assertEquals("SUCCESS", callback.path("status").asString());
@@ -111,10 +114,11 @@ class TopUpNetContractTest {
   void failureFixtureSendsFailedCallbackWithReason() throws Exception {
     assertEquals(202, postTopUp("01000000009", "PL-TOPUP-FAIL", "50.00").statusCode());
 
-    JsonNode callback = json.readTree(awaitCallback());
+    JsonNode callback = awaitCallback();
+    assertEquals("evt-PL-TOPUP-FAIL", callback.path("eventId").asString());
     assertEquals("PL-TOPUP-FAIL", callback.path("reference").asString());
     assertEquals("FAILED", callback.path("status").asString());
-    assertEquals("PROVIDER_DECLINED", callback.path("reason").asString());
+    assertEquals("PROVIDER_DECLINED", callback.path("reasonCode").asString());
 
     JsonNode status = status("PL-TOPUP-FAIL");
     assertEquals("FAILED", status.path("status").asString());
@@ -125,9 +129,10 @@ class TopUpNetContractTest {
   void doubleCallbackFixtureSendsSuccessTwice() throws Exception {
     assertEquals(202, postTopUp("01000000012", "PL-TOPUP-DOUBLE", "50.00").statusCode());
 
-    JsonNode first = json.readTree(awaitCallback());
-    JsonNode second = json.readTree(awaitCallback());
+    JsonNode first = awaitCallback();
+    JsonNode second = awaitCallback();
     for (JsonNode callback : List.of(first, second)) {
+      assertEquals("evt-PL-TOPUP-DOUBLE", callback.path("eventId").asString());
       assertEquals("PL-TOPUP-DOUBLE", callback.path("reference").asString());
       assertEquals("SUCCESS", callback.path("status").asString());
     }
@@ -198,11 +203,14 @@ class TopUpNetContractTest {
         request("/v1/topups/" + reference).GET().build(), HttpResponse.BodyHandlers.ofString());
   }
 
-  private String awaitCallback() throws InterruptedException {
-    String callback = callbacks.poll(10, TimeUnit.SECONDS);
+  private JsonNode awaitCallback() throws Exception {
+    CapturedCallback callback = callbacks.poll(10, TimeUnit.SECONDS);
     assertNotNull(callback, "Expected a callback within 10 seconds");
-    return callback;
+    assertEquals("test-topupnet-callback-token", callback.token());
+    return json.readTree(callback.body());
   }
+
+  private record CapturedCallback(String body, String token) {}
 
   private static void assertBadRequest(HttpResponse<String> response) {
     assertEquals(400, response.statusCode(), () -> "Expected 400 but got: " + response.body());

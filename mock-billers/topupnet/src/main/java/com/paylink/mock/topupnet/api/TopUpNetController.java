@@ -38,11 +38,13 @@ class TopUpNetController {
   private static final Pattern PHONE_NUMBER = Pattern.compile("01[0-9]{9}");
   private static final Pattern DECIMAL_AMOUNT = Pattern.compile("[0-9]+(?:\\.[0-9]+)?");
   private static final Pattern REFERENCE = Pattern.compile("[A-Za-z0-9._-]{1,64}");
-  private static final String PROVIDER_DECLINED = "PROVIDER_DECLINED";
+  private static final String DECLINED_REASON = "PROVIDER_DECLINED";
+  private static final String CALLBACK_TOKEN_HEADER = "X-Mock-Callback-Token";
 
   private final Duration callbackDelay;
   private final String failurePhoneNumber;
   private final String doubleCallbackPhoneNumber;
+  private final String callbackToken;
   private final ConcurrentMap<String, TopUp> topUps = new ConcurrentHashMap<>();
   private final ScheduledExecutorService callbacks;
   private final HttpClient httpClient;
@@ -50,17 +52,21 @@ class TopUpNetController {
   TopUpNetController(
       @Value("${topupnet.callback-delay}") Duration callbackDelay,
       @Value("${topupnet.failure-phone-number}") String failurePhoneNumber,
-      @Value("${topupnet.double-callback-phone-number}") String doubleCallbackPhoneNumber) {
+      @Value("${topupnet.double-callback-phone-number}") String doubleCallbackPhoneNumber,
+      @Value("${topupnet.callback-token}") String callbackToken) {
     this.callbackDelay = callbackDelay;
     this.failurePhoneNumber = failurePhoneNumber;
     this.doubleCallbackPhoneNumber = doubleCallbackPhoneNumber;
     if (callbackDelay.isNegative()
         || callbackDelay.compareTo(Duration.ofMinutes(1)) > 0
         || !PHONE_NUMBER.matcher(failurePhoneNumber).matches()
-        || !PHONE_NUMBER.matcher(doubleCallbackPhoneNumber).matches()) {
+        || !PHONE_NUMBER.matcher(doubleCallbackPhoneNumber).matches()
+        || callbackToken == null
+        || callbackToken.isBlank()) {
       throw new IllegalArgumentException(
-          "Invalid TopUpNet callback delay, failure phone or double-callback phone");
+          "Invalid TopUpNet callback delay, token, failure phone or double-callback phone");
     }
+    this.callbackToken = callbackToken;
     this.callbacks =
         Executors.newSingleThreadScheduledExecutor(
             runnable -> {
@@ -124,19 +130,21 @@ class TopUpNetController {
   }
 
   private void complete(String reference, TopUp topUp, boolean failed, boolean doubled) {
-    topUp.reason = failed ? PROVIDER_DECLINED : null;
+    topUp.reason = failed ? DECLINED_REASON : null;
     topUp.status = failed ? "FAILED" : "SUCCESS";
     String body = callbackBody(reference, topUp);
     deliver(topUp.callbackUrl(), body);
     if (doubled) {
-      // HC6 fixture: send the same successful callback again so duplicates can be tested.
+      // Duplicate fixture: send the same event again so exactly-once callbacks can be tested.
       deliver(topUp.callbackUrl(), body);
     }
   }
 
   private static String callbackBody(String reference, TopUp topUp) {
     StringBuilder body =
-        new StringBuilder("{\"reference\":\"")
+        new StringBuilder("{\"eventId\":\"evt-")
+            .append(reference)
+            .append("\",\"reference\":\"")
             .append(reference)
             .append("\",\"providerRef\":\"")
             .append(topUp.providerRef())
@@ -144,7 +152,7 @@ class TopUpNetController {
             .append(topUp.status)
             .append('"');
     if (topUp.reason != null) {
-      body.append(",\"reason\":\"").append(topUp.reason).append('"');
+      body.append(",\"reasonCode\":\"").append(topUp.reason).append('"');
     }
     return body.append('}').toString();
   }
@@ -155,6 +163,7 @@ class TopUpNetController {
           HttpRequest.newBuilder(callbackUrl)
               .timeout(Duration.ofSeconds(5))
               .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+              .header(CALLBACK_TOKEN_HEADER, callbackToken)
               .POST(HttpRequest.BodyPublishers.ofString(body))
               .build();
       HttpResponse<Void> response =

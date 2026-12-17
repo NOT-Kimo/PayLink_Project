@@ -1728,3 +1728,28 @@ audit completeness, funded load fixtures, full K5 completion or K6 evidence.
 After this proof is approved and integrated, measure audit completeness, then
 prepare funded load fixtures. Full HC4 still awaits real payment admission;
 payment-admission work and PR #33 remain untouched.
+
+### Synchronization with merged A3 callbacks before first push
+
+The extension edits and exact commit message were separately approved and saved
+locally as `b2aad615658b0327f7e1d8d9c73f5a66557a8493`. Before the first push,
+`origin/main` advanced to `cc43c5386c73b650019244520f6d79008102c64d` through
+PR #42 (TopUpNet callbacks and V9 attempt/event tables). A local
+`git merge --no-commit --no-ff origin/main` prepares that synchronization without
+automatically writing a merge commit. The sole conflict was in the prompt log;
+both wallet-proof rows and Alaa's callback row were preserved exactly once.
+All other incoming source, configuration, migration and test files match the
+merged main commit; the wallet audit test itself is unchanged.
+
+| Date | Tested base | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `b2aad61` plus the uncommitted merge of `cc43c53` | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **286 tests, 0 failures, 0 errors, 0 skipped** across 43 Surefire XML reports, all reporting Java 21.0.13.1. All five wallet audit-failure cases passed. Spotless and domain coverage passed (**1289/1380 domain lines, 93.41%**); `target/app.jar` built and repackaged. The known suite-wide Surefire 30-second shutdown timeout reproduced; Maven reported `BUILD SUCCESS`, exit code 0. |
+| 2026-12-17 | `b2aad61` plus the uncommitted merge of `cc43c53` | `.\mvnw.cmd -f mock-billers/topupnet/pom.xml verify -B` (Temurin Java 21.0.13.1) | **6 tests, 0 failures, 0 errors, 0 skipped**. The mock's `target/app.jar` built and repackaged; `BUILD SUCCESS`, exit code 0. The log contains one asynchronous callback-delivery warning (`HTTP/1.1 header parser received no bytes`). |
+
+Both runs use the same portable JDK through process-local `JAVA_HOME` and `PATH`.
+The known application shutdown issue remains separate from this task; the mock
+callback warning is recorded without claiming all asynchronous cleanup is fixed.
+The synchronization logs are in `C:\Users\PC\AppData\Local\Temp\opencode\` as
+`k5-audit-sync-main-cc43c53-clean-verify-java21.log` and
+`k5-audit-sync-main-cc43c53-topupnet-verify-java21.log`. Merge edits and the exact
+merge commit still require separate approval; no push or PR has been made.
