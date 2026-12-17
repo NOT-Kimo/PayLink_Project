@@ -22,6 +22,18 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      electroco:
+        condition: service_healthy
+      aquaco:
+        condition: service_healthy
+      topupnet:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error http://127.0.0.1:$${SERVER_PORT}/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
     environment:
       SERVER_PORT: ${SERVER_PORT:-8080}
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local}
@@ -45,22 +57,44 @@ services:
       PAYLINK_PROVISIONING_ACCOUNTS_2_EMAIL: ${PAYLINK_PROVISIONING_ACCOUNTS_2_EMAIL:-}
       PAYLINK_PROVISIONING_ACCOUNTS_2_PHONE: ${PAYLINK_PROVISIONING_ACCOUNTS_2_PHONE:-}
       PAYLINK_PROVISIONING_ACCOUNTS_2_PASSWORD: ${PAYLINK_PROVISIONING_ACCOUNTS_2_PASSWORD:-}
+      PAYLINK_BILLER_DEADLINE: ${PAYLINK_BILLER_DEADLINE:-10s}
+      PAYLINK_ELECTROCO_BASE_URL: ${PAYLINK_ELECTROCO_BASE_URL:-http://electroco:8080}
+      PAYLINK_AQUACO_BASE_URL: ${PAYLINK_AQUACO_BASE_URL:-http://aquaco:8080}
+      PAYLINK_TOPUPNET_BASE_URL: ${PAYLINK_TOPUPNET_BASE_URL:-http://topupnet:8080}
+      PAYLINK_TOPUPNET_CALLBACK_URL: ${PAYLINK_TOPUPNET_CALLBACK_URL:-http://app:${SERVER_PORT:-8080}/api/v1/callbacks/topupnet}
 
-  # ── Mock billers (uncomment when implemented) ──────────────────────────────
-  # electroco:
-  #   build: ./mock-billers/electroco
-  #   ports:
-  #     - "8081:8080"
+  electroco:
+    build: ./mock-billers/electroco
+    ports:
+      - "${ELECTROCO_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
 
-  # aquaco:
-  #   build: ./mock-billers/aquaco
-  #   ports:
-  #     - "8082:8080"
+  aquaco:
+    build: ./mock-billers/aquaco
+    ports:
+      - "${AQUACO_PORT:-8082}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
 
-  # topupnet:
-  #   build: ./mock-billers/topupnet
-  #   ports:
-  #     - "8083:8080"
+  topupnet:
+    build: ./mock-billers/topupnet
+    ports:
+      - "${TOPUPNET_PORT:-8083}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
 
 volumes:
   pgdata:

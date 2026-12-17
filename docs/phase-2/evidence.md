@@ -886,9 +886,8 @@ transition and wallet hold require the Payments integration.
 
 ## Z2 - Notification delivery (FR-22, FR-23, HC5 domain behaviour)
 
-On 2026-12-14 the branch head after merging current `main` passed
-`.\mvnw.cmd clean verify -B` with **127 tests** and no failures, errors or skips.
-The notification tests cover:
+On 2026-12-17 `main` at `38133c6` passed `.\mvnw.cmd clean verify -B` with
+**203 tests** and no failures, errors or skips. The notification tests cover:
 
 | Area | Evidence |
 |---|---|
@@ -908,7 +907,7 @@ has no V9, so the schema is activated only by the temporary
 `paylink.notifications.persistence-enabled` switch in tests and local checks.
 Default startup verifies that V10 is not applied and that the store, scheduler
 and Support read port beans are absent. The V1-to-V10 test applies exactly V2,
-V3, V4 and V10 in a separate schema and proves a repeat migrate changes nothing.
+V3, V4, V5, V6 and V10 in a separate schema and proves a repeat migrate changes nothing.
 
 HC5's domain and persistence behaviour is proven: an outage produces
 `RETRY_PENDING`, recovery produces `SENT`, exhaustion produces `UNDELIVERED`, and
@@ -1252,3 +1251,32 @@ both embedded Python blocks compile-checked. The hosted run on this branch is
 still pending push/PR; mock-image smoke in CI waits for the `feat/compose-mocks`
 merge (Z3 Stage A), after which the mock health checks from that branch can be
 asserted here.
+## Z3 - Compose mock stack (Stage A)
+
+On 2026-12-17 the `feat/compose-mocks` branch, based on `aa7757e`, added the
+three mock billers to [docker-compose.yml](../../docker-compose.yml) with app and
+mock healthchecks and the provider URLs consumed by the integration adapters.
+RabbitMQ and the V12 outbox are not added yet.
+
+Validation:
+
+- `docker compose --env-file .env.example config --quiet` passed.
+- `docker compose --env-file .env.example up -d --build --wait --wait-timeout 300`
+  built the app and all three mock images and reported all five services healthy.
+- `http://localhost:8080/actuator/health` returned
+  `{"groups":["liveness","readiness"],"status":"UP"}`.
+- `http://localhost:8081/health`, `http://localhost:8082/health` and
+  `http://localhost:8083/health` each returned `{"status":"UP"}`.
+- From inside the app container, `curl` against `http://electroco:8080/health`,
+  `http://aquaco:8080/health` and `http://topupnet:8080/health` returned UP,
+  proving the internal service-name URLs.
+- `http://localhost:8080/v3/api-docs` returned OpenAPI `3.1.0`.
+- The stack was removed with `docker compose ... down --volumes --remove-orphans`.
+
+The app now receives the real adapter environment names:
+`PAYLINK_ELECTROCO_BASE_URL`, `PAYLINK_AQUACO_BASE_URL`,
+`PAYLINK_TOPUPNET_BASE_URL`, `PAYLINK_TOPUPNET_CALLBACK_URL` and
+`PAYLINK_BILLER_DEADLINE`. The smoke checks prove the stack wiring only; payment
+execution and the TopUpNet callback route are not on main yet, so no payment or
+receipt flow was exercised. Stage B (RabbitMQ, V12 outbox and the two consumers)
+remains blocked on the publisher and broker work.
