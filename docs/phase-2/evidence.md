@@ -1447,3 +1447,28 @@ suppressed at the two methods that read native `Object[]` rows.
 | Date | Tested SHA | Command (Windows) | Result |
 |---|---|---|---|
 | 2026-12-17 | `44db1c8` plus local warning cleanup (uncommitted) | `.\mvnw.cmd verify -B` | **248 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed, domain coverage checks met, and `target/app.jar` was built. |
+
+## K4 — release and conflict resolution: test step
+
+[WalletReleasePortIntegrationTest](../../src/test/java/com/paylink/wallet/WalletReleasePortIntegrationTest.java)
+specifies release with no new production code. Releasing a held payment must
+debit `WALLET_HELD` and credit `WALLET_AVAILABLE` in one balanced `RELEASE`
+journal keyed `{paymentId}:RELEASE`, mark the hold `RELEASED` with the release
+journal as `resolution_transaction_id`, and write one `HOLD_RELEASED` audit
+event carrying the caller's actor, reason and release journal ID. The tests
+also cover identical replay without new journals or audit, a capture after
+release conflicting without posting, a release after capture conflicting and
+leaving the capture intact, caller-transaction enforcement, rollback with the
+caller, and release with no hold conflicting without posting. The proposed
+public shape is `ReleaseResult` with `RELEASED`/`CONFLICT` statuses, an optional
+journal ID, and `released(...)`/`conflict()` factories following
+`ReserveResult` and `CaptureResult`.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `d0d68e9` plus local test edits (red, uncommitted) | `.\mvnw.cmd "-Dtest=WalletReleasePortIntegrationTest" test -B` | Expected test-compilation failure: 15 errors, all from the missing `ReleaseResult` type and `WalletPort.release(...)` method. Spotless passed after `spotless:apply`. No production code changed. |
+
+Next: after edit approval and a separate red-commit approval, add `ReleaseResult`,
+`WalletPort.release`, the store release outcome and the release posting/audit
+implementation, and make capture and release conflict on the other resolution.
+Positive commission posting and immutable ledger lookup remain separate steps.
