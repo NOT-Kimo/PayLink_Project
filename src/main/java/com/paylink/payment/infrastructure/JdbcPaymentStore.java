@@ -1,5 +1,7 @@
 package com.paylink.payment.infrastructure;
 
+import com.paylink.payment.api.PaymentState;
+import com.paylink.payment.domain.PaymentStateMachine;
 import com.paylink.payment.domain.PaymentStore;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -24,13 +26,14 @@ class JdbcPaymentStore implements PaymentStore {
   @Transactional
   public void insertInitiated(NewPayment payment) {
     Timestamp at = Timestamp.from(payment.createdAt());
+    String initiated = PaymentStateMachine.storedName(PaymentState.INITIATED);
     jdbc.update(
         """
         INSERT INTO payments (
             id, reference, customer_account_id, initiated_by_account_id, funding_wallet_id,
             service_id, bill_inquiry_id, input_values, fee_rule_id, promotion_rule_id,
             bill_amount, fee_amount, total_amount, status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, CAST(? AS UUID), ?, ?, ?, 'Initiated', ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, CAST(? AS UUID), ?, ?, ?, ?, ?, ?)
         """,
         payment.id(),
         payment.reference(),
@@ -45,6 +48,7 @@ class JdbcPaymentStore implements PaymentStore {
         payment.billAmount(),
         payment.feeAmount(),
         payment.totalAmount(),
+        initiated,
         at,
         at);
     jdbc.update(
@@ -52,10 +56,11 @@ class JdbcPaymentStore implements PaymentStore {
         INSERT INTO payment_status_history (
             payment_id, actor_account_id, sequence_number, previous_state, new_state,
             event, occurred_at)
-        VALUES (?, ?, 1, NULL, 'Initiated', 'PAYMENT_INITIATED', ?)
+        VALUES (?, ?, 1, NULL, ?, 'PAYMENT_INITIATED', ?)
         """,
         payment.id(),
         payment.customerAccountId(),
+        initiated,
         at);
   }
 
@@ -63,25 +68,33 @@ class JdbcPaymentStore implements PaymentStore {
   @Transactional
   public void markFundsHeld(UUID paymentId, UUID actorAccountId, Instant occurredAt) {
     Timestamp at = Timestamp.from(occurredAt);
+    String from = PaymentStateMachine.storedName(PaymentState.INITIATED);
+    String to =
+        PaymentStateMachine.storedName(
+            PaymentStateMachine.transition(PaymentState.INITIATED, PaymentState.FUNDS_HELD));
     int updated =
         jdbc.update(
             """
             UPDATE payments
-            SET status = 'FundsHeld', version = version + 1, updated_at = ?
-            WHERE id = ? AND status = 'Initiated'
+            SET status = ?, version = version + 1, updated_at = ?
+            WHERE id = ? AND status = ?
             """,
+            to,
             at,
-            paymentId);
-    requireOne(updated, paymentId, "FundsHeld");
+            paymentId,
+            from);
+    requireOne(updated, paymentId, to);
     jdbc.update(
         """
         INSERT INTO payment_status_history (
             payment_id, actor_account_id, sequence_number, previous_state, new_state,
             event, occurred_at)
-        VALUES (?, ?, 2, 'Initiated', 'FundsHeld', 'FUNDS_HELD', ?)
+        VALUES (?, ?, 2, ?, ?, 'FUNDS_HELD', ?)
         """,
         paymentId,
         actorAccountId,
+        from,
+        to,
         at);
   }
 
@@ -94,29 +107,37 @@ class JdbcPaymentStore implements PaymentStore {
       String failureReason,
       Instant occurredAt) {
     Timestamp at = Timestamp.from(occurredAt);
+    String from = PaymentStateMachine.storedName(PaymentState.INITIATED);
+    String to =
+        PaymentStateMachine.storedName(
+            PaymentStateMachine.transition(PaymentState.INITIATED, PaymentState.REJECTED));
     int updated =
         jdbc.update(
             """
             UPDATE payments
-            SET status = 'Rejected', failure_code = ?, failure_reason = ?, finalized_at = ?,
+            SET status = ?, failure_code = ?, failure_reason = ?, finalized_at = ?,
                 version = version + 1, updated_at = ?
-            WHERE id = ? AND status = 'Initiated'
+            WHERE id = ? AND status = ?
             """,
+            to,
             failureCode,
             failureReason,
             at,
             at,
-            paymentId);
-    requireOne(updated, paymentId, "Rejected");
+            paymentId,
+            from);
+    requireOne(updated, paymentId, to);
     jdbc.update(
         """
         INSERT INTO payment_status_history (
             payment_id, actor_account_id, sequence_number, previous_state, new_state,
             event, reason, occurred_at)
-        VALUES (?, ?, 2, 'Initiated', 'Rejected', 'PAYMENT_REJECTED', ?, ?)
+        VALUES (?, ?, 2, ?, ?, 'PAYMENT_REJECTED', ?, ?)
         """,
         paymentId,
         actorAccountId,
+        from,
+        to,
         failureReason,
         at);
   }

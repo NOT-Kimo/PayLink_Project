@@ -1798,3 +1798,25 @@ excluded.
 
 Next: finish the K4 wallet slice and hand off for review. K5/K6 and payment
 admission remain outside this work.
+
+## E3 - Payment state machine: legal transitions and illegal-transition rejection (section 2.5)
+
+On 2026-12-17, the red commit `75bb0d3` added `PaymentStateMachineTest` with four
+cases (the nine legal transition pairs, all 55 other pairs rejected, final states
+have no outgoing transition, enum and stored database name mapping) plus a
+compiling `PaymentStateMachine` stub. Focused `.\mvnw.cmd
+"-Dtest=PaymentStateMachineTest" test -B` ran 4 tests: 3 failed, 0 errors,
+0 skipped. The stub allowed all 55 illegal pairs (`expected: 55`, including
+`INITIATED -> INITIATED`), did not throw for final states, and returned
+`COMPLETED` instead of `Completed`.
+
+The green step implemented the exact nine allowed pairs
+(`Initiated -> FundsHeld|Rejected`, `FundsHeld -> SentToBiller`,
+`SentToBiller -> Completed|Failed|Unknown`, `Unknown -> Completed|Failed`,
+`Failed -> Refunded`) and the stored-name mapping in `PaymentStateMachine`, and
+wired `JdbcPaymentStore` so `Initiated -> FundsHeld` and `Initiated -> Rejected`
+pass through `PaymentStateMachine.transition` and store state names through
+`storedName`. Focused `PaymentStateMachineTest`, `PaymentAdmissionApiTest` and
+`PaymentReplayTest` passed 16/16; full `.\mvnw.cmd verify -B` passed 304/304 with
+0 failures, 0 errors, 0 skipped, Spotless and the domain coverage check passed,
+and `target/app.jar` was built.
