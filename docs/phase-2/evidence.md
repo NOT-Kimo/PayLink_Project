@@ -1602,3 +1602,65 @@ excluded.
 
 Next: finish the K4 wallet slice and hand off for review. K5/K6 and payment
 admission remain outside this work.
+
+## K5 - audit-insert failure rollback: initial regression proof
+
+[WalletAuditRollbackIntegrationTest](../../src/test/java/com/paylink/wallet/WalletAuditRollbackIntegrationTest.java)
+adds two PostgreSQL 16 regression cases on `feat/wallet-audit-proof`, based on
+merged K4 `ca382ce20da3fb22d595cb2f6e4a6a4da90aeba8`. Production code and
+Flyway migrations are unchanged. The real `TopUpService` funds synthetic
+customers with `500.00`; real V7 payment parents satisfy the V8 foreign keys.
+The tests call the real wallet port, store and audit adapter in caller-owned
+transactions, without a fake payment-admission implementation.
+
+A test-only `BEFORE INSERT` trigger rejects the selected payment audit. Its
+switches use PostgreSQL transaction-local settings, so rollback disables the
+fault before the retry. Before raising the distinct SQLSTATE `P9991`, the
+trigger verifies that the journal and entries already exist in that same
+transaction. The commission fault additionally verifies the captured hold,
+capture entries and earlier persisted `PAYMENT_CAPTURED` audit. A missing
+precondition raises `P9992`, which cannot satisfy the expected-fault assertion.
+
+- Reserve audit failure: no hold, journal, entry or audit survives; available
+  stays `500.00` and held stays `0.00`. A successful retry then leaves one hold,
+  one two-line journal and one audit, at `147.50` available / `352.50` held.
+- Commission audit failure: capture, commission and the earlier capture audit
+  all roll back. The original hold and hold audit retain their IDs; available
+  stays `147.50`, held stays `352.50` and the agent remains at `0.00`.
+  A successful retry captures once and credits the agent `1.00`.
+- Both cases compare complete row snapshots of ledger accounts, holds,
+  journals, entries and audits before/after failure, including preexisting
+  top-up ledger and audit records. Replaying the successful retry returns
+  identical result IDs and leaves those snapshots unchanged.
+
+The initial focused run compiled but produced two setup errors because the
+new customer fixture omitted V2's required mobile number. The helper now
+supplies distinct synthetic numbers. This was a test-fixture correction, not
+a production defect or a meaningful TDD red result. After that correction,
+the existing implementation passed both cases without production changes;
+no artificial green or refactor step was introduced. The class uses
+`@DirtiesContext(AFTER_CLASS)` to release its own cached context, not to claim
+the existing suite-wide shutdown problem is fixed.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `ca382ce` plus local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Java 25.0.2; first setup run) | 2 tests, 0 failures, 2 fixture errors, 0 skipped; missing customer mobile number. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Java 25.0.2) | **2 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed; the class's Hikari pool closed normally. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd verify -B` (Java 25.0.2) | **271 tests, 0 failures, 0 errors, 0 skipped**. Spotless and domain coverage passed; `target/app.jar` built. Existing suite-wide Surefire 30-second shutdown timeout reproduced; Maven still reported `BUILD SUCCESS` and exit code 0. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Temurin Java 21.0.13.1) | **2 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed; the class's Hikari pool closed normally without the Surefire shutdown timeout. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **271 tests, 0 failures, 0 errors, 0 skipped**, independently totaled from 42 Surefire XML reports, all reporting Java 21.0.13.1. Spotless and domain coverage passed (**1193/1277 domain lines, 93.42%**); `target/app.jar` built. Existing suite-wide Surefire 30-second shutdown timeout reproduced; Maven reported `BUILD SUCCESS`, exit code 0. |
+
+The Java 21 runs select a checksum-verified portable Temurin JDK through
+process-local `JAVA_HOME` and `PATH`; system Java and repository build settings
+are unchanged. The JDK is under
+`C:\Users\PC\AppData\Local\Temp\opencode\paylink-jdk21\jdk-21.0.13.1+2`.
+Focused and full Java 21 logs are under the same OpenCode temp directory as
+`k5-audit-focused-java21.log` and `k5-audit-clean-verify-java21.log`. The full
+suite timeout also occurs on Java 21, so changing Java alone does not fix it.
+Test/container lifecycle cleanup remains a separate test-infrastructure task;
+this regression proof does not claim clean shutdown for the whole suite.
+
+These two cases do not establish full HC4,
+suite-wide audit completeness, top-up/release audit-failure coverage, funded
+load fixtures, or K6 rollback evidence. Those remain separate work; payment
+admission and PR #33 are unchanged.
