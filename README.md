@@ -13,12 +13,26 @@ Bill-payment and wallet backend — Phase 1 scaffold.
 ## Run the system
 
 ```bash
-docker compose up --build
+docker compose up --build --wait
 ```
 
 The app starts at `http://localhost:8080`.
 Health check: `http://localhost:8080/actuator/health`.
 OpenAPI: `http://localhost:8080/v3/api-docs`.
+
+Second command — the repeatable demo (registers a fresh synthetic customer,
+logs in, tops up 500.00 EGP, and shows the wallet):
+
+```bash
+./scripts/demo.sh success    # Windows: run it from Git Bash
+```
+
+For login (and therefore the demo) to work, set
+`PAYLINK_LOGIN_JWT_SIGNING_KEY` in `.env` first (Base64, at least 32 random
+bytes; see `.env.example`). Without it the app still starts, but login
+returns `503`. Note: the inquiry/payment steps inside `demo.sh` are currently
+guarded with a clear `BLOCKED` message and exit code 3 — they activate with
+`PAYLINK_DEMO_PAYMENT_ENABLED=true` once the payments flow merges to `main`.
 
 Compose works without an `.env` file using local-development defaults. To
 customize the database credentials or application port, copy `.env.example` to

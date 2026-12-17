@@ -1,0 +1,149 @@
+# Local deployment runbook (Z5)
+
+How a green push to `main` reaches the team Docker host, and how to roll it
+back without losing data. The automated path is the `deploy` job in
+[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml); this runbook is
+the operator procedure behind it and the manual rehearsal checklist.
+
+> **Status (2026-12-17):** job, override, and procedure are implemented and
+> locally validated (YAML/structure checks, Compose config with tag
+> interpolation, full-stack smoke). **No real deployment has run yet.** The
+> remaining blockers are listed at the end; do not record a deploy as done
+> until a hosted run actually executes it.
+
+## How deployment works
+
+1. **Hosted `build` job** (every push/PR/tag) runs lint, all tests, the
+   JaCoCo domain gate, the OpenAPI count, and a Compose smoke. Nothing
+   deploys from a branch, PR, or tag.
+2. **Only on a push to `main`** (`github.event_name == 'push' &&
+   github.ref == 'refs/heads/main'`), the build job also packages the exact
+   tested images by commit SHA using
+   [`docker-compose.deploy.yml`](../../docker-compose.deploy.yml)
+   (`paylink-app:<sha>`, `paylink-electroco:<sha>`, `paylink-aquaco:<sha>`,
+   `paylink-topupnet:<sha>`), saves them to a job artifact
+   (`deploy-images-<sha>.tar`, 7-day retention), and records their image IDs.
+3. **The `deploy` job** (`needs: build`, same push-to-main condition — a
+   failed build therefore never deploys) runs on the designated self-hosted
+   runner (`[self-hosted, paylink-local]`), serialized by a concurrency group
+   with `cancel-in-progress: false` so an in-flight deployment is never
+   interrupted. It:
+   - snapshots the previous release manifest (previous SHA, running stack,
+     image IDs) into `$HOME/paylink-local-deployment/previous-manifest.txt`;
+   - loads the SHA-tagged images (`docker load`, **no rebuild**);
+   - brings the candidate up as Compose project `paylink-local` with the
+     base + deploy files and `--wait`;
+   - probes `/actuator/health` (must be `UP`) and `/v3/api-docs` (OpenAPI 3.x);
+   - records the new manifest (SHA, run URL, image IDs) in
+     `$HOME/paylink-local-deployment/manifest.txt`.
+4. The ElectroCo v2 payment probe step exists but is gated
+   `PAYLINK_DEPLOY_PROBE_V2_PAYMENT=false` (see Blockers). Health/OpenAPI
+   probes are the current automated gate.
+
+PostgreSQL and RabbitMQ are pulled by their pinned tags in
+`docker-compose.yml` on the host; their resolved image IDs are visible in
+`docker compose ps`/inspect output captured in the manifest.
+
+## Prerequisites on the Docker host (one-time)
+
+- Docker Engine + Compose v2, and room for the images (app + 3 mocks).
+- A GitHub **self-hosted Linux runner** registered with labels
+  `self-hosted` and `paylink-local` (Settings → Actions → Runners on the
+  repository or organization). Until this exists, `deploy` jobs queue — by
+  design, they never fall back to a hosted runner.
+- `$HOME/paylink-local-deployment/.env` — the persistent host environment
+  (copy from `.env.example` and set real local values: Postgres credentials,
+  `PAYLINK_LOGIN_JWT_SIGNING_KEY`, synthetic provisioning accounts if wanted).
+  It lives **outside** the runner workspace so checkouts never overwrite it.
+  Never print it into logs or manifests. Its credentials must match the
+  existing `paylink-local` Postgres volume; changing `POSTGRES_PASSWORD`
+  later does not change the volume's password.
+- Ports free: app `8080` (or `SERVER_PORT`), mocks `8081–8083`, AMQP `5672`,
+  management `15672`, Postgres `5432`.
+
+## Manual rehearsal (same commands the job runs)
+
+From a checkout of the candidate SHA on the host:
+
+```sh
+state_dir="$HOME/paylink-local-deployment"
+printf 'PAYLINK_IMAGE_TAG=%s\n' "<candidate-sha>" > .release.env
+
+# Load the exact tested images (skip only when rehearsing locally built ones):
+# docker load -i deploy-images-<candidate-sha>.tar
+
+docker compose --project-name paylink-local \
+  --env-file "$state_dir/.env" --env-file .release.env \
+  -f docker-compose.yml -f docker-compose.deploy.yml \
+  up -d --no-build --wait --wait-timeout 300
+
+curl --fail http://localhost:8080/actuator/health
+curl --fail http://localhost:8080/v3/api-docs | head -c 200
+docker compose --project-name paylink-local \
+  --env-file "$state_dir/.env" --env-file .release.env \
+  -f docker-compose.yml -f docker-compose.deploy.yml ps
+```
+
+(`SERVER_PORT` may differ — read it from
+`docker compose ... config --format json` exactly as the job does.)
+
+## Rollback drill (with Karim)
+
+Rehearse on the dedicated `paylink-local` project with synthetic data before
+relying on it for a real release:
+
+1. Record the current manifest and data checksums **before** deploying the
+   candidate, e.g. wallet/ledger counts for the synthetic accounts:
+   `SELECT count(*) FROM ledger_journals;` (via `docker compose exec db psql`)
+   plus a `GET /wallet/transactions` for a funded synthetic customer.
+2. Deploy the candidate (above) and re-run the health/OpenAPI probes.
+3. Roll back by selecting the **previous** SHA's images — the job stores them
+   in `$HOME/paylink-local-deployment/previous-manifest.txt`:
+
+   ```sh
+   printf 'PAYLINK_IMAGE_TAG=%s\n' "<previous-sha>" > .release.env
+   docker compose --project-name paylink-local \
+     --env-file "$state_dir/.env" --env-file .release.env \
+     -f docker-compose.yml -f docker-compose.deploy.yml \
+     up -d --no-build --wait --wait-timeout 300
+   ```
+
+4. Repeat the probes and the data checks from step 1; counts and the
+   synthetic wallet history must be unchanged by the rollback itself.
+5. **Never** `docker compose down -v`, remove the `paylink-local` volumes, or
+   prune volumes during deploy/rollback — that deletes the ledger. Tearing
+   down with `-v` is only for disposable CI/local smoke projects.
+6. If the previous images were pruned from the host, reload them from the
+   retained job artifact (7 days) or, as a last resort, check out the previous
+   SHA and rebuild with the deploy override — and record that you did.
+
+### Migration compatibility rule
+
+Deployments must only carry **backward-compatible** migrations (the previous
+release must still run correctly against the migrated schema), because
+rollback redeploys old code against the new schema. A breaking migration
+requires an explicit, separately approved backup/restore step first, e.g.
+`pg_dump` from the `db` container into the state directory before deploying,
+with the restore rehearsed on test data — never improvised during an incident.
+
+## Evidence to capture per real deployment
+
+Append to `docs/phase-2/evidence.md` (Z5 section) and keep the job URL:
+
+- run URL, deployed SHA, previous SHA, image IDs (from the manifest),
+- probe results (health/OpenAPI; v2 payment once enabled),
+- rollback-drill date, participants, and before/after data-check results.
+
+## Blockers to a first real deployment
+
+1. **Runner registration (team decision):** no `self-hosted`/`paylink-local`
+   runner is registered yet; `deploy` jobs will queue until one is.
+2. **ElectroCo v2 payment probe (Alaa + ElSayed):** the v2 adapter/mock and
+   the merged payments flow do not exist yet, so the probe step stays gated
+   off and fails loudly if enabled early.
+3. **Rollback rehearsal sign-off (Karim + Mariam Azzam):** the drill above
+   needs a human pairing session with before/after wallet checks; it has not
+   been executed yet.
+4. **Host `.env` preparation (operator):** `$HOME/paylink-local-deployment/.env`
+   must exist on the host before the first run (the job fails with a clear
+   error if it is missing).

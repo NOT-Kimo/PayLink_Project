@@ -1794,6 +1794,65 @@ The synchronization logs are in `C:\Users\PC\AppData\Local\Temp\opencode\` as
 `k5-audit-sync-main-cc43c53-topupnet-verify-java21.log`. Merge edits and the exact
 merge commit still require separate approval; no push or PR has been made.
 
+## Z5 - Deploy from main and prove rollback (draft, execution blocked)
+
+On 2026-12-17 the `feat/local-deployment` branch, based on `9d04d00`, implements
+the Z5 deploy path as a draft. **No deployment has executed**: there is no
+registered self-hosted runner yet, so this section records design and local
+validation only — hosted deploy/rollback evidence remains to be captured after
+the blockers below clear.
+
+- `.github/workflows/ci.yml`: the existing `build` job (the required check,
+  unchanged) gains a main-push-only packaging step that builds the app and
+  three mock images tagged by commit SHA via the new
+  `docker-compose.deploy.yml` override, saves them to a 7-day artifact
+  (`deploy-images-<sha>.tar`), and prints their image IDs. A new `deploy` job
+  `needs: build` and runs only on `push` to `main` (branch/PR/tag pushes and
+  failed builds can never deploy), on `[self-hosted, paylink-local]`,
+  serialized with `cancel-in-progress: false`. It snapshots the previous
+  manifest, loads the exact tested images (`docker load`, no rebuild), brings
+  up Compose project `paylink-local` with the persistent host env
+  (`$HOME/paylink-local-deployment/.env`) plus a generated `.release.env`
+  selecting the candidate SHA tag, probes health/OpenAPI, and records the new
+  manifest (SHA, run URL, image IDs). The ElectroCo v2 payment probe step is
+  gated off (`PAYLINK_DEPLOY_PROBE_V2_PAYMENT=false`) and fails loudly if
+  enabled before the v2 adapter and payments flow exist.
+- `docker-compose.deploy.yml`: deploy-only override pinning
+  `paylink-app/electroco/aquaco/topupnet:${PAYLINK_IMAGE_TAG:-local}`.
+  Normal local development still uses `docker-compose.yml` alone.
+- `docs/deployment/local-runbook.md`: host prerequisites (runner labels,
+  persistent host `.env`, ports), the manual rehearsal commands mirroring the
+  job, the rollback drill (redeploy previous SHA tag on the same
+  project/volume, repeat probes and wallet/ledger data checks, never
+  `down -v`), the backward-compatible-migrations rule, and the evidence each
+  real deployment must capture.
+
+Local validation on this branch:
+
+- `ci.yml` parsed as YAML in a throwaway container and structurally asserted:
+  jobs are exactly `build` + `deploy`; `deploy.needs == build`; deploy and
+  packaging steps carry `github.event_name == 'push' && github.ref ==
+  'refs/heads/main'`; `runs-on == [self-hosted, paylink-local]`;
+  `cancel-in-progress == false`; required `build` job unchanged/hosted.
+- `docker compose --env-file .env.example -f docker-compose.yml
+  -f docker-compose.deploy.yml config` resolved image tags
+  `paylink-*:local` by default and `paylink-*:deadbeefcafe` with
+  `PAYLINK_IMAGE_TAG=deadbeefcafe` (app/electroco/aquaco/topupnet), with
+  postgres/rabbitmq keeping their pinned upstream tags.
+- Full smoke with the override (`up -d --build --wait`): all six services
+  healthy using `paylink-*:local` images, `/actuator/health` UP; stack
+  removed with `down --volumes --remove-orphans` (disposable smoke project
+  only — the deploy project `paylink-local` and its volumes are never
+  recreated by these checks).
+
+Blocked before any real deploy evidence: (1) no `self-hosted`/`paylink-local`
+runner is registered on the team host yet — deploy jobs queue by design until
+one is; (2) the ElectroCo v2 payment probe needs Alaa's v2 adapter/mock and
+ElSayed's merged payments flow, neither of which exists on `main`; (3) the
+rollback drill needs its paired rehearsal with Karim (before/after
+wallet/ledger checks on synthetic data); (4) the host
+`$HOME/paylink-local-deployment/.env` must be prepared by the operator. The
+runbook lists these as preconditions rather than claiming a deployment.
 ## Z2 - V10 activation in the default Flyway path
 
 On 2026-12-17 the `feat/notifications-v10-activation` branch, based on `9d04d00`
@@ -1881,3 +1940,53 @@ ElectroCo tests - no Payment, Catalog, Fees or Wallet edits.
 | 2026-12-18 | `711ff4f` (red) | `.\mvnw.cmd -f mock-billers\electroco\pom.xml "-Dtest=ElectroCoV2ContractTest" test -B`; `.\mvnw.cmd "-Dtest=ElectroCoV2ContractTest" test -B` | Mock 6 run, 6 failures (404 on `/v2` routes); app build failed on the missing adapter signing-secret constructor. |
 | 2026-12-18 | `057043e` (green targeted) | `.\mvnw.cmd "-Dtest=ElectroCoV2ContractTest,BillerContractTest" test -B`; `.\mvnw.cmd -f mock-billers\electroco\pom.xml test -B` | 10/10 and 9/9 passed (V1 3, V2 6); BUILD SUCCESS. |
 | 2026-12-18 | `057043e` (full) | `.\mvnw.cmd verify -B` | 290 passed, 0 failures, 0 errors, 0 skipped; Spotless, domain coverage and `target/app.jar` passed; BUILD SUCCESS. |
+
+## Z6 - Demo CLI first half, README, and deployment comparison
+
+On 2026-12-17 the `feat/demo-cli` branch, based on `e9c6c50` (PR #45), starts
+Z6 with everything that is honestly exercisable today. The payment half of
+the demo, the workload measurement, and the video remain blocked and are
+guarded/documented rather than claimed:
+
+- `scripts/demo.sh` (`success`/`refund`): health preflight, register a fresh
+  synthetic customer (unique email/phone per run), login (access token
+  captured by `sed` extraction, never printed), card top-up of `500.00` EGP
+  with `demo-approved` + a unique `Idempotency-Key`, then `GET /wallet`
+  asserting `available=500.00 held=0.00`. The inquiry → pay → poll half
+  (ElectroCo `meter_number=1000000001` for success expecting `COMPLETED` and
+  `147.50/0.00`; AquaCo `customer_number=2000000009` refusal for refund
+  expecting `REFUNDED` and `500.00/0.00`) is implemented against the
+  `feat/payment-lifecycle` shapes (`BillInquiryRequest/Response`,
+  `PaymentAdmissionRequest{quoteId}`) but guarded by
+  `PAYLINK_DEMO_PAYMENT_ENABLED=true`; by default the script prints the exact
+  missing pieces and exits 3 (blocked).
+- `README.md`: two-command run (`docker compose up --build --wait`, then
+  `./scripts/demo.sh success`, Git Bash on Windows), the
+  `PAYLINK_LOGIN_JWT_SIGNING_KEY` prerequisite for login/demo, and the
+  guarded-payment limitation stated plainly.
+- `docs/deployment/comparison.md`: local Docker host vs cloud VM vs managed
+  containers (cost assumptions, scaling, operations, reproducibility,
+  data safety, demo access) with a recommendation for the assessed demo.
+
+Live validation (Git Bash on this machine, stack started with
+`PAYLINK_LOGIN_JWT_SIGNING_KEY` set, `--env-file .env.example`):
+
+| Run | Result |
+|---|---|
+| `bash -n scripts/demo.sh` | syntax OK (shellcheck not installed on this machine) |
+| `./scripts/demo.sh success` (1st live run) | FAIL at register: generated phone had 12 digits — fixed to `010` + 8 digits (11 total) |
+| `./scripts/demo.sh success` (2nd run) | FAIL at top-up: expected HTTP 200, actual **201** — fixed to accept 200/201 |
+| `./scripts/demo.sh success` and `./scripts/demo.sh refund` (final) | Register/login/top-up/wallet passed (`available=500.00 held=0.00`), then the documented BLOCKED message, exit 3, in both modes |
+| `PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success` | Clean FAIL: `POST /api/v1/bill-inquiries` returned 404 as expected pre-merge (exit 1, no hang) |
+| token-leak grep over all captured outputs | 0 matches for `eyJ`/`Bearer` — tokens never printed |
+
+No Java or configuration changed, so no Maven run was needed; the Compose
+stack stayed healthy throughout and was removed with
+`down --volumes --remove-orphans` after the checks.
+
+Still blocked for Z6 completion: the payment half end-to-end (needs
+ElSayed's payments flow merged — inquiry is fixture-only on her branch and
+there is no `GET /payments/{reference}` or outcome publisher yet), the
+100 payments/s × 60s workload (needs Karim's funded synthetic accounts plus
+that same payments flow; no numbers are quoted), and the 8-minute video
+(segments need ElectroCo v2 (Alaa) and a real Z5 deployment).
