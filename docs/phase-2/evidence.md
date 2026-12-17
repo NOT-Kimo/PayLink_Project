@@ -1820,3 +1820,27 @@ pass through `PaymentStateMachine.transition` and store state names through
 `PaymentReplayTest` passed 16/16; full `.\mvnw.cmd verify -B` passed 304/304 with
 0 failures, 0 errors, 0 skipped, Spotless and the domain coverage check passed,
 and `target/app.jar` was built.
+
+## E3 - Payment status read: GET /api/v1/payments/{reference} (authorized participant)
+
+On 2026-12-18, the red commit `493e21b` added `PaymentStatusApiTest` with six
+real-JWT/PostgreSQL cases: the owner reads a `FundsHeld` payment's status and
+amounts, the owner reads a `Rejected` payment's failure code and reason, an
+unknown reference returns `404 NOT_FOUND`, another customer receives `403
+FORBIDDEN`, an unauthenticated request receives `401 UNAUTHENTICATED`, and an
+agent who did not initiate the payment receives `403 FORBIDDEN`. Focused
+`.\mvnw.cmd "-Dtest=PaymentStatusApiTest" test -B` ran 6 tests: 5 failed,
+1 passed, 0 errors, 0 skipped. The owner and forbidden cases received `404`
+instead of `200`/`403`, the unknown-reference case received Spring's default
+`404` body without a `code` field, and the unauthenticated `401` case passed
+through the existing security filter.
+
+The green step added `PaymentStatusResponse`, `PaymentStatusService`,
+`PaymentStore.findByReference` with its read-only `JdbcPaymentStore` query
+(stored status parsed through `PaymentStateMachine.fromStored`), and
+`GET /api/v1/payments/{reference}` in `PaymentController` with `404 NOT_FOUND`
+and `403 FORBIDDEN` mapping. Only the payment's customer or the account that
+initiated it may read it. Focused `PaymentStatusApiTest`,
+`PaymentAdmissionApiTest` and `PaymentReplayTest` passed 18/18; full
+`.\mvnw.cmd verify -B` passed 310/310 with 0 failures, 0 errors, 0 skipped,
+Spotless and the domain coverage check passed, and `target/app.jar` was built.

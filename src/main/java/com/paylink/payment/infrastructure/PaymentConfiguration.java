@@ -7,6 +7,7 @@ import com.paylink.payment.domain.BillInquiryService;
 import com.paylink.payment.domain.BillInquiryStore;
 import com.paylink.payment.domain.BillerInquiryPort;
 import com.paylink.payment.domain.PaymentAdmissionService;
+import com.paylink.payment.domain.PaymentStatusService;
 import com.paylink.payment.domain.PaymentStore;
 import com.paylink.wallet.api.AccountAccessPort;
 import com.paylink.wallet.api.IdempotencyPort;
@@ -77,5 +78,10 @@ class PaymentConfiguration {
         payments,
         json,
         clock.getIfAvailable(Clock::systemUTC));
+  }
+
+  @Bean
+  PaymentStatusService paymentStatusService(PaymentStore payments) {
+    return new PaymentStatusService(payments);
   }
 }

@@ -3,8 +3,11 @@ package com.paylink.payment.infrastructure;
 import com.paylink.payment.api.PaymentState;
 import com.paylink.payment.domain.PaymentStateMachine;
 import com.paylink.payment.domain.PaymentStore;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -140,6 +143,33 @@ class JdbcPaymentStore implements PaymentStore {
         to,
         failureReason,
         at);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public Optional<StoredPayment> findByReference(String reference) {
+    List<StoredPayment> rows =
+        jdbc.query(
+            """
+            SELECT id, reference, customer_account_id, initiated_by_account_id, status,
+                   bill_amount, fee_amount, total_amount, failure_code, failure_reason
+            FROM payments
+            WHERE reference = ?
+            """,
+            (rs, rowNum) ->
+                new StoredPayment(
+                    rs.getObject("id", UUID.class),
+                    rs.getString("reference"),
+                    rs.getObject("customer_account_id", UUID.class),
+                    rs.getObject("initiated_by_account_id", UUID.class),
+                    PaymentStateMachine.fromStored(rs.getString("status")),
+                    rs.getBigDecimal("bill_amount").setScale(2, RoundingMode.HALF_UP),
+                    rs.getBigDecimal("fee_amount").setScale(2, RoundingMode.HALF_UP),
+                    rs.getBigDecimal("total_amount").setScale(2, RoundingMode.HALF_UP),
+                    rs.getString("failure_code"),
+                    rs.getString("failure_reason")),
+            reference);
+    return rows.stream().findFirst();
   }
 
   private static void requireOne(int updated, UUID paymentId, String targetState) {

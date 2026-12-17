@@ -5,6 +5,9 @@ import com.paylink.payment.domain.PaymentAdmissionService.AdmissionOutcome;
 import com.paylink.payment.domain.PaymentAdmissionService.InvalidAdmissionException;
 import com.paylink.payment.domain.PaymentAdmissionService.QuoteNotFoundException;
 import com.paylink.payment.domain.PaymentAdmissionService.RequoteRequiredException;
+import com.paylink.payment.domain.PaymentStatusService;
+import com.paylink.payment.domain.PaymentStatusService.PaymentAccessDeniedException;
+import com.paylink.payment.domain.PaymentStatusService.PaymentNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.security.Principal;
 import java.util.Optional;
@@ -14,6 +17,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -23,9 +28,16 @@ import org.springframework.web.bind.annotation.RestController;
 class PaymentController {
 
   private final PaymentAdmissionService admissions;
+  private final PaymentStatusService statuses;
 
-  PaymentController(PaymentAdmissionService admissions) {
+  PaymentController(PaymentAdmissionService admissions, PaymentStatusService statuses) {
     this.admissions = admissions;
+    this.statuses = statuses;
+  }
+
+  @GetMapping("/api/v1/payments/{reference}")
+  PaymentStatusResponse status(@PathVariable String reference, HttpServletRequest http) {
+    return statuses.read(authenticatedAccountId(http), reference);
   }
 
   @PostMapping("/api/v1/payments")
@@ -53,6 +65,20 @@ class PaymentController {
     if (!request.isUserInRole("CUSTOMER")) {
       throw new PaymentAccessException(
           HttpStatus.FORBIDDEN, "FORBIDDEN", "Only customers can admit payments");
+    }
+    try {
+      return UUID.fromString(principal.getName());
+    } catch (IllegalArgumentException invalid) {
+      throw new PaymentAccessException(
+          HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Invalid account identity");
+    }
+  }
+
+  private static UUID authenticatedAccountId(HttpServletRequest request) {
+    Principal principal = request.getUserPrincipal();
+    if (principal == null || principal.getName() == null) {
+      throw new PaymentAccessException(
+          HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication is required");
     }
     try {
       return UUID.fromString(principal.getName());
@@ -102,6 +128,18 @@ class PaymentController {
   ResponseEntity<ErrorBody> requote(RequoteRequiredException exception) {
     return ResponseEntity.status(HttpStatus.CONFLICT)
         .body(new ErrorBody("REQUOTE_REQUIRED", exception.getMessage()));
+  }
+
+  @ExceptionHandler(PaymentNotFoundException.class)
+  ResponseEntity<ErrorBody> paymentNotFound(PaymentNotFoundException exception) {
+    return ResponseEntity.status(HttpStatus.NOT_FOUND)
+        .body(new ErrorBody("NOT_FOUND", exception.getMessage()));
+  }
+
+  @ExceptionHandler(PaymentAccessDeniedException.class)
+  ResponseEntity<ErrorBody> paymentAccessDenied(PaymentAccessDeniedException exception) {
+    return ResponseEntity.status(HttpStatus.FORBIDDEN)
+        .body(new ErrorBody("FORBIDDEN", exception.getMessage()));
   }
 
   record ErrorBody(String code, String message) {}
