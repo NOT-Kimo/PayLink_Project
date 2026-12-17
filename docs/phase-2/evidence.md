@@ -1201,3 +1201,33 @@ Implementation files:
 | 2026-12-17 | working tree (test-only) | `.\mvnw.cmd "-Dtest=SettlementReportTest" test -B` | Compilation failed: production classes and shared payment API symbols did not exist yet; no production code existed when the test was first written. |
 | 2026-12-17 | working tree (implementation) | `.\mvnw.cmd "-Dtest=SettlementReportTest" test -B` | 16 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
 | 2026-12-17 | working tree (implementation) | `.\mvnw.cmd verify -B` | 219 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
+
+## Z3 - Compose mock stack (Stage A)
+
+On 2026-12-17 the `feat/compose-mocks` branch, based on `aa7757e`, added the
+three mock billers to [docker-compose.yml](../../docker-compose.yml) with app and
+mock healthchecks and the provider URLs consumed by the integration adapters.
+RabbitMQ and the V12 outbox are not added yet.
+
+Validation:
+
+- `docker compose --env-file .env.example config --quiet` passed.
+- `docker compose --env-file .env.example up -d --build --wait --wait-timeout 300`
+  built the app and all three mock images and reported all five services healthy.
+- `http://localhost:8080/actuator/health` returned
+  `{"groups":["liveness","readiness"],"status":"UP"}`.
+- `http://localhost:8081/health`, `http://localhost:8082/health` and
+  `http://localhost:8083/health` each returned `{"status":"UP"}`.
+- From inside the app container, `curl` against `http://electroco:8080/health`,
+  `http://aquaco:8080/health` and `http://topupnet:8080/health` returned UP,
+  proving the internal service-name URLs.
+- `http://localhost:8080/v3/api-docs` returned OpenAPI `3.1.0`.
+- The stack was removed with `docker compose ... down --volumes --remove-orphans`.
+
+The app now receives the real adapter environment names:
+`PAYLINK_ELECTROCO_BASE_URL`, `PAYLINK_AQUACO_BASE_URL`,
+`PAYLINK_TOPUPNET_BASE_URL`, `PAYLINK_TOPUPNET_CALLBACK_URL` and
+`PAYLINK_BILLER_DEADLINE`. The smoke checks prove the stack wiring only; payment
+execution and the TopUpNet callback route are not on main yet, so no payment or
+receipt flow was exercised. Stage B (RabbitMQ, V12 outbox and the two consumers)
+remains blocked on the publisher and broker work.
