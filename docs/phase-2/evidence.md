@@ -1300,3 +1300,56 @@ now include migration 7. The focused run passed 30/30 (12 + 4 + 8 + 6). Full
 domain coverage check passed and Maven built `target/app.jar`. V7 is intended to
 merge before the rest of PR #33 (E1/E2/E3 admission remain on
 `feat/payment-lifecycle`).
+
+## K4 — V8 deferred foreign keys: test step
+
+On 2026-12-17, `feat/wallet-resolution` started from freshly fetched
+`origin/main` at `fcef10c4ead1222f361faab16fd13c18f02820dd` in the isolated
+`D:\coding\PayLink_Project_Resolution` worktree. GitHub's merged-main
+[CI run](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50071438286)
+had completed successfully. The only open PR was draft #33 at
+`85d1555c46dbd50024514a38092e48d4531511c3`; its payment-admission work was
+left outside this wallet slice. Existing worktrees and the original checkout's
+untracked `docs/planning/` material were preserved.
+
+The first baseline `verify` could not initialize Docker-backed tests (100
+reported tests, 21 initialization errors, no assertion failures or skips).
+After `docker desktop start`, the unchanged baseline classes passed
+`.\mvnw.cmd verify -B`: **225 tests, 0 failures, 0 errors, 0 skipped**,
+Spotless and the domain-coverage gate passed, and Maven built `target/app.jar`.
+Maven ran on Java 25.0.2 and compiled for Java 21.
+`docker compose config --quiet` also passed.
+
+[LedgerPaymentForeignKeyMigrationTest](../../src/test/java/com/paylink/wallet/LedgerPaymentForeignKeyMigrationTest.java)
+specifies the five deferred links supported by V2/V4 and the approved physical
+relationship inventory:
+
+- `ledger_accounts.biller_id` to `billers.id`;
+- `ledger_transactions.payment_id` to `payments.id`;
+- `wallet_holds.payment_id` to `payments.id`;
+- `idempotency_records.payment_id` to `payments.id`;
+- `idempotency_records.topup_id` to `wallet_topups.id`.
+
+The tests require validated `ON DELETE RESTRICT` foreign keys, rejection of
+orphan inserts and updates with PostgreSQL SQLSTATE `23503`, valid and null
+optional references, and preservation of referenced parents. Fresh startup and
+separate V1/V7 upgrade schemas must reach V8 without later migrations. The V7
+upgrade includes existing valid journal, hold and claim links, and a repeat
+migrate must apply nothing. The existing V7
+`payments.commission_transaction_id` foreign key must remain present exactly
+once. No production code or migration is included in this test step.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `fcef10c4ead1222f361faab16fd13c18f02820dd` plus local test edits (red, uncommitted) | `.\mvnw.cmd "-Dtest=LedgerPaymentForeignKeyMigrationTest" test -B` | Compiled; **16 run, 15 expected assertion failures, 0 errors, 0 skipped**. V8 and the five foreign keys are absent; orphan inserts/updates and deletion of referenced parents are currently accepted. The valid/null-reference control passed. Spotless passed. |
+
+An earlier targeted attempt had 14 assertion failures and one test-query error:
+PostgreSQL could not choose an operator for concatenating `text` with its internal
+`"char"` deletion-rule field. Adding `c.confdeltype::text` corrected only the
+metadata query before the recorded red rerun; no application fix was made.
+
+Next, after separate edit and red-commit approvals, add V8 and valid V7 payment
+parents to affected reserve fixtures, and update migration-version assertions.
+Capture/release, commission and ledger lookup then proceed in further red/green
+steps. K5/K6 and payment admission are outside this work. There is no production
+implementation to refactor at this red step.
