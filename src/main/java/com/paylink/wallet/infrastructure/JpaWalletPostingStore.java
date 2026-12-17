@@ -1,6 +1,7 @@
 package com.paylink.wallet.infrastructure;
 
 import com.paylink.wallet.api.CaptureResult;
+import com.paylink.wallet.api.ReleaseResult;
 import com.paylink.wallet.api.ReserveResult;
 import com.paylink.wallet.domain.WalletPostingStore;
 import jakarta.persistence.EntityManager;
@@ -25,6 +26,7 @@ class JpaWalletPostingStore implements WalletPostingStore {
   private static final String FEE_REVENUE = "FEE_REVENUE";
   private static final String HOLD = "HOLD";
   private static final String CAPTURE = "CAPTURE";
+  private static final String RELEASE = "RELEASE";
 
   private final EntityManager entities;
 
@@ -201,6 +203,139 @@ class JpaWalletPostingStore implements WalletPostingStore {
         .executeUpdate();
 
     return new CaptureOutcome(CaptureResult.captured(journalId, Optional.empty()), true);
+  }
+
+  @Override
+  @SuppressWarnings("unchecked")
+  @Transactional(propagation = Propagation.MANDATORY)
+  public ReleaseOutcome release(UUID paymentId) {
+    List<Object[]> located =
+        entities
+            .createNativeQuery(
+                "SELECT wallet_id FROM wallet_holds WHERE payment_id = :paymentId", Object[].class)
+            .setParameter("paymentId", paymentId)
+            .getResultList();
+    if (located.isEmpty()) {
+      return new ReleaseOutcome(ReleaseResult.conflict(), false);
+    }
+    UUID walletId = (UUID) located.get(0)[0];
+    if (!walletExistsForUpdate(walletId)) {
+      throw new IllegalStateException("Wallet disappeared before it could be locked: " + walletId);
+    }
+
+    List<Object[]> holds =
+        entities
+            .createNativeQuery(
+                """
+                SELECT amount, status, resolution_transaction_id
+                FROM wallet_holds
+                WHERE payment_id = :paymentId
+                FOR UPDATE
+                """,
+                Object[].class)
+            .setParameter("paymentId", paymentId)
+            .getResultList();
+    if (holds.isEmpty()) {
+      return new ReleaseOutcome(ReleaseResult.conflict(), false);
+    }
+    Object[] hold = holds.get(0);
+    BigDecimal heldAmount = (BigDecimal) hold[0];
+    String status = (String) hold[1];
+    UUID resolutionJournalId = (UUID) hold[2];
+
+    if ("RELEASED".equals(status)) {
+      if (resolutionJournalId != null
+          && releaseMatches(resolutionJournalId, walletId, heldAmount)) {
+        return new ReleaseOutcome(ReleaseResult.released(resolutionJournalId), false);
+      }
+      return new ReleaseOutcome(ReleaseResult.conflict(), false);
+    }
+    if (!"HELD".equals(status)) {
+      return new ReleaseOutcome(ReleaseResult.conflict(), false);
+    }
+
+    UUID journalId = UUID.randomUUID();
+    UUID heldAccountId = ledgerAccountId(walletId, WALLET_HELD);
+    UUID availableAccountId = ledgerAccountId(walletId, WALLET_AVAILABLE);
+
+    entities
+        .createNativeQuery(
+            """
+            INSERT INTO ledger_transactions (
+                id, payment_id, operation_key, operation_type, currency, description)
+            VALUES (:id, :paymentId, :operationKey, :operationType, 'EGP', 'Payment release')
+            """)
+        .setParameter("id", journalId)
+        .setParameter("paymentId", paymentId)
+        .setParameter("operationKey", paymentId + ":" + RELEASE)
+        .setParameter("operationType", RELEASE)
+        .executeUpdate();
+
+    insertEntry(journalId, heldAccountId, 1, "DEBIT", heldAmount);
+    insertEntry(journalId, availableAccountId, 2, "CREDIT", heldAmount);
+
+    entities
+        .createNativeQuery(
+            """
+            UPDATE wallet_holds
+            SET status = 'RELEASED',
+                resolution_transaction_id = :journalId,
+                resolved_at = CURRENT_TIMESTAMP
+            WHERE payment_id = :paymentId
+            """)
+        .setParameter("journalId", journalId)
+        .setParameter("paymentId", paymentId)
+        .executeUpdate();
+
+    return new ReleaseOutcome(ReleaseResult.released(journalId), true);
+  }
+
+  @SuppressWarnings("unchecked")
+  private boolean releaseMatches(UUID journalId, UUID walletId, BigDecimal heldAmount) {
+    List<Object[]> entries =
+        entities
+            .createNativeQuery(
+                """
+                SELECT e.entry_side, e.amount, la.account_kind, la.wallet_id
+                FROM ledger_entries e
+                JOIN ledger_accounts la ON la.id = e.ledger_account_id
+                WHERE e.transaction_id = :journalId
+                """,
+                Object[].class)
+            .setParameter("journalId", journalId)
+            .getResultList();
+    if (entries.size() != 2) {
+      return false;
+    }
+    boolean heldMatched = false;
+    boolean availableMatched = false;
+    for (Object[] entry : entries) {
+      String side = (String) entry[0];
+      BigDecimal amount = (BigDecimal) entry[1];
+      String kind = (String) entry[2];
+      UUID entryWalletId = (UUID) entry[3];
+      if (!walletId.equals(entryWalletId) || amount.compareTo(heldAmount) != 0) {
+        return false;
+      }
+      switch (kind) {
+        case WALLET_HELD -> {
+          if (!"DEBIT".equals(side) || heldMatched) {
+            return false;
+          }
+          heldMatched = true;
+        }
+        case WALLET_AVAILABLE -> {
+          if (!"CREDIT".equals(side) || availableMatched) {
+            return false;
+          }
+          availableMatched = true;
+        }
+        default -> {
+          return false;
+        }
+      }
+    }
+    return heldMatched && availableMatched;
   }
 
   @SuppressWarnings("unchecked")

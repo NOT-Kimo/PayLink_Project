@@ -5,6 +5,7 @@ import com.paylink.wallet.api.AuditContext;
 import com.paylink.wallet.api.AuditEvent;
 import com.paylink.wallet.api.AuditPort;
 import com.paylink.wallet.api.CaptureResult;
+import com.paylink.wallet.api.ReleaseResult;
 import com.paylink.wallet.api.ReserveResult;
 import com.paylink.wallet.api.WalletPort;
 import java.math.BigDecimal;
@@ -29,6 +30,7 @@ public class WalletPostingService implements WalletPort {
 
   private static final String HOLD_RESERVED = "HOLD_RESERVED";
   private static final String PAYMENT_CAPTURED = "PAYMENT_CAPTURED";
+  private static final String HOLD_RELEASED = "HOLD_RELEASED";
   private static final String PAYMENT = "PAYMENT";
 
   private final WalletPostingStore store;
@@ -84,6 +86,19 @@ public class WalletPostingService implements WalletPort {
       audit.append(
           captureEvent(
               paymentId, billerId, normalizedBill, normalizedFee, auditContext, outcome.result()));
+    }
+    return outcome.result();
+  }
+
+  @Override
+  public ReleaseResult release(UUID paymentId, AuditContext auditContext) {
+    Objects.requireNonNull(paymentId, "paymentId");
+    Objects.requireNonNull(auditContext, "audit");
+    requireCallerTransaction();
+
+    WalletPostingStore.ReleaseOutcome outcome = store.release(paymentId);
+    if (outcome.posted()) {
+      audit.append(releaseEvent(paymentId, auditContext, outcome.result()));
     }
     return outcome.result();
   }
@@ -159,6 +174,21 @@ public class WalletPostingService implements WalletPort {
         auditContext.reason(),
         auditContext.correlationId(),
         Map.of("amount", amount.toPlainString(), "walletId", walletId.toString()),
+        Instant.now());
+  }
+
+  private static AuditEvent releaseEvent(
+      UUID paymentId, AuditContext auditContext, ReleaseResult result) {
+    return new AuditEvent(
+        auditContext.actorType(),
+        auditContext.actorAccountId(),
+        HOLD_RELEASED,
+        PAYMENT,
+        paymentId,
+        result.journalId(),
+        auditContext.reason(),
+        auditContext.correlationId(),
+        Map.of(),
         Instant.now());
   }
 }

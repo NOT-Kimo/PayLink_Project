@@ -1,6 +1,7 @@
 package com.paylink.wallet.domain;
 
 import com.paylink.wallet.api.CaptureResult;
+import com.paylink.wallet.api.ReleaseResult;
 import com.paylink.wallet.api.ReserveResult;
 import java.math.BigDecimal;
 import java.util.UUID;
@@ -25,6 +26,14 @@ public interface WalletPostingStore {
    */
   CaptureOutcome capture(UUID paymentId, UUID billerId, BigDecimal billAmount, BigDecimal fee);
 
+  /**
+   * Locks the hold's wallet, then releases the held amount back to the wallet.
+   *
+   * <p>Callers must already hold the payment lock. An existing release whose journal still matches
+   * the hold's amount replays; any other resolution or a missing hold conflicts without posting.
+   */
+  ReleaseOutcome release(UUID paymentId);
+
   /** Whether the wallet exists; lets the service reject unknown wallets with a clear error. */
   boolean walletExists(UUID walletId);
 
@@ -33,4 +42,7 @@ public interface WalletPostingStore {
 
   /** The capture outcome plus whether this call created a new capture journal. */
   record CaptureOutcome(CaptureResult result, boolean posted) {}
+
+  /** The release outcome plus whether this call created a new release journal. */
+  record ReleaseOutcome(ReleaseResult result, boolean posted) {}
 }

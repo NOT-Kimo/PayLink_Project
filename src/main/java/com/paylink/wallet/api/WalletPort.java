@@ -34,4 +34,15 @@ public interface WalletPort {
       BigDecimal fee,
       Optional<AgentCommission> commission,
       AuditContext audit);
+
+  /**
+   * Releases a held payment: debits {@code WALLET_HELD} and credits {@code WALLET_AVAILABLE} for
+   * the held amount in one balanced {@code RELEASE} journal, marks the hold {@code RELEASED}, and
+   * writes one {@code HOLD_RELEASED} audit event carrying the caller's reason.
+   *
+   * <p>Identical retries return the original result; a hold that is not held, or a journal that no
+   * longer matches, returns {@link ReleaseResult.Status#CONFLICT} and posts nothing. Money writes
+   * join the caller's transaction.
+   */
+  ReleaseResult release(UUID paymentId, AuditContext audit);
 }

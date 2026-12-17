@@ -1472,3 +1472,35 @@ Next: after edit approval and a separate red-commit approval, add `ReleaseResult
 `WalletPort.release`, the store release outcome and the release posting/audit
 implementation, and make capture and release conflict on the other resolution.
 Positive commission posting and immutable ledger lookup remain separate steps.
+
+## K4 — release and conflict resolution: green step
+
+[ReleaseResult](../../src/main/java/com/paylink/wallet/api/ReleaseResult.java)
+adds the public result shape with `RELEASED`/`CONFLICT` statuses, an optional
+release journal ID, and `released(...)`/`conflict()` factories following the
+existing reserve and capture results. `WalletPort` now declares
+`release(UUID, AuditContext)`, and `WalletPostingStore` adds a `release` method
+and `ReleaseOutcome`. `WalletPostingService` requires the caller's transaction,
+asks the store to release, and writes one `HOLD_RELEASED` audit event only when
+a new release journal was posted, carrying the caller's actor, reason,
+correlation ID and the release journal ID.
+
+`JpaWalletPostingStore.release` finds the hold's wallet, locks the wallet then
+the hold, and conflicts without posting when the hold is missing or already
+resolved. A `HELD` hold gets one balanced `RELEASE` journal keyed
+`{paymentId}:RELEASE` that debits `WALLET_HELD` and credits `WALLET_AVAILABLE`
+for the held amount; the hold becomes `RELEASED` with the release journal as
+`resolution_transaction_id`. A `RELEASED` replay verifies that the existing
+journal still has exactly the two expected wallet entries for the held amount
+and returns the same result without posting; a mismatched journal conflicts.
+Capture already rejected any hold not in `HELD` (including `RELEASED`), so a
+capture after release conflicts and posts nothing.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `4a88761` plus local green edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletReleasePortIntegrationTest" test -B` | **7 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed. |
+| 2026-12-17 | `4a88761` plus local green edits (uncommitted) | `.\mvnw.cmd verify -B` | **255 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed, domain coverage checks met, and `target/app.jar` was built. Surefire logged shutdown connection warnings after the tests and still exited with BUILD SUCCESS. |
+
+Next: positive agent commission posting, then immutable ledger-by-payment lookup
+as separate red/green steps. K5/K6 and payment admission remain outside this
+work.
