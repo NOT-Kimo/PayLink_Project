@@ -1,0 +1,26 @@
+# Deploy-only Compose override: pin the deployable images by commit SHA.
+#
+# Used by the `deploy` job in .github/workflows/ci.yml (and by the rollback
+# drill in docs/deployment/local-runbook.md):
+#
+#   docker compose --project-name paylink-local \
+#     --env-file <host-env> --env-file .release.env \
+#     -f docker-compose.yml -f docker-compose.deploy.yml \
+#     up -d --no-build --wait
+#
+# PAYLINK_IMAGE_TAG must be the exact commit SHA whose images were built and
+# smoke-tested by the hosted `build` job. Local development keeps using
+# docker-compose.yml alone (Compose's project-prefixed image names).
+
+services:
+  app:
+    image: paylink-app:${PAYLINK_IMAGE_TAG:-local}
+
+  electroco:
+    image: paylink-electroco:${PAYLINK_IMAGE_TAG:-local}
+
+  aquaco:
+    image: paylink-aquaco:${PAYLINK_IMAGE_TAG:-local}
+
+  topupnet:
+    image: paylink-topupnet:${PAYLINK_IMAGE_TAG:-local}
