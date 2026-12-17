@@ -886,9 +886,8 @@ transition and wallet hold require the Payments integration.
 
 ## Z2 - Notification delivery (FR-22, FR-23, HC5 domain behaviour)
 
-On 2026-12-14 the branch head after merging current `main` passed
-`.\mvnw.cmd clean verify -B` with **127 tests** and no failures, errors or skips.
-The notification tests cover:
+On 2026-12-17 `main` at `38133c6` passed `.\mvnw.cmd clean verify -B` with
+**203 tests** and no failures, errors or skips. The notification tests cover:
 
 | Area | Evidence |
 |---|---|
@@ -908,7 +907,7 @@ has no V9, so the schema is activated only by the temporary
 `paylink.notifications.persistence-enabled` switch in tests and local checks.
 Default startup verifies that V10 is not applied and that the store, scheduler
 and Support read port beans are absent. The V1-to-V10 test applies exactly V2,
-V3, V4 and V10 in a separate schema and proves a repeat migrate changes nothing.
+V3, V4, V5, V6 and V10 in a separate schema and proves a repeat migrate changes nothing.
 
 HC5's domain and persistence behaviour is proven: an outage produces
 `RETRY_PENDING`, recovery produces `SENT`, exhaustion produces `UNDELIVERED`, and
