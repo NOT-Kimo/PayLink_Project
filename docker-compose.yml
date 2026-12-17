@@ -28,6 +28,8 @@ services:
         condition: service_healthy
       topupnet:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "curl --fail --silent --show-error http://127.0.0.1:$${SERVER_PORT}/actuator/health >/dev/null || exit 1"]
       interval: 10s
@@ -62,6 +64,11 @@ services:
       PAYLINK_AQUACO_BASE_URL: ${PAYLINK_AQUACO_BASE_URL:-http://aquaco:8080}
       PAYLINK_TOPUPNET_BASE_URL: ${PAYLINK_TOPUPNET_BASE_URL:-http://topupnet:8080}
       PAYLINK_TOPUPNET_CALLBACK_URL: ${PAYLINK_TOPUPNET_CALLBACK_URL:-http://app:${SERVER_PORT:-8080}/api/v1/callbacks/topupnet}
+      PAYLINK_RABBITMQ_HOST: ${PAYLINK_RABBITMQ_HOST:-rabbitmq}
+      PAYLINK_RABBITMQ_PORT: ${PAYLINK_RABBITMQ_PORT:-5672}
+      PAYLINK_RABBITMQ_USERNAME: ${RABBITMQ_USER:-paylink}
+      PAYLINK_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-paylink}
+      PAYLINK_RABBITMQ_VIRTUAL_HOST: ${PAYLINK_RABBITMQ_VIRTUAL_HOST:-/}
 
   electroco:
     build: ./mock-billers/electroco
@@ -96,5 +103,23 @@ services:
       retries: 5
       start_period: 20s
 
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-paylink}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-paylink}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
 volumes:
   pgdata:
+  rabbitmq-data:

@@ -59,6 +59,12 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- Messaging (Stage B broker; producer/consumers land with V12) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-amqp</artifactId>
+        </dependency>
+
         <!-- Actuator (health endpoint) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

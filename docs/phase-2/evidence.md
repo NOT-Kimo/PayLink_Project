@@ -1231,3 +1231,44 @@ The app now receives the real adapter environment names:
 execution and the TopUpNet callback route are not on main yet, so no payment or
 receipt flow was exercised. Stage B (RabbitMQ, V12 outbox and the two consumers)
 remains blocked on the publisher and broker work.
+
+## Z3 - Broker service in the Compose stack (Stage B prep)
+
+On 2026-12-17 the stacked `feat/compose-broker` branch (based on
+`feat/compose-mocks` `72700ac`, so its PR opens only after that branch merges)
+adds the Stage B broker infrastructure from the Z3 ticket without any event
+producer or consumer behavior:
+
+- `docker-compose.yml` gains a `rabbitmq` service
+  (`rabbitmq:4-management-alpine`, AMQP 5672 and management 15672 on
+  configurable host ports, `rabbitmq-data` volume, `rabbitmq-diagnostics -q
+  ping` healthcheck). The app now also waits for `rabbitmq: service_healthy`
+  and receives `PAYLINK_RABBITMQ_HOST/PORT/USERNAME/PASSWORD/VIRTUAL_HOST`.
+- `pom.xml` gains `spring-boot-starter-amqp`; `application.yml` gains the
+  matching `spring.rabbitmq` block (host default `rabbitmq` for Compose).
+  No `@RabbitListener`, publisher, exchange or queue declaration exists yet:
+  the connection factory is lazy, so tests still start without a broker.
+- `.env.example` documents the local-demo broker defaults
+  (`RABBITMQ_USER=paylink`, `RABBITMQ_PASSWORD=changeme`); no real secret.
+
+Validation:
+
+- `docker compose --env-file .env.example config --quiet` passed.
+- `.\mvnw.cmd verify -B` passed 219 tests, 0 failures/errors/skipped, with the
+  AMQP starter on the classpath and no broker reachable from the test JVM.
+- `docker compose --env-file .env.example up -d --build --wait --wait-timeout 600`
+  reported all six services healthy (db, app, three mocks, rabbitmq).
+- `rabbitmq-diagnostics -q ping` inside the broker printed "Ping succeeded";
+  the management healthcheck returned `{"status":"ok"}` both from the host
+  (`paylink:changeme` from `.env.example`) and from inside the app container
+  against `http://rabbitmq:15672/...`, proving service-name reachability.
+- `/actuator/health` returned UP. The smoke stack was removed with
+  `down --volumes --remove-orphans` (smoke cleanup only; normal runs keep the
+  `rabbitmq-data` volume).
+
+Still blocked, unchanged: ElSayed's V12 outbox publisher is the producer these
+consumers will bind to (`paylink.events` exchange, `payment.outcome.v1` and
+`settlement.file-ready.v1` routing keys per `docs/phase-2/contracts.md`), and
+the in-app Stage A listeners stay enabled until the broker bindings pass.
+This branch also predates the Z4 coverage/OpenAPI gates, so it must be
+rebased onto `main` after both prerequisite PRs merge and revalidated there.
