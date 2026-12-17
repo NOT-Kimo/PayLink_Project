@@ -1898,6 +1898,21 @@ no outcome event yet) and the broker switch of the same handler (V12 outbox).
 Push-device destinations still have no `AccountContact` push-token field, so
 push remains fixture-only in the real-port test.
 
+## Z4 - CI Compose wait timeout raised to 300s
+
+On 2026-12-18 the `chore/ci-wait-timeout` branch, based on `9f8c8eb`, raises
+the hosted `build` job's Compose smoke `--wait-timeout` from 120s to 300s.
+Since PR #44 the stack has six first-boot services (db, app, three mock
+billers, RabbitMQ); 120s was sized for the old two-service Phase 1 stack and
+risks a flaky hosted timeout even though the same stack is locally healthy in
+~30s. The `deploy` job already used 300s. No other workflow behavior changes:
+triggers, the required `build` check name, coverage/OpenAPI gates, and the
+main-push-only packaging/deploy conditions are untouched.
+
+Validation: `ci.yml` re-parsed as YAML in a throwaway container with the Z5
+structural assertions still passing (jobs, needs, conditions, runner labels,
+concurrency); `docker compose --env-file .env.example config --quiet`
+passed. No Java/build inputs changed, so no Maven run was needed.
 ## Z6 - Demo CLI first half, README, and deployment comparison
 
 On 2026-12-17 the `feat/demo-cli` branch, based on `e9c6c50` (PR #45), starts
