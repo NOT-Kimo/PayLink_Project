@@ -886,9 +886,8 @@ transition and wallet hold require the Payments integration.
 
 ## Z2 - Notification delivery (FR-22, FR-23, HC5 domain behaviour)
 
-On 2026-12-14 the branch head after merging current `main` passed
-`.\mvnw.cmd clean verify -B` with **127 tests** and no failures, errors or skips.
-The notification tests cover:
+On 2026-12-17 `main` at `38133c6` passed `.\mvnw.cmd clean verify -B` with
+**203 tests** and no failures, errors or skips. The notification tests cover:
 
 | Area | Evidence |
 |---|---|
@@ -908,7 +907,7 @@ has no V9, so the schema is activated only by the temporary
 `paylink.notifications.persistence-enabled` switch in tests and local checks.
 Default startup verifies that V10 is not applied and that the store, scheduler
 and Support read port beans are absent. The V1-to-V10 test applies exactly V2,
-V3, V4 and V10 in a separate schema and proves a repeat migrate changes nothing.
+V3, V4, V5, V6 and V10 in a separate schema and proves a repeat migrate changes nothing.
 
 HC5's domain and persistence behaviour is proven: an outage produces
 `RETRY_PENDING`, recovery produces `SENT`, exhaustion produces `UNDELIVERED`, and
@@ -1202,6 +1201,56 @@ Implementation files:
 | 2026-12-17 | working tree (implementation) | `.\mvnw.cmd "-Dtest=SettlementReportTest" test -B` | 16 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
 | 2026-12-17 | working tree (implementation) | `.\mvnw.cmd verify -B` | 219 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
 
+## Z4 - Build, coverage and API checks (hosted build gate)
+
+On 2026-12-17 the `chore/phase2-build-checks` branch, based on `aa7757e`, turns
+the Phase 1 CI job into the Phase 2 hosted build gate from the plan (p. 13):
+
+- `pom.xml` JaCoCo gains a `check-domain-coverage` execution bound to `verify`.
+  It analyzes only `**/domain/**` classes (101 of 247 bundle classes) and fails
+  the build when aggregate domain LINE coverage is at or below the configured
+  0.70 minimum. The restriction was proven empirically before setting 0.70: at a
+  temporary 0.90 minimum the check still passed ("Analyzed bundle 'paylink' with
+  101 classes", BUILD SUCCESS), which the whole-bundle ratio of 89.21% would not.
+- `.github/workflows/ci.yml` keeps the existing triggers (push any branch/tag,
+  PR to `main`) and `./mvnw verify -B` with no skip flags, and adds:
+  - a "Print and assert domain coverage" step that sums LINE counters over the
+    `jacoco.xml` domain packages, prints covered/total/ratio, and fails when no
+    domain lines are measured or the ratio is not strictly above 70%;
+  - a Surefire test-results artifact upload (`target/surefire-reports/`) with
+    `if: always()`, next to the existing JaCoCo report upload;
+  - an OpenAPI business-operation counter in the existing health/OpenAPI smoke
+    step: distinct method+path pairs from `/v3/api-docs`, `/actuator` excluded,
+    asserted at 20 or more and printed in full.
+
+Measured on `aa7757e` before the gate was added (`.\mvnw.cmd verify -B`, 219
+passed, 0 failures/errors/skipped):
+
+| Domain package | Covered / total lines | Ratio |
+|---|---|---|
+| `com.paylink.biller.domain` | 781 / 853 | 91.6% |
+| `com.paylink.fraud.domain` | 333 / 342 | 97.4% |
+| `com.paylink.wallet.domain` | 1140 / 1197 | 95.2% |
+| `com.paylink.fee.domain` | 801 / 856 | 93.6% |
+| `com.paylink.notification.domain` | 536 / 544 | 98.5% |
+| `com.paylink.reconciliation.domain` | 900 / 1041 | 86.5% |
+| **All domain packages** | **4491 / 4833** | **92.92%** |
+
+There is no `com.paylink.payment.domain` package on `main` yet (V7/payment flow
+is on ElSayed's branch), so the aggregate covers the six existing packages.
+
+Local Compose smoke on this branch (`docker compose --env-file .env.example up
+-d --build --wait`, then removed with `down --volumes --remove-orphans`):
+`/actuator/health` returned UP for app+db, `/v3/api-docs` returned OpenAPI
+3.1.0, and the new counter found **21 business operations** (the reconciliation
+report route is absent while `paylink.reconciliation.persistence-enabled` is
+false, so it is not counted). The counter and coverage scripts were also run
+directly against the downloaded `openapi.json` and `jacoco.xml` (21 >= 20;
+92.92% > 70%), and `ci.yml` was parsed as YAML in a throwaway container with
+both embedded Python blocks compile-checked. The hosted run on this branch is
+still pending push/PR; mock-image smoke in CI waits for the `feat/compose-mocks`
+merge (Z3 Stage A), after which the mock health checks from that branch can be
+asserted here.
 ## Z3 - Compose mock stack (Stage A)
 
 On 2026-12-17 the `feat/compose-mocks` branch, based on `aa7757e`, added the
@@ -1272,3 +1321,475 @@ consumers will bind to (`paylink.events` exchange, `payment.outcome.v1` and
 the in-app Stage A listeners stay enabled until the broker bindings pass.
 This branch also predates the Z4 coverage/OpenAPI gates, so it must be
 rebased onto `main` after both prerequisite PRs merge and revalidated there.
+## E3 - V7 payments migration (payments schema prerequisite)
+
+On 2026-12-17, the V7 schema from PR #33 was extracted onto a small branch from
+latest `main` (`b6d4c10`) so V8/V9/V10/V11 work is no longer blocked on the full
+payment admission endpoint. The red commit `53f15be` added
+`PaymentMigrationTest`; focused `.\mvnw.cmd "-Dtest=PaymentMigrationTest" test -B`
+compiled and ran 6 tests: 2 failed and 4 errors, 0 skipped. The fresh database was
+still at V6, the V6->V7 upgrade returned no V7 migration, and inserts failed
+because `bill_inquiries`, `payments` and `payment_status_history` did not exist.
+
+The green step added `src/main/resources/db/migration/V7__payments.sql` with the
+three Payment Processing tables, amount/status/commission/history checks, indexes
+and the append-only history trigger. Existing migration expectations in
+`FeeAdminApiTest`, `LimitPolicyMigrationTest` and `NotificationStoreIntegrationTest`
+now include migration 7. The focused run passed 30/30 (12 + 4 + 8 + 6). Full
+`.\mvnw.cmd verify -B` passed 225/225 with 0 failures, 0 errors, 0 skipped; the
+domain coverage check passed and Maven built `target/app.jar`. V7 is intended to
+merge before the rest of PR #33 (E1/E2/E3 admission remain on
+`feat/payment-lifecycle`).
+
+## K4 — V8 deferred foreign keys: test step
+
+On 2026-12-17, `feat/wallet-resolution` started from freshly fetched
+`origin/main` at `fcef10c4ead1222f361faab16fd13c18f02820dd` in the isolated
+`D:\coding\PayLink_Project_Resolution` worktree. GitHub's merged-main
+[CI run](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50071438286)
+had completed successfully. The only open PR was draft #33 at
+`85d1555c46dbd50024514a38092e48d4531511c3`; its payment-admission work was
+left outside this wallet slice. Existing worktrees and the original checkout's
+untracked `docs/planning/` material were preserved.
+
+The first baseline `verify` could not initialize Docker-backed tests (100
+reported tests, 21 initialization errors, no assertion failures or skips).
+After `docker desktop start`, the unchanged baseline classes passed
+`.\mvnw.cmd verify -B`: **225 tests, 0 failures, 0 errors, 0 skipped**,
+Spotless and the domain-coverage gate passed, and Maven built `target/app.jar`.
+Maven ran on Java 25.0.2 and compiled for Java 21.
+`docker compose config --quiet` also passed.
+
+[LedgerPaymentForeignKeyMigrationTest](../../src/test/java/com/paylink/wallet/LedgerPaymentForeignKeyMigrationTest.java)
+specifies the five deferred links supported by V2/V4 and the approved physical
+relationship inventory:
+
+- `ledger_accounts.biller_id` to `billers.id`;
+- `ledger_transactions.payment_id` to `payments.id`;
+- `wallet_holds.payment_id` to `payments.id`;
+- `idempotency_records.payment_id` to `payments.id`;
+- `idempotency_records.topup_id` to `wallet_topups.id`.
+
+The tests require validated `ON DELETE RESTRICT` foreign keys, rejection of
+orphan inserts and updates with PostgreSQL SQLSTATE `23503`, valid and null
+optional references, and preservation of referenced parents. Fresh startup and
+separate V1/V7 upgrade schemas must reach V8 without later migrations. The V7
+upgrade includes existing valid journal, hold and claim links, and a repeat
+migrate must apply nothing. The existing V7
+`payments.commission_transaction_id` foreign key must remain present exactly
+once. No production code or migration is included in this test step.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `fcef10c4ead1222f361faab16fd13c18f02820dd` plus local test edits (red, uncommitted) | `.\mvnw.cmd "-Dtest=LedgerPaymentForeignKeyMigrationTest" test -B` | Compiled; **16 run, 15 expected assertion failures, 0 errors, 0 skipped**. V8 and the five foreign keys are absent; orphan inserts/updates and deletion of referenced parents are currently accepted. The valid/null-reference control passed. Spotless passed. |
+
+An earlier targeted attempt had 14 assertion failures and one test-query error:
+PostgreSQL could not choose an operator for concatenating `text` with its internal
+`"char"` deletion-rule field. Adding `c.confdeltype::text` corrected only the
+metadata query before the recorded red rerun; no application fix was made.
+
+Next, after separate edit and red-commit approvals, add V8 and valid V7 payment
+parents to affected reserve fixtures, and update migration-version assertions.
+Capture/release, commission and ledger lookup then proceed in further red/green
+steps. K5/K6 and payment admission are outside this work. There is no production
+implementation to refactor at this red step.
+
+The red step was committed as `b7a78fe` after edit and commit approval.
+
+## K4 — V8 deferred foreign keys: green step
+
+[V8__ledger_payment_foreign_keys.sql](../../src/main/resources/db/migration/V8__ledger_payment_foreign_keys.sql)
+adds the five deferred validated foreign keys with `ON DELETE RESTRICT`:
+`ledger_accounts.biller_id` to `billers.id`,
+`ledger_transactions.payment_id` to `payments.id`,
+`wallet_holds.payment_id` to `payments.id`,
+`idempotency_records.payment_id` to `payments.id`, and
+`idempotency_records.topup_id` to `wallet_topups.id`. V7's commission journal
+link was already present and was not duplicated. No column, constraint or
+migration was weakened.
+
+Existing migration expectations now include V8 in `FeeAdminApiTest`,
+`LimitPolicyMigrationTest`, `NotificationStoreIntegrationTest` and
+`PaymentMigrationTest`. The rename of `PaymentMigrationTest`'s fresh-database
+method changed its execution order under JUnit's default ordering, so the
+existing "empty payment tables" assertion ran after inserting tests. That class
+now uses `@TestMethodOrder(OrderAnnotation.class)` with `@Order(1)` on the
+fresh-database check; the empty-table assertions were kept unchanged.
+`WalletReservePortIntegrationTest` now inserts a real V7 payment for each hold
+scenario instead of using random payment UUIDs, so V8 validates real parents.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `b7a78fe` plus local green edits (uncommitted) | `.\mvnw.cmd "-Dtest=LedgerPaymentForeignKeyMigrationTest,WalletReservePortIntegrationTest,PaymentMigrationTest,FeeAdminApiTest,LimitPolicyMigrationTest,NotificationStoreIntegrationTest" test -B` | First run: 53/54 passed; `PaymentMigrationTest` ordering issue fixed. Focused `PaymentMigrationTest` rerun: 6/6 passed. |
+| 2026-12-17 | `b7a78fe` plus local green edits (uncommitted) | `.\mvnw.cmd verify -B` | **241 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed, domain coverage checks met, and `target/app.jar` was built. |
+
+Next: capture/release resolution, then positive commission posting and immutable
+ledger-by-payment lookup as separate red/green steps. K5/K6 and payment
+admission remain outside this work.
+
+## K4 — capture without commission: test step
+
+[WalletCapturePortIntegrationTest](../../src/test/java/com/paylink/wallet/WalletCapturePortIntegrationTest.java)
+specifies capture with no agent commission. A confirmed payment must consume
+the held funds, debit `WALLET_HELD` and credit system `BILLER_PAYABLE` for the
+biller plus `FEE_REVENUE` for the fee in one balanced `CAPTURE` journal, mark
+the hold `CAPTURED`, and write one `PAYMENT_CAPTURED` audit event. The tests
+also cover identical replay, conflicts on the held total and on a different
+split after capture, caller-transaction enforcement, rollback with the caller,
+and rejection of invalid amounts. No commission journal is expected in this
+slice.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `24ed49a` plus local test edits (red, uncommitted) | `.\mvnw.cmd "-Dtest=WalletCapturePortIntegrationTest" test -B` | Expected compilation failure: `CaptureResult` is absent from `com.paylink.wallet.api` and `WalletPort` has no `capture(...)` method. Spotless passed. No production code changed. |
+
+Next: after edit approval and a separate red-commit approval, add the public
+result shape and capture implementation for this no-commission slice. Release,
+positive commission posting and ledger lookup remain separate steps.
+
+## K4 — capture without commission: green step
+
+[AgentCommission](../../src/main/java/com/paylink/wallet/api/AgentCommission.java)
+and [CaptureResult](../../src/main/java/com/paylink/wallet/api/CaptureResult.java)
+add the public API shapes; `WalletPort.capture(...)` now matches the K4 contract.
+`WalletPostingService` validates positive bill and non-negative fee amounts,
+requires the caller's transaction, rejects a non-empty commission explicitly in
+this slice, and writes one `PAYMENT_CAPTURED` audit event only when a new
+capture journal is created. `JpaWalletPostingStore` locks the hold's wallet
+before the hold, consumes a `HELD` hold whose total matches bill plus fee,
+creates system `BILLER_PAYABLE` and optional `FEE_REVENUE` accounts on demand,
+posts one balanced `CAPTURE` journal, marks the hold `CAPTURED` with the
+resolution journal, and verifies the journal lines for identical replays.
+Conflicts post nothing and leave the hold unchanged.
+
+The red test's three-decimal fee assertion was corrected to call
+`WalletPort.capture` with the raw `BigDecimal("2.501")`; the previous version
+went through the test helper's `setScale(2)` and could not exercise service
+validation. No assertion was removed.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `45a044d` plus local green edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletCapturePortIntegrationTest" test -B` | **7 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed. |
+| 2026-12-17 | `45a044d` plus local green edits (uncommitted) | `.\mvnw.cmd verify -B` | **248 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed, domain coverage checks met, and `target/app.jar` was built. |
+
+Next: release and conflict resolution red tests, then positive commission
+posting and immutable ledger-by-payment lookup as separate steps. K5/K6 and
+payment admission remain outside this work.
+
+## K4 — capture without commission: warning cleanup
+
+`JpaWalletPostingStore.capture` and its `captureMatches` helper now carry
+`@SuppressWarnings("unchecked")` for JPA's raw `getResultList()` result, matching
+the existing `reserve` method. No SQL, lock, posting or validation behavior
+changed; the IDE's unchecked-conversion warning for `List<Object[]>` is
+suppressed at the two methods that read native `Object[]` rows.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `44db1c8` plus local warning cleanup (uncommitted) | `.\mvnw.cmd verify -B` | **248 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed, domain coverage checks met, and `target/app.jar` was built. |
+
+## K4 — release and conflict resolution: test step
+
+[WalletReleasePortIntegrationTest](../../src/test/java/com/paylink/wallet/WalletReleasePortIntegrationTest.java)
+specifies release with no new production code. Releasing a held payment must
+debit `WALLET_HELD` and credit `WALLET_AVAILABLE` in one balanced `RELEASE`
+journal keyed `{paymentId}:RELEASE`, mark the hold `RELEASED` with the release
+journal as `resolution_transaction_id`, and write one `HOLD_RELEASED` audit
+event carrying the caller's actor, reason and release journal ID. The tests
+also cover identical replay without new journals or audit, a capture after
+release conflicting without posting, a release after capture conflicting and
+leaving the capture intact, caller-transaction enforcement, rollback with the
+caller, and release with no hold conflicting without posting. The proposed
+public shape is `ReleaseResult` with `RELEASED`/`CONFLICT` statuses, an optional
+journal ID, and `released(...)`/`conflict()` factories following
+`ReserveResult` and `CaptureResult`.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `d0d68e9` plus local test edits (red, uncommitted) | `.\mvnw.cmd "-Dtest=WalletReleasePortIntegrationTest" test -B` | Expected test-compilation failure: 15 errors, all from the missing `ReleaseResult` type and `WalletPort.release(...)` method. Spotless passed after `spotless:apply`. No production code changed. |
+
+Next: after edit approval and a separate red-commit approval, add `ReleaseResult`,
+`WalletPort.release`, the store release outcome and the release posting/audit
+implementation, and make capture and release conflict on the other resolution.
+Positive commission posting and immutable ledger lookup remain separate steps.
+
+## K4 — release and conflict resolution: green step
+
+[ReleaseResult](../../src/main/java/com/paylink/wallet/api/ReleaseResult.java)
+adds the public result shape with `RELEASED`/`CONFLICT` statuses, an optional
+release journal ID, and `released(...)`/`conflict()` factories following the
+existing reserve and capture results. `WalletPort` now declares
+`release(UUID, AuditContext)`, and `WalletPostingStore` adds a `release` method
+and `ReleaseOutcome`. `WalletPostingService` requires the caller's transaction,
+asks the store to release, and writes one `HOLD_RELEASED` audit event only when
+a new release journal was posted, carrying the caller's actor, reason,
+correlation ID and the release journal ID.
+
+`JpaWalletPostingStore.release` finds the hold's wallet, locks the wallet then
+the hold, and conflicts without posting when the hold is missing or already
+resolved. A `HELD` hold gets one balanced `RELEASE` journal keyed
+`{paymentId}:RELEASE` that debits `WALLET_HELD` and credits `WALLET_AVAILABLE`
+for the held amount; the hold becomes `RELEASED` with the release journal as
+`resolution_transaction_id`. A `RELEASED` replay verifies that the existing
+journal still has exactly the two expected wallet entries for the held amount
+and returns the same result without posting; a mismatched journal conflicts.
+Capture already rejected any hold not in `HELD` (including `RELEASED`), so a
+capture after release conflicts and posts nothing.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `4a88761` plus local green edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletReleasePortIntegrationTest" test -B` | **7 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed. |
+| 2026-12-17 | `4a88761` plus local green edits (uncommitted) | `.\mvnw.cmd verify -B` | **255 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed, domain coverage checks met, and `target/app.jar` was built. Surefire logged shutdown connection warnings after the tests and still exited with BUILD SUCCESS. |
+
+Next: positive agent commission posting, then immutable ledger-by-payment lookup
+as separate red/green steps. K5/K6 and payment admission remain outside this
+work.
+
+## K4 — positive agent commission posting: test step
+
+[WalletCommissionPortIntegrationTest](../../src/test/java/com/paylink/wallet/WalletCommissionPortIntegrationTest.java)
+specifies positive agent commission posting without changing production code.
+A positive commission must post a separate balanced `COMMISSION` journal keyed
+`{paymentId}:COMMISSION` that debits system `COMMISSION_EXPENSE` and credits the
+agent wallet's `WALLET_AVAILABLE`, return that journal ID from `capture`, and
+write one `COMMISSION_POSTED` audit event with the caller's actor, reason and
+commission journal ID. The tests also cover identical replay returning the same
+capture and commission journals, zero or absent commission posting no commission
+journal, mismatched commission replays, capture conflict with commission, and
+rollback of the commission journal, audit and agent credit with the caller. No
+production code changed.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `3347ba3` plus local test edits (red, uncommitted) | `.\mvnw.cmd "-Dtest=WalletCommissionPortIntegrationTest" test -B` | Expected RED: **10 tests run, 2 failures, 7 errors, 1 passed, 0 skipped**. Nine commission cases failed with `UnsupportedOperationException: Agent commission posting is not implemented in this step`; the absent-commission test already passes. Spotless passed after `spotless:apply`. |
+
+Next: after edit approval and a separate red-commit approval, validate and post
+the positive commission journal, audit and replay/conflict handling. Immutable
+ledger-by-payment lookup remains a separate step.
+
+## K4 — positive agent commission posting: green step
+
+`WalletPostingService.capture` now validates the optional commission amount as a
+non-negative scale-2 decimal; negative values and values with more than two
+decimals raise `IllegalArgumentException`. Zero or absent commission remains
+commissionless.
+
+When a positive commission is present, `JpaWalletPostingStore.capture` resolves
+the agent's wallet and `WALLET_AVAILABLE` ledger account, ensures the debit-normal
+system `COMMISSION_EXPENSE` account, and posts a second balanced `COMMISSION`
+journal keyed `{paymentId}:COMMISSION` with one `DEBIT` to `COMMISSION_EXPENSE`
+and one `CREDIT` to the agent wallet's `WALLET_AVAILABLE`. `CaptureResult` returns
+that journal ID. The service records one `COMMISSION_POSTED` audit event for the
+payment with the caller's actor, reason and correlation ID, the commission
+journal ID, and the agent account and amount metadata.
+
+Captured replays verify both the existing capture journal and the commission
+journal entries. Identical requests return the same capture and commission
+journal IDs without new postings; a different agent or amount, a commission on a
+commissionless capture, or a commissionless request after a commission capture
+returns `CONFLICT` and posts nothing. The commission journal, agent credit and
+audit roll back with a failed caller transaction.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `333025f` plus local green edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletCommissionPortIntegrationTest,WalletCapturePortIntegrationTest,WalletReleasePortIntegrationTest" test -B` | **24 tests, 0 failures, 0 errors, 0 skipped** (commission 10/10). Spotless passed after `spotless:apply`. |
+| 2026-12-17 | `333025f` plus local green edits (uncommitted) | `.\mvnw.cmd verify -B` | **265 tests, 0 failures, 0 errors, 0 skipped**. Spotless and domain coverage checks passed, and `target/app.jar` was built. |
+
+Next: immutable ledger-by-payment lookup, as a separate red/green step. K5/K6
+and payment admission remain outside this work.
+
+## K4 - immutable ledger-by-payment lookup: test step
+
+[WalletLedgerLookupPortIntegrationTest](../../src/test/java/com/paylink/wallet/WalletLedgerLookupPortIntegrationTest.java)
+specifies the read-only ledger lookup for Support without changing production
+code. `WalletPort.ledgerByPayment(UUID)` must return an immutable list of
+immutable `JournalSummary` values carrying journal ID, operation type and
+posting time, in posting order: `HOLD`, `CAPTURE`, `COMMISSION` for a captured
+payment with commission and `HOLD`, `RELEASE` for a released payment. The tests
+also cover isolation from another payment's journals and top-up funding, empty
+results for a payment with no journals and an unknown ID, rejection of a null
+payment ID, snapshot stability across later postings, and no new journals or
+audit rows from lookups.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `49d2d86` plus local test edits (red, uncommitted) | `.\mvnw.cmd "-Dtest=WalletLedgerLookupPortIntegrationTest" test -B` | Expected RED: test compilation failed with **19 errors**, all from the missing `com.paylink.wallet.api.JournalSummary` type and `WalletPort.ledgerByPayment(UUID)` method; 0 tests ran. Spotless passed after `spotless:apply`. |
+
+Next: after edit approval and a separate red-commit approval, implement the
+read-only ledger-by-payment lookup. K5/K6 and payment admission remain outside
+this work.
+
+## K4 - immutable ledger-by-payment lookup: green step
+
+[JournalSummary](../../src/main/java/com/paylink/wallet/api/JournalSummary.java)
+adds the immutable public summary (journal ID, operation type, posting time),
+and `WalletPort.ledgerByPayment(UUID)` now declares the Support lookup.
+`WalletPostingService` rejects a null payment ID and delegates to
+`WalletPostingStore.ledgerByPayment`.
+
+`JpaWalletPostingStore.ledgerByPayment` runs a read-only native query over
+`ledger_transactions` filtered by `payment_id`, ordered by `posted_at` with
+`HOLD`, `CAPTURE`, `COMMISSION`, `RELEASE` priority for equal transaction
+timestamps and the journal ID as the final tie-breaker. It returns an immutable
+list of `JournalSummary` values converted to `Instant`. Lookups create no
+journals, entries or audit rows and leave other payments and top-up funding
+excluded.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `086a07d` plus local green edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletLedgerLookupPortIntegrationTest" test -B` | **4 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed after `spotless:apply`. |
+| 2026-12-17 | `086a07d` plus local green edits (uncommitted) | `.\mvnw.cmd verify -B` | **269 tests, 0 failures, 0 errors, 0 skipped**. Spotless and domain coverage checks passed, and `target/app.jar` was built. |
+
+Next: finish the K4 wallet slice and hand off for review. K5/K6 and payment
+admission remain outside this work.
+
+## K5 - audit-insert failure rollback: initial regression proof
+
+[WalletAuditRollbackIntegrationTest](../../src/test/java/com/paylink/wallet/WalletAuditRollbackIntegrationTest.java)
+adds two PostgreSQL 16 regression cases on `feat/wallet-audit-proof`, based on
+merged K4 `ca382ce20da3fb22d595cb2f6e4a6a4da90aeba8`. Production code and
+Flyway migrations are unchanged. The real `TopUpService` funds synthetic
+customers with `500.00`; real V7 payment parents satisfy the V8 foreign keys.
+The tests call the real wallet port, store and audit adapter in caller-owned
+transactions, without a fake payment-admission implementation.
+
+A test-only `BEFORE INSERT` trigger rejects the selected payment audit. Its
+switches use PostgreSQL transaction-local settings, so rollback disables the
+fault before the retry. Before raising the distinct SQLSTATE `P9991`, the
+trigger verifies that the journal and entries already exist in that same
+transaction. The commission fault additionally verifies the captured hold,
+capture entries and earlier persisted `PAYMENT_CAPTURED` audit. A missing
+precondition raises `P9992`, which cannot satisfy the expected-fault assertion.
+
+- Reserve audit failure: no hold, journal, entry or audit survives; available
+  stays `500.00` and held stays `0.00`. A successful retry then leaves one hold,
+  one two-line journal and one audit, at `147.50` available / `352.50` held.
+- Commission audit failure: capture, commission and the earlier capture audit
+  all roll back. The original hold and hold audit retain their IDs; available
+  stays `147.50`, held stays `352.50` and the agent remains at `0.00`.
+  A successful retry captures once and credits the agent `1.00`.
+- Both cases compare complete row snapshots of ledger accounts, holds,
+  journals, entries and audits before/after failure, including preexisting
+  top-up ledger and audit records. Replaying the successful retry returns
+  identical result IDs and leaves those snapshots unchanged.
+
+The initial focused run compiled but produced two setup errors because the
+new customer fixture omitted V2's required mobile number. The helper now
+supplies distinct synthetic numbers. This was a test-fixture correction, not
+a production defect or a meaningful TDD red result. After that correction,
+the existing implementation passed both cases without production changes;
+no artificial green or refactor step was introduced. The class uses
+`@DirtiesContext(AFTER_CLASS)` to release its own cached context, not to claim
+the existing suite-wide shutdown problem is fixed.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `ca382ce` plus local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Java 25.0.2; first setup run) | 2 tests, 0 failures, 2 fixture errors, 0 skipped; missing customer mobile number. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Java 25.0.2) | **2 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed; the class's Hikari pool closed normally. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd verify -B` (Java 25.0.2) | **271 tests, 0 failures, 0 errors, 0 skipped**. Spotless and domain coverage passed; `target/app.jar` built. Existing suite-wide Surefire 30-second shutdown timeout reproduced; Maven still reported `BUILD SUCCESS` and exit code 0. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Temurin Java 21.0.13.1) | **2 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed; the class's Hikari pool closed normally without the Surefire shutdown timeout. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **271 tests, 0 failures, 0 errors, 0 skipped**, independently totaled from 42 Surefire XML reports, all reporting Java 21.0.13.1. Spotless and domain coverage passed (**1193/1277 domain lines, 93.42%**); `target/app.jar` built. Existing suite-wide Surefire 30-second shutdown timeout reproduced; Maven reported `BUILD SUCCESS`, exit code 0. |
+
+The Java 21 runs select a checksum-verified portable Temurin JDK through
+process-local `JAVA_HOME` and `PATH`; system Java and repository build settings
+are unchanged. The JDK is under
+`C:\Users\PC\AppData\Local\Temp\opencode\paylink-jdk21\jdk-21.0.13.1+2`.
+Focused and full Java 21 logs are under the same OpenCode temp directory as
+`k5-audit-focused-java21.log` and `k5-audit-clean-verify-java21.log`. The full
+suite timeout also occurs on Java 21, so changing Java alone does not fix it.
+Test/container lifecycle cleanup remains a separate test-infrastructure task;
+this regression proof does not claim clean shutdown for the whole suite.
+
+These two cases do not establish full HC4,
+suite-wide audit completeness, top-up/release audit-failure coverage, funded
+load fixtures, or K6 rollback evidence. Those remain separate work; payment
+admission and PR #33 are unchanged.
+
+## K5 - top-up and release audit-insert failure regression proof
+
+The next local step extends
+[WalletAuditRollbackIntegrationTest](../../src/test/java/com/paylink/wallet/WalletAuditRollbackIntegrationTest.java)
+from the initial proof commit `8003b756cd8b8fca69c48262a0a1caf2f0b690f1` on
+`feat/wallet-audit-proof`. It adds a parameterized card/agent-cash top-up test
+(two cases) and a release test, for five cases in the class. No production
+code, Flyway migration, build configuration or payment-admission code changed.
+
+The test-only fault control is now a disposable `k5_audit_faults` table keyed
+by correlation ID and audit action, with the expected idempotency key for a
+top-up. This replaces the first step's transaction-local settings. Fault
+controls are committed before the operation and removed in `finally`, so the
+top-up tests call the real `TopUpService` without an outer test transaction.
+The tests therefore exercise the service's own transaction boundary rather
+than supplying one that could conceal a missing service transaction.
+
+The real audit adapter still reaches a test-only `BEFORE INSERT` trigger.
+Before faulting `TOPUP_COMPLETED`, the trigger verifies a completed top-up,
+its two-line journal and the matching still-`CLAIMED` idempotency record. The
+release fault verifies its two-line journal and a resolved `RELEASED` hold.
+As before, only the intended post-write fault raises `P9991`; failed
+preconditions raise `P9992` and fail the expected-fault assertion. Snapshots
+now include `wallet_topups` and `idempotency_records` as well as all ledger,
+hold and audit rows. The instrumentation table is not business state and is
+excluded from those snapshots.
+
+- Card and agent cash: start with `500.00` in the customer wallet, attempt
+  `100.00` and reject its audit insert. Every business snapshot must match
+  the baseline, including no surviving new claim or top-up. Retry the same
+  key and correlation after disarming: one completed top-up, two journal
+  lines, a linked completed claim and saved `201` body, and one real audit.
+  Available becomes `600.00`; replay returns the identical outcome/body and
+  leaves every snapshot unchanged. Agent available/held remain `0.00` for
+  the cash case, and the top-up/audit record the agent as initiator/actor.
+- Release: reject `HOLD_RELEASED` after the resolution writes. The original
+  hold and hold audit keep their IDs, no release rows survive, and balances
+  remain `147.50` available / `352.50` held. Retry releases once to
+  `500.00` / `0.00`; replay keeps the same journal ID and changes no rows.
+- The original reserve and commission cases also run against the new
+  correlation-scoped fault controls and stricter snapshots.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `8003b75` plus local test edits (uncommitted) | `.\mvnw.cmd spotless:apply -B` (Temurin Java 21.0.13.1) | Passed; only the edited test required formatting. |
+| 2026-12-17 | `8003b75` plus local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Temurin Java 21.0.13.1) | **5 tests, 0 failures, 0 errors, 0 skipped**. The new cases passed against the existing implementation without a production fix; the class's database pool closed normally. |
+| 2026-12-17 | `8003b75` plus local test edits (uncommitted) | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **274 tests, 0 failures, 0 errors, 0 skipped** across 42 Surefire XML reports, all reporting Java 21.0.13.1. All five audit-failure cases passed. Spotless and domain coverage passed (**1193/1277 domain lines, 93.42%**); `target/app.jar` built and repackaged successfully. The known suite-wide Surefire 30-second shutdown timeout reproduced; Maven reported `BUILD SUCCESS`, exit code 0. |
+
+Both runs selected the portable Temurin JDK listed above through process-local
+`JAVA_HOME` and `PATH`. The focused and full logs are in
+`C:\Users\PC\AppData\Local\Temp\opencode\` as
+`k5-audit-topup-release-focused-java21.log` and
+`k5-audit-topup-release-clean-verify-java21.log`.
+
+The full run again logged: "Surefire is going to kill self fork JVM. The exit
+has elapsed 30 seconds after System.exit(0)." The separate lifecycle issue
+remains open despite the successful verification and packaging result.
+This is regression proof of existing behavior; no production fix or artificial
+red/green sequence was needed. It does not establish full HC4, suite-wide
+audit completeness, funded load fixtures, full K5 completion or K6 evidence.
+After this proof is approved and integrated, measure audit completeness, then
+prepare funded load fixtures. Full HC4 still awaits real payment admission;
+payment-admission work and PR #33 remain untouched.
+
+### Synchronization with merged A3 callbacks before first push
+
+The extension edits and exact commit message were separately approved and saved
+locally as `b2aad615658b0327f7e1d8d9c73f5a66557a8493`. Before the first push,
+`origin/main` advanced to `cc43c5386c73b650019244520f6d79008102c64d` through
+PR #42 (TopUpNet callbacks and V9 attempt/event tables). A local
+`git merge --no-commit --no-ff origin/main` prepares that synchronization without
+automatically writing a merge commit. The sole conflict was in the prompt log;
+both wallet-proof rows and Alaa's callback row were preserved exactly once.
+All other incoming source, configuration, migration and test files match the
+merged main commit; the wallet audit test itself is unchanged.
+
+| Date | Tested base | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `b2aad61` plus the uncommitted merge of `cc43c53` | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **286 tests, 0 failures, 0 errors, 0 skipped** across 43 Surefire XML reports, all reporting Java 21.0.13.1. All five wallet audit-failure cases passed. Spotless and domain coverage passed (**1289/1380 domain lines, 93.41%**); `target/app.jar` built and repackaged. The known suite-wide Surefire 30-second shutdown timeout reproduced; Maven reported `BUILD SUCCESS`, exit code 0. |
+| 2026-12-17 | `b2aad61` plus the uncommitted merge of `cc43c53` | `.\mvnw.cmd -f mock-billers/topupnet/pom.xml verify -B` (Temurin Java 21.0.13.1) | **6 tests, 0 failures, 0 errors, 0 skipped**. The mock's `target/app.jar` built and repackaged; `BUILD SUCCESS`, exit code 0. The log contains one asynchronous callback-delivery warning (`HTTP/1.1 header parser received no bytes`). |
+
+Both runs use the same portable JDK through process-local `JAVA_HOME` and `PATH`.
+The known application shutdown issue remains separate from this task; the mock
+callback warning is recorded without claiming all asynchronous cleanup is fixed.
+The synchronization logs are in `C:\Users\PC\AppData\Local\Temp\opencode\` as
+`k5-audit-sync-main-cc43c53-clean-verify-java21.log` and
+`k5-audit-sync-main-cc43c53-topupnet-verify-java21.log`. Merge edits and the exact
+merge commit still require separate approval; no push or PR has been made.
