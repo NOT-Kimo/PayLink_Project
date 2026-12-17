@@ -1526,3 +1526,34 @@ production code changed.
 Next: after edit approval and a separate red-commit approval, validate and post
 the positive commission journal, audit and replay/conflict handling. Immutable
 ledger-by-payment lookup remains a separate step.
+
+## K4 — positive agent commission posting: green step
+
+`WalletPostingService.capture` now validates the optional commission amount as a
+non-negative scale-2 decimal; negative values and values with more than two
+decimals raise `IllegalArgumentException`. Zero or absent commission remains
+commissionless.
+
+When a positive commission is present, `JpaWalletPostingStore.capture` resolves
+the agent's wallet and `WALLET_AVAILABLE` ledger account, ensures the debit-normal
+system `COMMISSION_EXPENSE` account, and posts a second balanced `COMMISSION`
+journal keyed `{paymentId}:COMMISSION` with one `DEBIT` to `COMMISSION_EXPENSE`
+and one `CREDIT` to the agent wallet's `WALLET_AVAILABLE`. `CaptureResult` returns
+that journal ID. The service records one `COMMISSION_POSTED` audit event for the
+payment with the caller's actor, reason and correlation ID, the commission
+journal ID, and the agent account and amount metadata.
+
+Captured replays verify both the existing capture journal and the commission
+journal entries. Identical requests return the same capture and commission
+journal IDs without new postings; a different agent or amount, a commission on a
+commissionless capture, or a commissionless request after a commission capture
+returns `CONFLICT` and posts nothing. The commission journal, agent credit and
+audit roll back with a failed caller transaction.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `333025f` plus local green edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletCommissionPortIntegrationTest,WalletCapturePortIntegrationTest,WalletReleasePortIntegrationTest" test -B` | **24 tests, 0 failures, 0 errors, 0 skipped** (commission 10/10). Spotless passed after `spotless:apply`. |
+| 2026-12-17 | `333025f` plus local green edits (uncommitted) | `.\mvnw.cmd verify -B` | **265 tests, 0 failures, 0 errors, 0 skipped**. Spotless and domain coverage checks passed, and `target/app.jar` was built. |
+
+Next: immutable ledger-by-payment lookup, as a separate red/green step. K5/K6
+and payment admission remain outside this work.

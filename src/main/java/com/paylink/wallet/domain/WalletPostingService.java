@@ -30,6 +30,7 @@ public class WalletPostingService implements WalletPort {
 
   private static final String HOLD_RESERVED = "HOLD_RESERVED";
   private static final String PAYMENT_CAPTURED = "PAYMENT_CAPTURED";
+  private static final String COMMISSION_POSTED = "COMMISSION_POSTED";
   private static final String HOLD_RELEASED = "HOLD_RELEASED";
   private static final String PAYMENT = "PAYMENT";
 
@@ -75,17 +76,26 @@ public class WalletPostingService implements WalletPort {
     requireCallerTransaction();
     BigDecimal normalizedBill = normalizePositive(billAmount, "bill amount");
     BigDecimal normalizedFee = normalizeNonNegative(fee, "fee");
-    if (commission.isPresent()) {
-      throw new UnsupportedOperationException(
-          "Agent commission posting is not implemented in this step");
-    }
+    Optional<AgentCommission> normalizedCommission =
+        commission.map(
+            value ->
+                new AgentCommission(
+                    value.agentAccountId(), normalizeNonNegative(value.amount(), "commission")));
 
     WalletPostingStore.CaptureOutcome outcome =
-        store.capture(paymentId, billerId, normalizedBill, normalizedFee);
+        store.capture(paymentId, billerId, normalizedBill, normalizedFee, normalizedCommission);
     if (outcome.posted()) {
       audit.append(
           captureEvent(
               paymentId, billerId, normalizedBill, normalizedFee, auditContext, outcome.result()));
+      outcome
+          .result()
+          .commissionJournalId()
+          .ifPresent(
+              journalId ->
+                  audit.append(
+                      commissionEvent(
+                          paymentId, auditContext, normalizedCommission.orElseThrow(), journalId)));
     }
     return outcome.result();
   }
@@ -189,6 +199,25 @@ public class WalletPostingService implements WalletPort {
         auditContext.reason(),
         auditContext.correlationId(),
         Map.of(),
+        Instant.now());
+  }
+
+  private static AuditEvent commissionEvent(
+      UUID paymentId, AuditContext auditContext, AgentCommission commission, UUID journalId) {
+    return new AuditEvent(
+        auditContext.actorType(),
+        auditContext.actorAccountId(),
+        COMMISSION_POSTED,
+        PAYMENT,
+        paymentId,
+        Optional.of(journalId),
+        auditContext.reason(),
+        auditContext.correlationId(),
+        Map.of(
+            "agentAccountId",
+            commission.agentAccountId().toString(),
+            "amount",
+            commission.amount().toPlainString()),
         Instant.now());
   }
 }

@@ -1,5 +1,6 @@
 package com.paylink.wallet.infrastructure;
 
+import com.paylink.wallet.api.AgentCommission;
 import com.paylink.wallet.api.CaptureResult;
 import com.paylink.wallet.api.ReleaseResult;
 import com.paylink.wallet.api.ReserveResult;
@@ -24,8 +25,10 @@ class JpaWalletPostingStore implements WalletPostingStore {
   private static final String WALLET_HELD = "WALLET_HELD";
   private static final String BILLER_PAYABLE = "BILLER_PAYABLE";
   private static final String FEE_REVENUE = "FEE_REVENUE";
+  private static final String COMMISSION_EXPENSE = "COMMISSION_EXPENSE";
   private static final String HOLD = "HOLD";
   private static final String CAPTURE = "CAPTURE";
+  private static final String COMMISSION = "COMMISSION";
   private static final String RELEASE = "RELEASE";
 
   private final EntityManager entities;
@@ -118,7 +121,11 @@ class JpaWalletPostingStore implements WalletPostingStore {
   @SuppressWarnings("unchecked")
   @Transactional(propagation = Propagation.MANDATORY)
   public CaptureOutcome capture(
-      UUID paymentId, UUID billerId, BigDecimal billAmount, BigDecimal fee) {
+      UUID paymentId,
+      UUID billerId,
+      BigDecimal billAmount,
+      BigDecimal fee,
+      Optional<AgentCommission> commission) {
     List<Object[]> located =
         entities
             .createNativeQuery(
@@ -153,11 +160,16 @@ class JpaWalletPostingStore implements WalletPostingStore {
     String status = (String) hold[1];
     UUID resolutionJournalId = (UUID) hold[2];
 
+    Optional<AgentCommission> positiveCommission =
+        commission.filter(value -> value.amount().signum() > 0);
     if ("CAPTURED".equals(status)) {
       if (resolutionJournalId != null
           && captureMatches(resolutionJournalId, billerId, billAmount, fee)) {
-        return new CaptureOutcome(
-            CaptureResult.captured(resolutionJournalId, Optional.empty()), false);
+        Optional<UUID> existingCommission = commissionJournalId(paymentId);
+        if (commissionMatches(existingCommission, positiveCommission)) {
+          return new CaptureOutcome(
+              CaptureResult.captured(resolutionJournalId, existingCommission), false);
+        }
       }
       return new CaptureOutcome(CaptureResult.conflict(), false);
     }
@@ -169,6 +181,21 @@ class JpaWalletPostingStore implements WalletPostingStore {
     UUID heldAccountId = ledgerAccountId(walletId, WALLET_HELD);
     UUID billerAccountId = ensureBillerPayableAccount(billerId);
     UUID feeAccountId = fee.signum() > 0 ? ensureFeeRevenueAccount() : null;
+    UUID commissionJournalId = null;
+    UUID commissionExpenseAccountId = null;
+    UUID agentAvailableAccountId = null;
+    if (positiveCommission.isPresent()) {
+      AgentCommission requested = positiveCommission.get();
+      UUID agentWalletId =
+          agentWalletId(requested.agentAccountId())
+              .orElseThrow(
+                  () ->
+                      new IllegalArgumentException(
+                          "Unknown agent account " + requested.agentAccountId()));
+      agentAvailableAccountId = ledgerAccountId(agentWalletId, WALLET_AVAILABLE);
+      commissionExpenseAccountId = ensureCommissionExpenseAccount();
+      commissionJournalId = UUID.randomUUID();
+    }
 
     entities
         .createNativeQuery(
@@ -202,7 +229,26 @@ class JpaWalletPostingStore implements WalletPostingStore {
         .setParameter("paymentId", paymentId)
         .executeUpdate();
 
-    return new CaptureOutcome(CaptureResult.captured(journalId, Optional.empty()), true);
+    if (positiveCommission.isPresent()) {
+      BigDecimal commissionAmount = positiveCommission.get().amount();
+      entities
+          .createNativeQuery(
+              """
+              INSERT INTO ledger_transactions (
+                  id, payment_id, operation_key, operation_type, currency, description)
+              VALUES (:id, :paymentId, :operationKey, :operationType, 'EGP', 'Agent commission')
+              """)
+          .setParameter("id", commissionJournalId)
+          .setParameter("paymentId", paymentId)
+          .setParameter("operationKey", paymentId + ":" + COMMISSION)
+          .setParameter("operationType", COMMISSION)
+          .executeUpdate();
+      insertEntry(commissionJournalId, commissionExpenseAccountId, 1, "DEBIT", commissionAmount);
+      insertEntry(commissionJournalId, agentAvailableAccountId, 2, "CREDIT", commissionAmount);
+    }
+
+    return new CaptureOutcome(
+        CaptureResult.captured(journalId, Optional.ofNullable(commissionJournalId)), true);
   }
 
   @Override
@@ -393,6 +439,101 @@ class JpaWalletPostingStore implements WalletPostingStore {
     return heldMatched && billerMatched && feeMatched;
   }
 
+  @SuppressWarnings("unchecked")
+  private Optional<UUID> commissionJournalId(UUID paymentId) {
+    List<Object[]> rows =
+        entities
+            .createNativeQuery(
+                "SELECT id FROM ledger_transactions WHERE operation_key = :operationKey",
+                Object[].class)
+            .setParameter("operationKey", paymentId + ":" + COMMISSION)
+            .getResultList();
+    if (rows.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of((UUID) rows.get(0)[0]);
+  }
+
+  private boolean commissionMatches(
+      Optional<UUID> existingJournalId, Optional<AgentCommission> positiveCommission) {
+    if (positiveCommission.isEmpty()) {
+      return existingJournalId.isEmpty();
+    }
+    if (existingJournalId.isEmpty()) {
+      return false;
+    }
+    AgentCommission requested = positiveCommission.get();
+    Optional<UUID> agentWalletId = agentWalletId(requested.agentAccountId());
+    if (agentWalletId.isEmpty()) {
+      return false;
+    }
+    return commissionJournalMatches(
+        existingJournalId.get(), agentWalletId.get(), requested.amount());
+  }
+
+  @SuppressWarnings("unchecked")
+  private boolean commissionJournalMatches(
+      UUID journalId, UUID agentWalletId, BigDecimal commissionAmount) {
+    List<Object[]> entries =
+        entities
+            .createNativeQuery(
+                """
+                SELECT e.entry_side, e.amount, la.account_kind, la.wallet_id
+                FROM ledger_entries e
+                JOIN ledger_accounts la ON la.id = e.ledger_account_id
+                WHERE e.transaction_id = :journalId
+                """,
+                Object[].class)
+            .setParameter("journalId", journalId)
+            .getResultList();
+    if (entries.size() != 2) {
+      return false;
+    }
+    boolean expenseMatched = false;
+    boolean agentMatched = false;
+    for (Object[] entry : entries) {
+      String side = (String) entry[0];
+      BigDecimal amount = (BigDecimal) entry[1];
+      String kind = (String) entry[2];
+      UUID entryWalletId = (UUID) entry[3];
+      if (amount.compareTo(commissionAmount) != 0) {
+        return false;
+      }
+      switch (kind) {
+        case COMMISSION_EXPENSE -> {
+          if (!"DEBIT".equals(side) || entryWalletId != null || expenseMatched) {
+            return false;
+          }
+          expenseMatched = true;
+        }
+        case WALLET_AVAILABLE -> {
+          if (!"CREDIT".equals(side) || !agentWalletId.equals(entryWalletId) || agentMatched) {
+            return false;
+          }
+          agentMatched = true;
+        }
+        default -> {
+          return false;
+        }
+      }
+    }
+    return expenseMatched && agentMatched;
+  }
+
+  @SuppressWarnings("unchecked")
+  private Optional<UUID> agentWalletId(UUID accountId) {
+    List<UUID> rows =
+        entities
+            .createNativeQuery(
+                "SELECT id FROM wallets WHERE owner_account_id = :accountId", UUID.class)
+            .setParameter("accountId", accountId)
+            .getResultList();
+    if (rows.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of(rows.get(0));
+  }
+
   private void insertEntry(
       UUID journalId, UUID accountId, int lineNumber, String side, BigDecimal amount) {
     entities
@@ -443,6 +584,21 @@ class JpaWalletPostingStore implements WalletPostingStore {
     return (UUID)
         entities
             .createNativeQuery("SELECT id FROM ledger_accounts WHERE code = 'FEE_REVENUE'")
+            .getSingleResult();
+  }
+
+  private UUID ensureCommissionExpenseAccount() {
+    entities
+        .createNativeQuery(
+            """
+            INSERT INTO ledger_accounts (id, code, account_kind, normal_side, currency)
+            VALUES (gen_random_uuid(), 'COMMISSION_EXPENSE', 'COMMISSION_EXPENSE', 'DEBIT', 'EGP')
+            ON CONFLICT (code) DO NOTHING
+            """)
+        .executeUpdate();
+    return (UUID)
+        entities
+            .createNativeQuery("SELECT id FROM ledger_accounts WHERE code = 'COMMISSION_EXPENSE'")
             .getSingleResult();
   }
 

@@ -1,9 +1,11 @@
 package com.paylink.wallet.domain;
 
+import com.paylink.wallet.api.AgentCommission;
 import com.paylink.wallet.api.CaptureResult;
 import com.paylink.wallet.api.ReleaseResult;
 import com.paylink.wallet.api.ReserveResult;
 import java.math.BigDecimal;
+import java.util.Optional;
 import java.util.UUID;
 
 /** Persistence operations behind the wallet posting port. */
@@ -19,12 +21,19 @@ public interface WalletPostingStore {
   PostingOutcome reserve(UUID paymentId, UUID walletId, BigDecimal total);
 
   /**
-   * Locks the hold's wallet, then captures the held amount into biller payable and fee revenue.
+   * Locks the hold's wallet, then captures the held amount into biller payable and fee revenue,
+   * plus a separate commission journal when the agent commission is positive.
    *
-   * <p>Callers must already hold the payment lock. An existing capture with the same biller, bill
-   * and fee replays; any other resolution or a mismatched total/split conflicts without posting.
+   * <p>Callers must already hold the payment lock. An existing capture with the same biller, bill,
+   * fee and commission replays; any other resolution, a mismatched total/split/commission, or a
+   * hold that is not held conflicts without posting.
    */
-  CaptureOutcome capture(UUID paymentId, UUID billerId, BigDecimal billAmount, BigDecimal fee);
+  CaptureOutcome capture(
+      UUID paymentId,
+      UUID billerId,
+      BigDecimal billAmount,
+      BigDecimal fee,
+      Optional<AgentCommission> commission);
 
   /**
    * Locks the hold's wallet, then releases the held amount back to the wallet.
