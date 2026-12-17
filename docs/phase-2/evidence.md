@@ -1838,3 +1838,46 @@ Still blocked, unchanged: end-to-end HC5 against a production
 no outcome event yet) and the broker switch of the same handler (V12 outbox).
 Push-device destinations still have no `AccountContact` push-token field, so
 push remains fixture-only in the real-port test.
+
+## A5 - ElectroCo v2 isolated change (change request, section 4.2)
+
+On `feat/electroco-v2` from green `main` at `e9c6c50` (saved v1 baseline),
+`ElectroCoAdapter` and the ElectroCo mock moved to the signed v2 wire while
+every other module stayed untouched:
+
+- v1 baseline at `e9c6c50`: `BillerContractTest` 6/6 and
+  `ElectroCoV1ContractTest` 3/3 passed. Baseline v1 trace: inquiry
+  `POST /v1/inquiries {"meterNumber":"1000000001"}` returned
+  `{"amountEgp":"350.00","invoiceRef":"EL-INV-1000000001"}` (normalized
+  `CONFIRMED`), payment
+  `POST /v1/payments {"reference":"PL-001","meterNumber":"1000000001","amountEgp":"350.00"}`
+  returned `{"status":"CONFIRMED","providerRef":"EL-PL-001"}`, and
+  `GET /v1/payments/PL-001` returned the same receipt.
+- v2 wire: `POST /v2/inquiries {meterId}` returns `{amountPiasters, invoiceRef}`;
+  `POST /v2/payments {requestRef, meterId, amountPiasters}` returns
+  `{status, receiptRef}`; `GET /v2/payments/{requestRef}` is a signed empty-body
+  query. `350.00` EGP round trips to `35000` piasters; non-integer wire amounts
+  are rejected. `X-ElectroCo-Signature` carries lowercase hex HMAC-SHA256 over
+  UTF-8 `METHOD` + newline + raw path + newline + raw body; the mock rejects
+  missing, wrong or tampered signatures with `401` before handling.
+- `paylink.integration.adapters.electroco.signing-secret`
+  (`PAYLINK_ELECTROCO_SIGNING_SECRET`) and `electroco.signing-secret`
+  (`ELECTROCO_SIGNING_SECRET`) share the local synthetic default
+  `paylink-local-electroco-secret`.
+- TDD: `711ff4f` added failing `ElectroCoV2ContractTest` in the app and the
+  mock (mock 6/6 failed on missing `/v2/...` routes; app compilation failed
+  because the adapter had no signing-secret constructor). `057043e` added the
+  signed v2 adapter, the v2 mock routes and signature validation, updated the
+  existing ElectroCo stubs to v2 with unchanged normalized assertions, and
+  documented the wire in `mock-billers/README.md`.
+
+Diff scope for `e9c6c50..057043e`: only `ElectroCoAdapter`,
+`application.yml`, `mock-billers/electroco/`, `mock-billers/README.md` and the
+ElectroCo tests - no Payment, Catalog, Fees or Wallet edits.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-18 | `e9c6c50` (v1 baseline) | `.\mvnw.cmd "-Dtest=BillerContractTest" test -B`; `.\mvnw.cmd -f mock-billers\electroco\pom.xml test -B` | 6/6 and 3/3 passed; BUILD SUCCESS. |
+| 2026-12-18 | `711ff4f` (red) | `.\mvnw.cmd -f mock-billers\electroco\pom.xml "-Dtest=ElectroCoV2ContractTest" test -B`; `.\mvnw.cmd "-Dtest=ElectroCoV2ContractTest" test -B` | Mock 6 run, 6 failures (404 on `/v2` routes); app build failed on the missing adapter signing-secret constructor. |
+| 2026-12-18 | `057043e` (green targeted) | `.\mvnw.cmd "-Dtest=ElectroCoV2ContractTest,BillerContractTest" test -B`; `.\mvnw.cmd -f mock-billers\electroco\pom.xml test -B` | 10/10 and 9/9 passed (V1 3, V2 6); BUILD SUCCESS. |
+| 2026-12-18 | `057043e` (full) | `.\mvnw.cmd verify -B` | 290 passed, 0 failures, 0 errors, 0 skipped; Spotless, domain coverage and `target/app.jar` passed; BUILD SUCCESS. |
