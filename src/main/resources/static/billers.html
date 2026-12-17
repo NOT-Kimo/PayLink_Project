@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Billers - PayLink</title>
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body data-page="billers" data-auth="required">
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="dashboard.html">PayLink</a>
+        <nav>
+          <a href="dashboard.html">Dashboard</a>
+          <a href="topup.html">Top up</a>
+          <a href="billers.html">Billers</a>
+          <a href="pay-bill.html">Pay bill</a>
+          <span class="account-chip" id="account-chip">-</span>
+          <button class="button small" type="button" data-logout>Logout</button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <div class="page-head">
+        <h1>Billers</h1>
+        <p>Browse active billers and the fields each service requires.</p>
+      </div>
+      <section class="card">
+        <div class="actions" style="justify-content: space-between; margin-bottom: 14px">
+          <div>
+            <h2>Active billers</h2>
+            <p class="hint" style="margin-bottom: 0">Select a biller to see its services.</p>
+          </div>
+          <button class="button secondary small" type="button" id="refresh-billers">
+            Refresh
+          </button>
+        </div>
+        <div class="biller-list" id="billers-list"></div>
+        <div class="notice" id="billers-notice" aria-live="polite"></div>
+        <div class="service-list" id="services-list" style="margin-top: 14px"></div>
+      </section>
+    </main>
+
+    <script src="js/app.js"></script>
+  </body>
+</html>

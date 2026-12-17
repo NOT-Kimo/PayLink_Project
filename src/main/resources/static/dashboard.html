@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Dashboard - PayLink</title>
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body data-page="dashboard" data-auth="required">
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="dashboard.html">PayLink</a>
+        <nav>
+          <a href="dashboard.html">Dashboard</a>
+          <a href="topup.html">Top up</a>
+          <a href="billers.html">Billers</a>
+          <a href="pay-bill.html">Pay bill</a>
+          <span class="account-chip" id="account-chip">-</span>
+          <button class="button small" type="button" data-logout>Logout</button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <div class="page-head">
+        <h1>Dashboard</h1>
+        <p>Your account, wallet and recent activity.</p>
+      </div>
+
+      <div class="grid-main">
+        <section class="card" id="wallet-panel">
+          <div class="actions" style="justify-content: space-between; margin-bottom: 8px">
+            <div>
+              <h2>Wallet</h2>
+              <p class="hint">Available and held balances from your ledger.</p>
+            </div>
+            <button class="button secondary small" type="button" id="refresh-wallet">
+              Refresh
+            </button>
+          </div>
+          <div class="balance-grid">
+            <div class="balance">
+              <span>Available</span>
+              <strong id="wallet-available">-</strong>
+            </div>
+            <div class="balance">
+              <span>Held</span>
+              <strong id="wallet-held">-</strong>
+            </div>
+            <div class="balance">
+              <span>Currency</span>
+              <strong id="wallet-currency">-</strong>
+            </div>
+          </div>
+          <div class="notice" id="wallet-notice" aria-live="polite"></div>
+          <table>
+            <thead>
+              <tr>
+                <th>Reference</th>
+                <th>Type</th>
+                <th>Amount</th>
+                <th>Time</th>
+              </tr>
+            </thead>
+            <tbody id="transactions-body">
+              <tr>
+                <td colspan="4">No transactions yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <div class="stack">
+          <section class="card" id="account-panel">
+            <h2>Account</h2>
+            <p class="hint">Verification controls your payment limits.</p>
+            <dl class="kv">
+              <dt>Account ID</dt>
+              <dd id="account-id">-</dd>
+              <dt>Verification</dt>
+              <dd><span class="badge" id="account-level">-</span></dd>
+              <dt>Status</dt>
+              <dd id="account-status">-</dd>
+            </dl>
+            <div class="actions">
+              <button class="button" type="button" id="verify-button">Verify with mock ID</button>
+            </div>
+            <div class="notice" id="verify-notice" aria-live="polite"></div>
+          </section>
+
+          <section class="card">
+            <h2>Quick actions</h2>
+            <p class="hint">Common tasks from your wallet.</p>
+            <div class="actions">
+              <a class="button" href="topup.html">Top up wallet</a>
+              <a class="button secondary" href="billers.html">View billers</a>
+              <a class="button secondary" href="pay-bill.html">Pay a bill</a>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <script src="js/app.js"></script>
+  </body>
+</html>

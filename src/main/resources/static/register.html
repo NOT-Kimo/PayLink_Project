@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Register - PayLink</title>
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body data-page="register">
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="index.html">PayLink</a>
+        <nav>
+          <a href="login.html">Login</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container narrow">
+      <div class="page-head">
+        <h1>Create account</h1>
+        <p>Register a new PayLink customer account.</p>
+      </div>
+      <section class="card">
+        <form id="register-form">
+          <label>
+            Display name
+            <input name="displayName" required maxlength="120" />
+          </label>
+          <label>
+            Email
+            <input name="email" type="email" required maxlength="254" autocomplete="username" />
+          </label>
+          <label>
+            Phone
+            <input
+              name="phone"
+              required
+              pattern="01[0125][0-9]{8}"
+              title="Egyptian mobile number, e.g. 01070000123"
+            />
+          </label>
+          <label>
+            Password
+            <input
+              name="password"
+              type="password"
+              required
+              minlength="8"
+              autocomplete="new-password"
+            />
+          </label>
+          <button class="button" type="submit">Create account</button>
+          <div class="notice" id="register-notice" aria-live="polite"></div>
+        </form>
+        <p class="hint" style="margin-top: 14px">
+          Already have an account? <a href="login.html">Login</a>.
+        </p>
+      </section>
+    </main>
+
+    <script src="js/app.js"></script>
+  </body>
+</html>
