@@ -886,9 +886,8 @@ transition and wallet hold require the Payments integration.
 
 ## Z2 - Notification delivery (FR-22, FR-23, HC5 domain behaviour)
 
-On 2026-12-14 the branch head after merging current `main` passed
-`.\mvnw.cmd clean verify -B` with **127 tests** and no failures, errors or skips.
-The notification tests cover:
+On 2026-12-17 `main` at `38133c6` passed `.\mvnw.cmd clean verify -B` with
+**203 tests** and no failures, errors or skips. The notification tests cover:
 
 | Area | Evidence |
 |---|---|
@@ -908,7 +907,7 @@ has no V9, so the schema is activated only by the temporary
 `paylink.notifications.persistence-enabled` switch in tests and local checks.
 Default startup verifies that V10 is not applied and that the store, scheduler
 and Support read port beans are absent. The V1-to-V10 test applies exactly V2,
-V3, V4 and V10 in a separate schema and proves a repeat migrate changes nothing.
+V3, V4, V5, V6 and V10 in a separate schema and proves a repeat migrate changes nothing.
 
 HC5's domain and persistence behaviour is proven: an outage produces
 `RETRY_PENDING`, recovery produces `SENT`, exhaustion produces `UNDELIVERED`, and
@@ -1300,3 +1299,166 @@ Implementation files:
 - `src/main/java/com/paylink/payment/infrastructure/JdbcPaymentUsagePort.java`
 - `src/test/java/com/paylink/payment/PaymentUsagePortIntegrationTest.java`
 - `src/test/java/com/paylink/fraud/FraudAdmissionServiceIntegrationTest.java`
+
+## A4 - Settlement load and reconciliation report (FR-24, FR-25, HC7)
+
+On `feat/settlement-report`, `SettlementReportTest` covers the A4 acceptance
+criteria with PostgreSQL 16 Testcontainers and fakes for the payment ports:
+
+- a valid complete UTF-8 CSV (`<BILLER>-<YYYY-MM-DD>.csv`, agreed header and
+  strict amount/currency/status/date checks) is stored as `PROCESSED`, its rows
+  are persisted, matched payments produce no discrepancy, and
+  `SettlementFileReady.v1` is published in-app after commit;
+- HC7: `SUCCESS` claims against `FAILED` or `REFUNDED` local payments create one
+  `STATUS_MISMATCH` row per payment and never call `PaymentResultPort.resolve`;
+  replaying the same file returns the same `fileId` with no new rows or events;
+- a complete valid file confirms covered `UNKNOWN` payments (`CONFIRMED`) and
+  refuses absent `UNKNOWN` payments with `ABSENT_FROM_SETTLEMENT`; an amount
+  mismatch or missing local reference creates a discrepancy without resolving;
+- empty, malformed, duplicate-reference or wrong-date files are stored as
+  `REJECTED` with the error code, write no records/discrepancies, publish no
+  event and never release holds; a second processed version for the same
+  biller/day is rejected as `CONFLICTING_VERSION`;
+- the nightly job scans `PAYLINK_SETTLEMENT_DIR` with an injectable `Clock` and
+  is idempotent; `GET /api/v1/support/reconciliation/reports` requires
+  `SUPPORT`, validates query parameters, and returns the file with counts and
+  discrepancies.
+
+`SettlementReconciliationService` handles import, validation, comparison and
+resolution through `CatalogPort`, `PaymentLookupPort` and `PaymentResultPort`.
+`CatalogPort` gained `findBillerId(String)` so reconciliation resolves the
+biller ID through the catalog port instead of reading catalog tables.
+`V11__settlement_reconciliation.sql` lives in `db/reconciliation` and is gated
+by `paylink.reconciliation.persistence-enabled` (similar to V10 notifications)
+until V7-V10 land on `main`; the deferred `payments` foreign keys are left as
+plain UUID columns until V8 lands.
+
+Dependency note: `PaymentLookupPort`, `PaymentSnapshot`, `PaymentResultPort`
+and their DTOs are defined under `com.paylink.payment.api` matching
+`docs/phase-2/contracts.md`; ElSayed's real payment implementation will provide
+the production ports. Azzam's V12 Stage B outbox/broker binding is not wired;
+the event is Stage A in-app after commit, and the test fake proves only this
+module's call contract and after-commit publication.
+
+Implementation files:
+
+- `src/main/java/com/paylink/payment/api/PaymentLookupPort.java`
+- `src/main/java/com/paylink/payment/api/PaymentSnapshot.java`
+- `src/main/java/com/paylink/payment/api/PaymentState.java`
+- `src/main/java/com/paylink/payment/api/PaymentResultPort.java`
+- `src/main/java/com/paylink/payment/api/FinalOutcome.java`
+- `src/main/java/com/paylink/payment/api/ResolutionSource.java`
+- `src/main/java/com/paylink/payment/api/ResolutionResult.java`
+- `src/main/java/com/paylink/payment/api/FailureReason.java`
+- `src/main/java/com/paylink/reconciliation/api/SettlementFileReadyEvent.java`
+- `src/main/java/com/paylink/reconciliation/api/ReconciliationReportController.java`
+- `src/main/java/com/paylink/reconciliation/domain/*.java`
+- `src/main/java/com/paylink/reconciliation/infrastructure/*.java`
+- `src/main/resources/db/reconciliation/V11__settlement_reconciliation.sql`
+- `src/test/java/com/paylink/reconciliation/SettlementReportTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | working tree (test-only) | `.\mvnw.cmd "-Dtest=SettlementReportTest" test -B` | Compilation failed: production classes and shared payment API symbols did not exist yet; no production code existed when the test was first written. |
+| 2026-12-17 | working tree (implementation) | `.\mvnw.cmd "-Dtest=SettlementReportTest" test -B` | 16 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
+| 2026-12-17 | working tree (implementation) | `.\mvnw.cmd verify -B` | 219 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
+
+## Z4 - Build, coverage and API checks (hosted build gate)
+
+On 2026-12-17 the `chore/phase2-build-checks` branch, based on `aa7757e`, turns
+the Phase 1 CI job into the Phase 2 hosted build gate from the plan (p. 13):
+
+- `pom.xml` JaCoCo gains a `check-domain-coverage` execution bound to `verify`.
+  It analyzes only `**/domain/**` classes (101 of 247 bundle classes) and fails
+  the build when aggregate domain LINE coverage is at or below the configured
+  0.70 minimum. The restriction was proven empirically before setting 0.70: at a
+  temporary 0.90 minimum the check still passed ("Analyzed bundle 'paylink' with
+  101 classes", BUILD SUCCESS), which the whole-bundle ratio of 89.21% would not.
+- `.github/workflows/ci.yml` keeps the existing triggers (push any branch/tag,
+  PR to `main`) and `./mvnw verify -B` with no skip flags, and adds:
+  - a "Print and assert domain coverage" step that sums LINE counters over the
+    `jacoco.xml` domain packages, prints covered/total/ratio, and fails when no
+    domain lines are measured or the ratio is not strictly above 70%;
+  - a Surefire test-results artifact upload (`target/surefire-reports/`) with
+    `if: always()`, next to the existing JaCoCo report upload;
+  - an OpenAPI business-operation counter in the existing health/OpenAPI smoke
+    step: distinct method+path pairs from `/v3/api-docs`, `/actuator` excluded,
+    asserted at 20 or more and printed in full.
+
+Measured on `aa7757e` before the gate was added (`.\mvnw.cmd verify -B`, 219
+passed, 0 failures/errors/skipped):
+
+| Domain package | Covered / total lines | Ratio |
+|---|---|---|
+| `com.paylink.biller.domain` | 781 / 853 | 91.6% |
+| `com.paylink.fraud.domain` | 333 / 342 | 97.4% |
+| `com.paylink.wallet.domain` | 1140 / 1197 | 95.2% |
+| `com.paylink.fee.domain` | 801 / 856 | 93.6% |
+| `com.paylink.notification.domain` | 536 / 544 | 98.5% |
+| `com.paylink.reconciliation.domain` | 900 / 1041 | 86.5% |
+| **All domain packages** | **4491 / 4833** | **92.92%** |
+
+There is no `com.paylink.payment.domain` package on `main` yet (V7/payment flow
+is on ElSayed's branch), so the aggregate covers the six existing packages.
+
+Local Compose smoke on this branch (`docker compose --env-file .env.example up
+-d --build --wait`, then removed with `down --volumes --remove-orphans`):
+`/actuator/health` returned UP for app+db, `/v3/api-docs` returned OpenAPI
+3.1.0, and the new counter found **21 business operations** (the reconciliation
+report route is absent while `paylink.reconciliation.persistence-enabled` is
+false, so it is not counted). The counter and coverage scripts were also run
+directly against the downloaded `openapi.json` and `jacoco.xml` (21 >= 20;
+92.92% > 70%), and `ci.yml` was parsed as YAML in a throwaway container with
+both embedded Python blocks compile-checked. The hosted run on this branch is
+still pending push/PR; mock-image smoke in CI waits for the `feat/compose-mocks`
+merge (Z3 Stage A), after which the mock health checks from that branch can be
+asserted here.
+## Z3 - Compose mock stack (Stage A)
+
+On 2026-12-17 the `feat/compose-mocks` branch, based on `aa7757e`, added the
+three mock billers to [docker-compose.yml](../../docker-compose.yml) with app and
+mock healthchecks and the provider URLs consumed by the integration adapters.
+RabbitMQ and the V12 outbox are not added yet.
+
+Validation:
+
+- `docker compose --env-file .env.example config --quiet` passed.
+- `docker compose --env-file .env.example up -d --build --wait --wait-timeout 300`
+  built the app and all three mock images and reported all five services healthy.
+- `http://localhost:8080/actuator/health` returned
+  `{"groups":["liveness","readiness"],"status":"UP"}`.
+- `http://localhost:8081/health`, `http://localhost:8082/health` and
+  `http://localhost:8083/health` each returned `{"status":"UP"}`.
+- From inside the app container, `curl` against `http://electroco:8080/health`,
+  `http://aquaco:8080/health` and `http://topupnet:8080/health` returned UP,
+  proving the internal service-name URLs.
+- `http://localhost:8080/v3/api-docs` returned OpenAPI `3.1.0`.
+- The stack was removed with `docker compose ... down --volumes --remove-orphans`.
+
+The app now receives the real adapter environment names:
+`PAYLINK_ELECTROCO_BASE_URL`, `PAYLINK_AQUACO_BASE_URL`,
+`PAYLINK_TOPUPNET_BASE_URL`, `PAYLINK_TOPUPNET_CALLBACK_URL` and
+`PAYLINK_BILLER_DEADLINE`. The smoke checks prove the stack wiring only; payment
+execution and the TopUpNet callback route are not on main yet, so no payment or
+receipt flow was exercised. Stage B (RabbitMQ, V12 outbox and the two consumers)
+remains blocked on the publisher and broker work.
+
+## E3 - V7 payments migration (payments schema prerequisite)
+
+On 2026-12-17, the V7 schema from PR #33 was extracted onto a small branch from
+latest `main` (`b6d4c10`) so V8/V9/V10/V11 work is no longer blocked on the full
+payment admission endpoint. The red commit `53f15be` added
+`PaymentMigrationTest`; focused `.\mvnw.cmd "-Dtest=PaymentMigrationTest" test -B`
+compiled and ran 6 tests: 2 failed and 4 errors, 0 skipped. The fresh database was
+still at V6, the V6->V7 upgrade returned no V7 migration, and inserts failed
+because `bill_inquiries`, `payments` and `payment_status_history` did not exist.
+
+The green step added `src/main/resources/db/migration/V7__payments.sql` with the
+three Payment Processing tables, amount/status/commission/history checks, indexes
+and the append-only history trigger. Existing migration expectations in
+`FeeAdminApiTest`, `LimitPolicyMigrationTest` and `NotificationStoreIntegrationTest`
+now include migration 7. The focused run passed 30/30 (12 + 4 + 8 + 6). Full
+`.\mvnw.cmd verify -B` passed 225/225 with 0 failures, 0 errors, 0 skipped; the
+domain coverage check passed and Maven built `target/app.jar`. V7 is intended to
+merge before the rest of PR #33 (E1/E2/E3 admission remain on
+`feat/payment-lifecycle`).
