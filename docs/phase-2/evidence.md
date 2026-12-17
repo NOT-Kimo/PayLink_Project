@@ -1201,3 +1201,61 @@ Implementation files:
 | 2026-12-17 | `69104bafa451ffb1e229b4a5bc78493763c10a0d` (red) | `.\mvnw.cmd "-Dtest=WalletReservePortIntegrationTest" test -B` | 8 run, 3 failures and 5 errors, all "no qualifying bean of type `WalletPort`"; 0 skipped. |
 | 2026-12-17 | `a1db5321def46c7913ee885084168136093f3993` (green) | `.\mvnw.cmd "-Dtest=WalletReservePortIntegrationTest" test -B` | 8 passed, no failures, errors, or skips. |
 | 2026-12-17 | `a1db5321def46c7913ee885084168136093f3993` (green) | `.\mvnw.cmd verify -B` | 197 passed (189 existing + 8 new), no failures, errors, or skips; BUILD SUCCESS. |
+
+## E2 - Fraud admission service: lock, usage and velocity block (Slice C)
+
+On 2026-12-17, `FraudAdmissionService.check(customerId, bill, auditContext)` was added
+test-first for payment admission (E3 will call it later). It runs inside one transaction:
+it locks the customer row through `CustomerLookup.lockById` (wallet
+`AccountAccessPort.lockCustomer`), rejects inactive or restricted customers as
+`ACCOUNT_RESTRICTED` without calling the usage port, loads the effective DB limit policy
+for the customer's verification level (a missing policy fails fast), asks the new
+payment-side `PaymentUsagePort` for prior principal on the original Cairo day (explicit
+`Africa/Cairo` zone) and prior distinct attempts in the configured velocity window, then
+runs `FraudRuleChain`. On `VELOCITY_LIMIT_EXCEEDED` it applies the velocity block through
+`AccountAccessPort.applyVelocityBlock` in the same transaction, so the block commits or
+rolls back with the caller's work.
+
+Red commit `4908bbe` (`test: cover fraud admission checks with locked customer usage and
+velocity block (OpenCode)`) added `PaymentUsagePort` / `UsageSnapshot`,
+`CustomerLookup.lockById`, the `FraudAdmissionService` red stub, and the integration and
+lookup tests. Focused
+`.\mvnw.cmd "-Dtest=FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B`
+ran 19 tests: 8 failed, 0 errors, 0 skipped, because the stub returned empty and the
+lookup stub never called `lockCustomer`.
+
+The green step implemented `lockById` and `FraudAdmissionService`. The first full run
+after the green implementation failed with 12 context errors in `FraudRuleChainTest`:
+its slice context scans the `com.paylink.fraud.domain` package and therefore tried to
+create the new orchestrator without wallet beans. Its `Fixture` now excludes
+`FraudAdmissionService` with an assignable-type component-scan filter; production
+wiring is unchanged.
+
+| Date | Tested state | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `4908bbe` (red) | `.\mvnw.cmd "-Dtest=FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B` | 19 run, 8 failed, 0 errors, 0 skipped (intentional stubs). |
+| 2026-12-17 | green working tree | `.\mvnw.cmd "-Dtest=FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B` | 19 passed (7 admission integration cases + 12 lookup cases), 0 failures/errors/skips. |
+| 2026-12-17 | green working tree | `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B` | 12 passed after the fixture exclusion; 0 failures/errors/skips. |
+| 2026-12-17 | green working tree | `.\mvnw.cmd verify -B` | 224 run: 223 passed, 1 failed, 0 errors, 0 skipped. The only failure is the intentional red `PaymentReplayTest` (`POST /api/v1/payments` returns 404 until E3 is implemented); Maven stops before packaging. |
+
+What is proven: real PostgreSQL accounts are locked and mapped; inactive or restricted
+customers are rejected before usage is consulted; daily and velocity limits use the
+`PaymentUsagePort` snapshot with the explicit Cairo day and velocity window; a velocity
+breach sets `is_blocked`, `block_source = 'VELOCITY'`, `block_reason_code =
+'VELOCITY_LIMIT'`, `blocked_until` and the audit reason on the account row while
+preserving manual blocks and disabled accounts.
+
+What remains: a real `PaymentUsagePort` adapter over V7 `payments` (active holds plus
+completed payments per Cairo day and recent distinct attempts, excluding replays with no
+payment row) and wiring `FraudAdmissionService` into E3 `POST /api/v1/payments`, where
+idempotency claims happen before usage is read.
+
+Implementation files:
+
+- `src/main/java/com/paylink/fraud/domain/FraudAdmissionService.java`
+- `src/main/java/com/paylink/fraud/domain/CustomerLookup.java`
+- `src/main/java/com/paylink/fraud/infrastructure/AccountAccessCustomerLookup.java`
+- `src/main/java/com/paylink/payment/api/PaymentUsagePort.java`
+- `src/test/java/com/paylink/fraud/FraudAdmissionServiceIntegrationTest.java`
+- `src/test/java/com/paylink/fraud/infrastructure/AccountCustomerLookupTest.java`
+- `src/test/java/com/paylink/fraud/FraudRuleChainTest.java`

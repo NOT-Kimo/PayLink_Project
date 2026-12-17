@@ -30,7 +30,7 @@ class AccountAccessCustomerLookup implements CustomerLookup {
 
   @Override
   public Optional<Customer> lockById(UUID customerId) {
-    return Optional.empty();
+    return accounts.lockCustomer(customerId).map(this::map);
   }
 
   private Customer map(AccountAccess account) {
