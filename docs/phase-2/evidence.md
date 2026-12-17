@@ -1753,3 +1753,110 @@ The synchronization logs are in `C:\Users\PC\AppData\Local\Temp\opencode\` as
 `k5-audit-sync-main-cc43c53-clean-verify-java21.log` and
 `k5-audit-sync-main-cc43c53-topupnet-verify-java21.log`. Merge edits and the exact
 merge commit still require separate approval; no push or PR has been made.
+
+## K5 - combined completion: measured audit completeness and funded load fixture
+
+PR #43 was merged into `main` as
+`3886622bbc3d33d06ca084f2f9dac4ec920e1829`. The remaining K5 work is kept on
+one branch, `feat/k5-completion`, in `D:\coding\PayLink_Project_K5`; no commit
+from this branch has been pushed and no PR has been opened yet. All runs below
+use the portable Temurin Java `21.0.13.1` JDK through process-local `JAVA_HOME`
+and `PATH`; system Java and repository build settings are unchanged.
+
+### Measured audit completeness
+
+Added
+[AuditCompletenessIntegrationTest](../../src/test/java/com/paylink/wallet/AuditCompletenessIntegrationTest.java)
+and committed it as `07799d0`. It is a real PostgreSQL 16/Testcontainers
+characterization test of existing behavior, with no production changes.
+
+- Exercises two top-ups (card and agent cash), two holds, one capture with agent
+  commission and one release: **7/7 money movements audited = 100.00%**.
+- Exercises five named admin changes (`BILLER_CREATED`, `BILLER_UPDATED`,
+  `FEE_RULE_CREATED`, `FEE_RULE_UPDATED`, `LIMIT_POLICY_UPDATED`): **5/5
+  sampled admin changes audited = 100.00%**.
+- Verifies balanced journals, idempotent replay leaves audit and journal rows
+  unchanged, and audit action, subject, journal link, actor, reason,
+  correlation and occurrence timestamp.
+- Rolled-back negative controls delete or corrupt audit rows (missing, duplicate,
+  wrong subject, wrong actor, missing reason) and confirm the report detects
+  each break before restoring the complete evidence.
+- An assertion also requires exactly 12 audit rows, so an unexpected or orphan
+  audit record cannot hide behind the percentage.
+- Writes the bounded report to the ignored file `target/k5-audit-completeness.txt`.
+  This measurement covers the exercised wallet movements and named admin samples
+  only; it does not cover full payment admission/HC4, other admin actions or load
+  fixtures.
+
+Focused Java 21 validation of this test plus the five existing
+`WalletAuditRollbackIntegrationTest` cases passed **6 tests, 0 failures, 0 errors,
+0 skipped** (`k5-completeness-focused-java21.log`). No artificial red/green
+sequence was created for this characterization test.
+
+### Funded load fixture: Java 21 tool and acceptance tests
+
+The assistant-created Python spec `scripts/load/test_prepare_wallets.py` was
+read, its two acceptance cases were ported to Java/JUnit, and the Python file
+was deleted from disk before it was ever tracked. Its old Python red log is not
+cited as Java TDD evidence.
+
+- Red commit `a6ba212` added
+  [PrepareWalletsAcceptanceTest](../../src/test/java/com/paylink/load/PrepareWalletsAcceptanceTest.java).
+  It starts a local JDK `HttpServer` API double and launches the tool as a Java
+  subprocess. Focused Java 21 run produced **2 tests, 2 failures, 0 errors, 0
+  skipped**; both failed genuinely because
+  `com.paylink.load.PrepareWallets` did not exist yet
+  (`k5-load-java-red.log`).
+- Green commit `3a3f342` added
+  [PrepareWallets](../../src/main/java/com/paylink/load/PrepareWallets.java), a
+  plain Java 21 CLI using the JDK `HttpClient` and the project's Jackson
+  dependency. No new Maven dependency or `pom.xml` change was needed.
+  - Reads `PAYLINK_LOAD_PASSWORD` from the environment and never prints or writes
+    the password or access tokens to stdout, stderr or the manifest.
+  - Calls only existing HTTP APIs in order: register, login, verify when not
+    already verified, card top-up with a deterministic `Idempotency-Key`, and
+    wallet read.
+  - Uses deterministic synthetic `@example.test` emails, consecutive synthetic
+    phones and reusable idempotency keys per `--run-id`, so the same run reuses
+    the original top-up instead of crediting twice.
+  - Requires `VERIFIED` and at least `2000.00` available per customer, and writes
+    the manifest atomically only after every customer succeeds. Funding failures
+    exit nonzero, mention "fund", and publish no ready manifest.
+- Focused green run on Java 21 passed **2 tests, 0 failures, 0 errors, 0
+  skipped** (`k5-load-java-green.log`). Spotless was already clean; no
+  meaningful refactor was needed, so no empty refactor commit was invented.
+
+### Full 1,500-customer fixture verification
+
+Against a disposable PostgreSQL 16 container and the packaged Spring Boot
+application on Java 21.0.13.1:
+
+- Ran the tool with `--count 1500 --run-id k5-load-1500 --phone-start
+  01071000000` and a random synthetic password in `PAYLINK_LOAD_PASSWORD`.
+- Tool exited `0` in **359.7 seconds** and printed `Prepared 1500 verified funded
+  customers`.
+- Manifest contains **1,500 customers**, minimum available `2000.00`, and every
+  customer is `VERIFIED` with `ready: true`.
+- Direct database query confirmed **1,500 matching accounts**, **1,500
+  top-ups**, **1,500 verified customers**, and minimum ledger balance
+  **`2000.00`** (enough for four `352.50` payments).
+- The manifest and app/database were disposable and are not committed; the
+  disposable app process and container were stopped and removed after the check.
+- Log: `k5-load-real-1500.log`; manifest:
+  `k5-load-manifest-1500.json` in the OpenCode temp directory.
+
+### Combined verification and remaining K5 blocker
+
+| Date | Tested tree | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `3886622` plus `07799d0`, `a6ba212`, `3a3f342` | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **289 tests, 0 failures, 0 errors, 0 skipped** across 45 Surefire XML reports. Spotless passed, domain coverage passed (**1289/1380 domain lines, 93.41%**), and `target/app.jar` built. The known suite-wide Surefire 30-second shutdown timeout reproduced despite `BUILD SUCCESS` and exit code 0. Log: `k5-completion-clean-verify-java21.log`. |
+
+Full HC4 is still **not complete**. It requires the real payment-admission flow
+and winner completion through a controllable biller, which current `main` does
+not contain. PR #33 was last checked open, draft and conflicting at
+`8b9a9b1369dfbebb4b759f72a566f6a98dfdb193`, with remote head unchanged during
+this session; it and the payment-admission code were not modified, and no
+admission implementation was fabricated to claim HC4. K6 rollback evidence and
+the separate Surefire shutdown lifecycle issue remain outside this task. The
+funded load fixture and bounded audit measurement are complete; K5 overall is
+not claimed complete until HC4 is genuinely available and verified.
