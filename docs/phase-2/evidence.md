@@ -1138,3 +1138,66 @@ Implementation files:
 | 2026-12-17 | `69104bafa451ffb1e229b4a5bc78493763c10a0d` (red) | `.\mvnw.cmd "-Dtest=WalletReservePortIntegrationTest" test -B` | 8 run, 3 failures and 5 errors, all "no qualifying bean of type `WalletPort`"; 0 skipped. |
 | 2026-12-17 | `a1db5321def46c7913ee885084168136093f3993` (green) | `.\mvnw.cmd "-Dtest=WalletReservePortIntegrationTest" test -B` | 8 passed, no failures, errors, or skips. |
 | 2026-12-17 | `a1db5321def46c7913ee885084168136093f3993` (green) | `.\mvnw.cmd verify -B` | 197 passed (189 existing + 8 new), no failures, errors, or skips; BUILD SUCCESS. |
+
+## A4 - Settlement load and reconciliation report (FR-24, FR-25, HC7)
+
+On `feat/settlement-report`, `SettlementReportTest` covers the A4 acceptance
+criteria with PostgreSQL 16 Testcontainers and fakes for the payment ports:
+
+- a valid complete UTF-8 CSV (`<BILLER>-<YYYY-MM-DD>.csv`, agreed header and
+  strict amount/currency/status/date checks) is stored as `PROCESSED`, its rows
+  are persisted, matched payments produce no discrepancy, and
+  `SettlementFileReady.v1` is published in-app after commit;
+- HC7: `SUCCESS` claims against `FAILED` or `REFUNDED` local payments create one
+  `STATUS_MISMATCH` row per payment and never call `PaymentResultPort.resolve`;
+  replaying the same file returns the same `fileId` with no new rows or events;
+- a complete valid file confirms covered `UNKNOWN` payments (`CONFIRMED`) and
+  refuses absent `UNKNOWN` payments with `ABSENT_FROM_SETTLEMENT`; an amount
+  mismatch or missing local reference creates a discrepancy without resolving;
+- empty, malformed, duplicate-reference or wrong-date files are stored as
+  `REJECTED` with the error code, write no records/discrepancies, publish no
+  event and never release holds; a second processed version for the same
+  biller/day is rejected as `CONFLICTING_VERSION`;
+- the nightly job scans `PAYLINK_SETTLEMENT_DIR` with an injectable `Clock` and
+  is idempotent; `GET /api/v1/support/reconciliation/reports` requires
+  `SUPPORT`, validates query parameters, and returns the file with counts and
+  discrepancies.
+
+`SettlementReconciliationService` handles import, validation, comparison and
+resolution through `CatalogPort`, `PaymentLookupPort` and `PaymentResultPort`.
+`CatalogPort` gained `findBillerId(String)` so reconciliation resolves the
+biller ID through the catalog port instead of reading catalog tables.
+`V11__settlement_reconciliation.sql` lives in `db/reconciliation` and is gated
+by `paylink.reconciliation.persistence-enabled` (similar to V10 notifications)
+until V7-V10 land on `main`; the deferred `payments` foreign keys are left as
+plain UUID columns until V8 lands.
+
+Dependency note: `PaymentLookupPort`, `PaymentSnapshot`, `PaymentResultPort`
+and their DTOs are defined under `com.paylink.payment.api` matching
+`docs/phase-2/contracts.md`; ElSayed's real payment implementation will provide
+the production ports. Azzam's V12 Stage B outbox/broker binding is not wired;
+the event is Stage A in-app after commit, and the test fake proves only this
+module's call contract and after-commit publication.
+
+Implementation files:
+
+- `src/main/java/com/paylink/payment/api/PaymentLookupPort.java`
+- `src/main/java/com/paylink/payment/api/PaymentSnapshot.java`
+- `src/main/java/com/paylink/payment/api/PaymentState.java`
+- `src/main/java/com/paylink/payment/api/PaymentResultPort.java`
+- `src/main/java/com/paylink/payment/api/FinalOutcome.java`
+- `src/main/java/com/paylink/payment/api/ResolutionSource.java`
+- `src/main/java/com/paylink/payment/api/ResolutionResult.java`
+- `src/main/java/com/paylink/payment/api/FailureReason.java`
+- `src/main/java/com/paylink/reconciliation/api/SettlementFileReadyEvent.java`
+- `src/main/java/com/paylink/reconciliation/api/ReconciliationReportController.java`
+- `src/main/java/com/paylink/reconciliation/domain/*.java`
+- `src/main/java/com/paylink/reconciliation/infrastructure/*.java`
+- `src/main/resources/db/reconciliation/V11__settlement_reconciliation.sql`
+- `src/test/java/com/paylink/reconciliation/SettlementReportTest.java`
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | working tree (test-only) | `.\mvnw.cmd "-Dtest=SettlementReportTest" test -B` | Compilation failed: production classes and shared payment API symbols did not exist yet; no production code existed when the test was first written. |
+| 2026-12-17 | working tree (implementation) | `.\mvnw.cmd "-Dtest=SettlementReportTest" test -B` | 16 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
+| 2026-12-17 | working tree (implementation) | `.\mvnw.cmd verify -B` | 219 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
