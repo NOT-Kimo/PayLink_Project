@@ -44,6 +44,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @Testcontainers
 class WalletReservePortIntegrationTest {
 
+  private static final UUID ELECTRICITY_SERVICE_ID =
+      UUID.fromString("00000000-0000-0000-0000-000000000001");
+
   @Container static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
 
   @Autowired private ObjectProvider<WalletPort> walletPorts;
@@ -62,7 +65,7 @@ class WalletReservePortIntegrationTest {
   @Test
   void reserveMovesAvailableToHeldWithOneBalancedJournalAndAudit() {
     Fixture customer = fundedCustomer("500.00");
-    UUID paymentId = UUID.randomUUID();
+    UUID paymentId = payment(customer);
 
     ReserveResult result = inTransaction(() -> reserve(paymentId, customer, "352.50"));
 
@@ -94,7 +97,7 @@ class WalletReservePortIntegrationTest {
   @Test
   void reserveReplaysAnIdenticalRequestWithoutMovingMoneyTwice() {
     Fixture customer = fundedCustomer("500.00");
-    UUID paymentId = UUID.randomUUID();
+    UUID paymentId = payment(customer);
 
     ReserveResult first = inTransaction(() -> reserve(paymentId, customer, "352.50"));
     ReserveResult replay = inTransaction(() -> reserve(paymentId, customer, "352.50"));
@@ -112,7 +115,7 @@ class WalletReservePortIntegrationTest {
   @Test
   void reserveConflictsOnADifferentAmountForTheSamePaymentAndPostsNothing() {
     Fixture customer = fundedCustomer("500.00");
-    UUID paymentId = UUID.randomUUID();
+    UUID paymentId = payment(customer);
     inTransaction(() -> reserve(paymentId, customer, "352.50"));
 
     ReserveResult conflict = inTransaction(() -> reserve(paymentId, customer, "100.00"));
@@ -131,7 +134,7 @@ class WalletReservePortIntegrationTest {
   @Test
   void reserveWithoutEnoughMoneyPostsNothing() {
     Fixture customer = fundedCustomer("500.00");
-    UUID paymentId = UUID.randomUUID();
+    UUID paymentId = payment(customer);
 
     ReserveResult result = inTransaction(() -> reserve(paymentId, customer, "500.01"));
 
@@ -148,7 +151,7 @@ class WalletReservePortIntegrationTest {
   @Test
   void reserveRequiresTheCallersTransaction() {
     Fixture customer = fundedCustomer("500.00");
-    UUID paymentId = UUID.randomUUID();
+    UUID paymentId = payment(customer);
 
     assertThrows(IllegalStateException.class, () -> reserve(paymentId, customer, "352.50"));
 
@@ -161,7 +164,7 @@ class WalletReservePortIntegrationTest {
   @Test
   void failedCallerTransactionRollsBackTheHoldJournalAndAudit() {
     Fixture customer = fundedCustomer("500.00");
-    UUID paymentId = UUID.randomUUID();
+    UUID paymentId = payment(customer);
 
     assertThrows(
         IllegalStateException.class,
@@ -187,8 +190,8 @@ class WalletReservePortIntegrationTest {
   @Test
   void concurrentReservesAdmitExactlyOnePayment() throws Exception {
     Fixture customer = fundedCustomer("500.00");
-    UUID firstPaymentId = UUID.randomUUID();
-    UUID secondPaymentId = UUID.randomUUID();
+    UUID firstPaymentId = payment(customer);
+    UUID secondPaymentId = payment(customer);
     CyclicBarrier start = new CyclicBarrier(2);
     ExecutorService executor = Executors.newFixedThreadPool(2);
 
@@ -222,7 +225,7 @@ class WalletReservePortIntegrationTest {
   @Test
   void reserveRejectsInvalidAmountsAndUnknownWalletsWithoutPosting() {
     Fixture customer = fundedCustomer("500.00");
-    UUID paymentId = UUID.randomUUID();
+    UUID paymentId = payment(customer);
     UUID unknownWalletId = UUID.randomUUID();
 
     assertAll(
@@ -291,6 +294,26 @@ class WalletReservePortIntegrationTest {
     } catch (Exception exception) {
       throw new IllegalStateException(exception);
     }
+  }
+
+  private UUID payment(Fixture customer) {
+    UUID paymentId = UUID.randomUUID();
+    jdbc.update(
+        """
+        INSERT INTO payments (
+            id, reference, customer_account_id, initiated_by_account_id,
+            funding_wallet_id, service_id, input_values,
+            bill_amount, fee_amount, total_amount, status)
+        VALUES (?, ?, ?, ?, ?, ?, '{"meter_number":"1000000001"}'::jsonb,
+                350.00, 2.50, 352.50, 'Initiated')
+        """,
+        paymentId,
+        "PL-RESERVE-" + paymentId,
+        customer.accountId(),
+        customer.accountId(),
+        customer.walletId(),
+        ELECTRICITY_SERVICE_ID);
+    return paymentId;
   }
 
   private Fixture fundedCustomer(String funding) {
