@@ -1,22 +1,30 @@
 package com.paylink.wallet.infrastructure;
 
+import com.paylink.wallet.api.CaptureResult;
 import com.paylink.wallet.api.ReserveResult;
 import com.paylink.wallet.domain.WalletPostingStore;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Postgres-backed reserve: locks the wallet, then writes the hold, journal and entries. */
+/**
+ * Postgres-backed reserve and capture: locks the wallet, then writes the hold or resolution journal
+ * and entries.
+ */
 @Repository
 class JpaWalletPostingStore implements WalletPostingStore {
 
   private static final String WALLET_AVAILABLE = "WALLET_AVAILABLE";
   private static final String WALLET_HELD = "WALLET_HELD";
+  private static final String BILLER_PAYABLE = "BILLER_PAYABLE";
+  private static final String FEE_REVENUE = "FEE_REVENUE";
   private static final String HOLD = "HOLD";
+  private static final String CAPTURE = "CAPTURE";
 
   private final EntityManager entities;
 
@@ -102,6 +110,203 @@ class JpaWalletPostingStore implements WalletPostingStore {
         .executeUpdate();
 
     return new PostingOutcome(ReserveResult.held(holdId, journalId), true);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public CaptureOutcome capture(
+      UUID paymentId, UUID billerId, BigDecimal billAmount, BigDecimal fee) {
+    List<Object[]> located =
+        entities
+            .createNativeQuery(
+                "SELECT wallet_id FROM wallet_holds WHERE payment_id = :paymentId", Object[].class)
+            .setParameter("paymentId", paymentId)
+            .getResultList();
+    if (located.isEmpty()) {
+      return new CaptureOutcome(CaptureResult.conflict(), false);
+    }
+    UUID walletId = (UUID) located.get(0)[0];
+    if (!walletExistsForUpdate(walletId)) {
+      throw new IllegalStateException("Wallet disappeared before it could be locked: " + walletId);
+    }
+
+    List<Object[]> holds =
+        entities
+            .createNativeQuery(
+                """
+                SELECT amount, status, resolution_transaction_id
+                FROM wallet_holds
+                WHERE payment_id = :paymentId
+                FOR UPDATE
+                """,
+                Object[].class)
+            .setParameter("paymentId", paymentId)
+            .getResultList();
+    if (holds.isEmpty()) {
+      return new CaptureOutcome(CaptureResult.conflict(), false);
+    }
+    Object[] hold = holds.get(0);
+    BigDecimal heldAmount = (BigDecimal) hold[0];
+    String status = (String) hold[1];
+    UUID resolutionJournalId = (UUID) hold[2];
+
+    if ("CAPTURED".equals(status)) {
+      if (resolutionJournalId != null
+          && captureMatches(resolutionJournalId, billerId, billAmount, fee)) {
+        return new CaptureOutcome(
+            CaptureResult.captured(resolutionJournalId, Optional.empty()), false);
+      }
+      return new CaptureOutcome(CaptureResult.conflict(), false);
+    }
+    if (!"HELD".equals(status) || billAmount.add(fee).compareTo(heldAmount) != 0) {
+      return new CaptureOutcome(CaptureResult.conflict(), false);
+    }
+
+    UUID journalId = UUID.randomUUID();
+    UUID heldAccountId = ledgerAccountId(walletId, WALLET_HELD);
+    UUID billerAccountId = ensureBillerPayableAccount(billerId);
+    UUID feeAccountId = fee.signum() > 0 ? ensureFeeRevenueAccount() : null;
+
+    entities
+        .createNativeQuery(
+            """
+            INSERT INTO ledger_transactions (
+                id, payment_id, operation_key, operation_type, currency, description)
+            VALUES (:id, :paymentId, :operationKey, :operationType, 'EGP', 'Payment capture')
+            """)
+        .setParameter("id", journalId)
+        .setParameter("paymentId", paymentId)
+        .setParameter("operationKey", paymentId + ":" + CAPTURE)
+        .setParameter("operationType", CAPTURE)
+        .executeUpdate();
+
+    insertEntry(journalId, heldAccountId, 1, "DEBIT", heldAmount);
+    insertEntry(journalId, billerAccountId, 2, "CREDIT", billAmount);
+    if (feeAccountId != null) {
+      insertEntry(journalId, feeAccountId, 3, "CREDIT", fee);
+    }
+
+    entities
+        .createNativeQuery(
+            """
+            UPDATE wallet_holds
+            SET status = 'CAPTURED',
+                resolution_transaction_id = :journalId,
+                resolved_at = CURRENT_TIMESTAMP
+            WHERE payment_id = :paymentId
+            """)
+        .setParameter("journalId", journalId)
+        .setParameter("paymentId", paymentId)
+        .executeUpdate();
+
+    return new CaptureOutcome(CaptureResult.captured(journalId, Optional.empty()), true);
+  }
+
+  private boolean captureMatches(
+      UUID journalId, UUID billerId, BigDecimal billAmount, BigDecimal fee) {
+    List<Object[]> entries =
+        entities
+            .createNativeQuery(
+                """
+                SELECT e.entry_side, e.amount, la.account_kind, la.biller_id
+                FROM ledger_entries e
+                JOIN ledger_accounts la ON la.id = e.ledger_account_id
+                WHERE e.transaction_id = :journalId
+                """,
+                Object[].class)
+            .setParameter("journalId", journalId)
+            .getResultList();
+    if (entries.size() != (fee.signum() > 0 ? 3 : 2)) {
+      return false;
+    }
+    boolean heldMatched = false;
+    boolean billerMatched = false;
+    boolean feeMatched = fee.signum() == 0;
+    for (Object[] entry : entries) {
+      String side = (String) entry[0];
+      BigDecimal amount = (BigDecimal) entry[1];
+      String kind = (String) entry[2];
+      UUID entryBillerId = (UUID) entry[3];
+      switch (kind) {
+        case WALLET_HELD -> {
+          if (!"DEBIT".equals(side) || amount.compareTo(billAmount.add(fee)) != 0) {
+            return false;
+          }
+          heldMatched = true;
+        }
+        case BILLER_PAYABLE -> {
+          if (!"CREDIT".equals(side)
+              || amount.compareTo(billAmount) != 0
+              || !billerId.equals(entryBillerId)) {
+            return false;
+          }
+          billerMatched = true;
+        }
+        case FEE_REVENUE -> {
+          if (!"CREDIT".equals(side) || amount.compareTo(fee) != 0) {
+            return false;
+          }
+          feeMatched = true;
+        }
+        default -> {
+          return false;
+        }
+      }
+    }
+    return heldMatched && billerMatched && feeMatched;
+  }
+
+  private void insertEntry(
+      UUID journalId, UUID accountId, int lineNumber, String side, BigDecimal amount) {
+    entities
+        .createNativeQuery(
+            """
+            INSERT INTO ledger_entries (
+                id, transaction_id, ledger_account_id, line_number, entry_side, amount)
+            VALUES (gen_random_uuid(), :journalId, :accountId, :lineNumber, :side, :amount)
+            """)
+        .setParameter("journalId", journalId)
+        .setParameter("accountId", accountId)
+        .setParameter("lineNumber", lineNumber)
+        .setParameter("side", side)
+        .setParameter("amount", amount)
+        .executeUpdate();
+  }
+
+  private UUID ensureBillerPayableAccount(UUID billerId) {
+    entities
+        .createNativeQuery(
+            """
+            INSERT INTO ledger_accounts (
+                id, biller_id, code, account_kind, normal_side, currency)
+            VALUES (gen_random_uuid(), :billerId, :code, 'BILLER_PAYABLE', 'CREDIT', 'EGP')
+            ON CONFLICT (biller_id, account_kind, currency) DO NOTHING
+            """)
+        .setParameter("billerId", billerId)
+        .setParameter("code", BILLER_PAYABLE + ":" + billerId)
+        .executeUpdate();
+    return (UUID)
+        entities
+            .createNativeQuery(
+                "SELECT id FROM ledger_accounts WHERE biller_id = :billerId "
+                    + "AND account_kind = 'BILLER_PAYABLE'")
+            .setParameter("billerId", billerId)
+            .getSingleResult();
+  }
+
+  private UUID ensureFeeRevenueAccount() {
+    entities
+        .createNativeQuery(
+            """
+            INSERT INTO ledger_accounts (id, code, account_kind, normal_side, currency)
+            VALUES (gen_random_uuid(), 'FEE_REVENUE', 'FEE_REVENUE', 'CREDIT', 'EGP')
+            ON CONFLICT (code) DO NOTHING
+            """)
+        .executeUpdate();
+    return (UUID)
+        entities
+            .createNativeQuery("SELECT id FROM ledger_accounts WHERE code = 'FEE_REVENUE'")
+            .getSingleResult();
   }
 
   private boolean walletExistsForUpdate(UUID walletId) {

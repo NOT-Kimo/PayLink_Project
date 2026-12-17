@@ -1406,3 +1406,32 @@ slice.
 Next: after edit approval and a separate red-commit approval, add the public
 result shape and capture implementation for this no-commission slice. Release,
 positive commission posting and ledger lookup remain separate steps.
+
+## K4 — capture without commission: green step
+
+[AgentCommission](../../src/main/java/com/paylink/wallet/api/AgentCommission.java)
+and [CaptureResult](../../src/main/java/com/paylink/wallet/api/CaptureResult.java)
+add the public API shapes; `WalletPort.capture(...)` now matches the K4 contract.
+`WalletPostingService` validates positive bill and non-negative fee amounts,
+requires the caller's transaction, rejects a non-empty commission explicitly in
+this slice, and writes one `PAYMENT_CAPTURED` audit event only when a new
+capture journal is created. `JpaWalletPostingStore` locks the hold's wallet
+before the hold, consumes a `HELD` hold whose total matches bill plus fee,
+creates system `BILLER_PAYABLE` and optional `FEE_REVENUE` accounts on demand,
+posts one balanced `CAPTURE` journal, marks the hold `CAPTURED` with the
+resolution journal, and verifies the journal lines for identical replays.
+Conflicts post nothing and leave the hold unchanged.
+
+The red test's three-decimal fee assertion was corrected to call
+`WalletPort.capture` with the raw `BigDecimal("2.501")`; the previous version
+went through the test helper's `setScale(2)` and could not exercise service
+validation. No assertion was removed.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `45a044d` plus local green edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletCapturePortIntegrationTest" test -B` | **7 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed. |
+| 2026-12-17 | `45a044d` plus local green edits (uncommitted) | `.\mvnw.cmd verify -B` | **248 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed, domain coverage checks met, and `target/app.jar` was built. |
+
+Next: release and conflict resolution red tests, then positive commission
+posting and immutable ledger-by-payment lookup as separate steps. K5/K6 and
+payment admission remain outside this work.

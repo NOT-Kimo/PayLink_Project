@@ -232,7 +232,17 @@ class WalletCapturePortIntegrationTest {
         () ->
             assertThrows(
                 IllegalArgumentException.class,
-                () -> inTransaction(() -> capture(paymentId, "350.00", "2.501", systemAudit()))),
+                () ->
+                    inTransaction(
+                        () ->
+                            walletPort()
+                                .capture(
+                                    paymentId,
+                                    ELECTROCO_BILLER_ID,
+                                    money("350.00"),
+                                    new BigDecimal("2.501"),
+                                    Optional.empty(),
+                                    systemAudit()))),
         () -> assertEquals("HELD", holdRow(paymentId).get("status")),
         () -> assertEquals(0, journalCountByKey(paymentId + ":CAPTURE")),
         () -> assertEquals(0, auditCount("PAYMENT_CAPTURED", paymentId)),
