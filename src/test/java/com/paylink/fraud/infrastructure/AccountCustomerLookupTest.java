@@ -15,8 +15,10 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -115,6 +117,21 @@ class AccountCustomerLookupTest {
   }
 
   @Test
+  void lockByIdMapsLockedCustomer() {
+    accounts.put(account("BASIC", "ACTIVE", Optional.empty()));
+
+    assertThat(lookup.lockById(CUSTOMER_ID))
+        .contains(new Customer(CUSTOMER_ID, VerificationLevel.BASIC, true, false));
+    assertThat(accounts.lockedIds()).contains(CUSTOMER_ID);
+  }
+
+  @Test
+  void lockByIdReturnsEmptyForUnknownAccount() {
+    assertThat(lookup.lockById(CUSTOMER_ID)).isEmpty();
+    assertThat(accounts.lockedIds()).contains(CUSTOMER_ID);
+  }
+
+  @Test
   void unknownVerificationLevelFailsFast() {
     accounts.put(account("GOLD", "ACTIVE", Optional.empty()));
 
@@ -133,9 +150,14 @@ class AccountCustomerLookupTest {
 
   private static final class FakeAccountAccessPort implements AccountAccessPort {
     private final Map<UUID, AccountAccess> byId = new HashMap<>();
+    private final Set<UUID> lockedIds = new HashSet<>();
 
     void put(AccountAccess account) {
       byId.put(account.accountId(), account);
+    }
+
+    Set<UUID> lockedIds() {
+      return lockedIds;
     }
 
     @Override
@@ -145,6 +167,7 @@ class AccountCustomerLookupTest {
 
     @Override
     public Optional<AccountAccess> lockCustomer(UUID customerId) {
+      lockedIds.add(customerId);
       return findById(customerId);
     }
 

@@ -8,4 +8,7 @@ import java.util.UUID;
 public interface CustomerLookup {
 
   Optional<Customer> findById(UUID customerId);
+
+  /** Locks the customer row for the caller's transaction and returns its fraud view. */
+  Optional<Customer> lockById(UUID customerId);
 }

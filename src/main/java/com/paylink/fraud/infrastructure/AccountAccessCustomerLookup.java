@@ -28,6 +28,11 @@ class AccountAccessCustomerLookup implements CustomerLookup {
     return accounts.findById(customerId).map(this::map);
   }
 
+  @Override
+  public Optional<Customer> lockById(UUID customerId) {
+    return Optional.empty();
+  }
+
   private Customer map(AccountAccess account) {
     Instant now = clock.instant();
     boolean restricted =
