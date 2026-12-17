@@ -1941,6 +1941,22 @@ ElectroCo tests - no Payment, Catalog, Fees or Wallet edits.
 | 2026-12-18 | `057043e` (green targeted) | `.\mvnw.cmd "-Dtest=ElectroCoV2ContractTest,BillerContractTest" test -B`; `.\mvnw.cmd -f mock-billers\electroco\pom.xml test -B` | 10/10 and 9/9 passed (V1 3, V2 6); BUILD SUCCESS. |
 | 2026-12-18 | `057043e` (full) | `.\mvnw.cmd verify -B` | 290 passed, 0 failures, 0 errors, 0 skipped; Spotless, domain coverage and `target/app.jar` passed; BUILD SUCCESS. |
 
+## Z4 - CI Compose wait timeout raised to 300s
+
+On 2026-12-18 the `chore/ci-wait-timeout` branch, based on `9f8c8eb`, raises
+the hosted `build` job's Compose smoke `--wait-timeout` from 120s to 300s.
+Since PR #44 the stack has six first-boot services (db, app, three mock
+billers, RabbitMQ); 120s was sized for the old two-service Phase 1 stack and
+risks a flaky hosted timeout even though the same stack is locally healthy in
+~30s. The `deploy` job already used 300s. No other workflow behavior changes:
+triggers, the required `build` check name, coverage/OpenAPI gates, and the
+main-push-only packaging/deploy conditions are untouched.
+
+Validation: `ci.yml` re-parsed as YAML in a throwaway container with the Z5
+structural assertions still passing (jobs, needs, conditions, runner labels,
+concurrency); `docker compose --env-file .env.example config --quiet`
+passed. No Java/build inputs changed, so no Maven run was needed.
+
 ## Z6 - Demo CLI first half, README, and deployment comparison
 
 On 2026-12-17 the `feat/demo-cli` branch, based on `e9c6c50` (PR #45), starts

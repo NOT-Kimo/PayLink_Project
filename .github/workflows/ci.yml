@@ -76,7 +76,7 @@ jobs:
         run: docker compose --env-file .env.example build
 
       - name: Start Compose stack
-        run: docker compose --env-file .env.example up -d --no-build --wait --wait-timeout 120
+        run: docker compose --env-file .env.example up -d --no-build --wait --wait-timeout 300
 
       - name: Check application health and OpenAPI
         run: |
