@@ -39,6 +39,7 @@ import tools.jackson.databind.ObjectMapper;
 class BillerContractTest {
 
   private static final UUID PAYMENT_ID = UUID.fromString("00000000-0000-4000-8000-000000000042");
+  private static final String ELECTROCO_SECRET = "test-electroco-secret";
 
   private final ObjectMapper json = new ObjectMapper();
   private final List<RecordedRequest> requests = Collections.synchronizedList(new ArrayList<>());
@@ -58,22 +59,23 @@ class BillerContractTest {
         stub(
             (exchange, body) -> {
               switch (exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath()) {
-                case "POST /v1/inquiries" ->
+                case "POST /v2/inquiries" ->
                     respond(
                         exchange,
                         200,
-                        "{\"amountEgp\":\"350.00\",\"invoiceRef\":\"EL-INV-1000000001\"}");
-                case "POST /v1/payments" ->
+                        "{\"amountPiasters\":35000,\"invoiceRef\":\"EL-INV-1000000001\"}");
+                case "POST /v2/payments" ->
                     respond(
-                        exchange, 200, "{\"status\":\"CONFIRMED\",\"providerRef\":\"EL-PL-001\"}");
-                case "GET /v1/payments/PL-001" ->
+                        exchange, 200, "{\"status\":\"CONFIRMED\",\"receiptRef\":\"EL-PL-001\"}");
+                case "GET /v2/payments/PL-001" ->
                     respond(
-                        exchange, 200, "{\"status\":\"CONFIRMED\",\"providerRef\":\"EL-PL-001\"}");
+                        exchange, 200, "{\"status\":\"CONFIRMED\",\"receiptRef\":\"EL-PL-001\"}");
                 default -> respond(exchange, 404, "{}");
               }
             });
     ElectroCoAdapter adapter =
-        new ElectroCoAdapter("ELECTROCO", base.toString(), Duration.ofSeconds(2), json);
+        new ElectroCoAdapter(
+            "ELECTROCO", base.toString(), Duration.ofSeconds(2), ELECTROCO_SECRET, json);
 
     BillerInquiryResult inquiry =
         adapter.inquire(
@@ -106,19 +108,19 @@ class BillerContractTest {
         1,
         requests.stream()
             .filter(request -> request.method().equals("POST"))
-            .filter(request -> request.path().equals("/v1/payments"))
+            .filter(request -> request.path().equals("/v2/payments"))
             .count());
 
     JsonNode paymentBody =
         json.readTree(
             requests.stream()
-                .filter(request -> request.path().equals("/v1/payments"))
+                .filter(request -> request.path().equals("/v2/payments"))
                 .findFirst()
                 .orElseThrow()
                 .body());
-    assertEquals("PL-001", paymentBody.get("reference").asString());
-    assertEquals("1000000001", paymentBody.get("meterNumber").asString());
-    assertEquals("350.00", paymentBody.get("amountEgp").asString());
+    assertEquals("PL-001", paymentBody.get("requestRef").asString());
+    assertEquals("1000000001", paymentBody.get("meterId").asString());
+    assertEquals(35000, paymentBody.get("amountPiasters").asInt());
   }
 
   @Test
@@ -298,7 +300,8 @@ class BillerContractTest {
               respond(exchange, 200, "{\"status\":\"CONFIRMED\",\"providerRef\":\"EL-PL-SLOW\"}");
             });
     ElectroCoAdapter adapter =
-        new ElectroCoAdapter("ELECTROCO", base.toString(), Duration.ofMillis(120), json);
+        new ElectroCoAdapter(
+            "ELECTROCO", base.toString(), Duration.ofMillis(120), ELECTROCO_SECRET, json);
 
     long started = System.nanoTime();
     BillerResult result =
