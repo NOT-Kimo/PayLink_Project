@@ -3,6 +3,7 @@ package com.paylink.wallet;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.paylink.wallet.api.AgentCommission;
 import com.paylink.wallet.api.AuditContext;
 import com.paylink.wallet.api.CaptureResult;
+import com.paylink.wallet.api.ReleaseResult;
 import com.paylink.wallet.api.ReserveResult;
 import com.paylink.wallet.api.WalletPort;
 import com.paylink.wallet.domain.TopUpService;
@@ -23,6 +25,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
@@ -35,6 +40,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.ObjectMapper;
 
 /** Real audit-insert failures must roll back wallet writes, including an earlier capture audit. */
 @SpringBootTest
@@ -56,6 +62,8 @@ class WalletAuditRollbackIntegrationTest {
 
   @Autowired private JdbcTemplate jdbc;
 
+  @Autowired private ObjectMapper json;
+
   @Autowired private PlatformTransactionManager transactionManager;
 
   @DynamicPropertySource
@@ -67,26 +75,39 @@ class WalletAuditRollbackIntegrationTest {
 
   @BeforeAll
   static void installAuditFailureTrigger(@Autowired JdbcTemplate jdbc) {
-    // This disposable database keeps the real adapter; only the selected transaction is faulted.
+    // Committed fault controls let top-ups start their own real service transaction.
+    jdbc.execute(
+        """
+        CREATE TABLE k5_audit_faults (
+            correlation_id varchar(120) PRIMARY KEY,
+            action varchar(80) NOT NULL,
+            idempotency_key varchar(160))
+        """);
     jdbc.execute(
         """
         CREATE FUNCTION k5_fail_selected_audit() RETURNS trigger LANGUAGE plpgsql AS $$
         DECLARE
             entry_count integer;
+            claim_key text;
         BEGIN
-            IF NEW.action IS DISTINCT FROM current_setting('paylink_test.fail_action', true)
-                OR NEW.subject_id::text IS DISTINCT FROM
-                   current_setting('paylink_test.fail_payment', true) THEN
+            SELECT idempotency_key INTO claim_key FROM k5_audit_faults
+            WHERE correlation_id = NEW.correlation_id AND action = NEW.action;
+            IF NOT FOUND THEN
                 RETURN NEW;
             END IF;
 
             SELECT count(*) INTO entry_count FROM ledger_entries
             WHERE transaction_id = NEW.ledger_transaction_id;
-            IF entry_count <> 2 OR NOT EXISTS (
+            IF entry_count <> 2 THEN
+                RAISE EXCEPTION 'Audit fault reached before its journal and entries'
+                    USING ERRCODE = 'P9992';
+            END IF;
+
+            IF NEW.subject_type = 'PAYMENT' AND NOT EXISTS (
                 SELECT 1 FROM ledger_transactions
                 WHERE id = NEW.ledger_transaction_id AND payment_id = NEW.subject_id
             ) THEN
-                RAISE EXCEPTION 'Audit fault reached before its journal and entries'
+                RAISE EXCEPTION 'Audit fault journal does not belong to the payment'
                     USING ERRCODE = 'P9992';
             END IF;
 
@@ -97,6 +118,19 @@ class WalletAuditRollbackIntegrationTest {
                         AND hold_transaction_id = NEW.ledger_transaction_id
                 ) THEN
                     RAISE EXCEPTION 'Audit fault reached before the hold'
+                        USING ERRCODE = 'P9992';
+                END IF;
+            ELSIF NEW.action = 'HOLD_RELEASED' THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM wallet_holds hold
+                    JOIN ledger_transactions journal
+                        ON journal.id = hold.resolution_transaction_id
+                    WHERE hold.payment_id = NEW.subject_id AND hold.status = 'RELEASED'
+                        AND hold.resolved_at IS NOT NULL
+                        AND journal.id = NEW.ledger_transaction_id
+                        AND journal.operation_type = 'RELEASE'
+                ) THEN
+                    RAISE EXCEPTION 'Audit fault reached before release resolution'
                         USING ERRCODE = 'P9992';
                 END IF;
             ELSIF NEW.action = 'COMMISSION_POSTED' THEN
@@ -121,6 +155,28 @@ class WalletAuditRollbackIntegrationTest {
                     RAISE EXCEPTION 'Commission audit fault reached before capture and its audit'
                         USING ERRCODE = 'P9992';
                 END IF;
+            ELSIF NEW.action = 'TOPUP_COMPLETED' AND NEW.subject_type = 'WALLET_TOPUP' THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM wallet_topups topup
+                    JOIN ledger_transactions journal
+                        ON journal.id = topup.completed_transaction_id
+                    JOIN idempotency_records claim
+                        ON claim.initiator_account_id = topup.initiated_by_account_id
+                    WHERE topup.id = NEW.subject_id AND topup.status = 'COMPLETED'
+                        AND topup.completed_at IS NOT NULL
+                        AND topup.initiated_by_account_id = NEW.actor_account_id
+                        AND journal.id = NEW.ledger_transaction_id
+                        AND journal.topup_id = topup.id AND journal.operation_type = 'TOPUP'
+                        AND topup.method IN ('CARD', 'CASH')
+                        AND claim.operation = CASE topup.method
+                            WHEN 'CARD' THEN 'CARD_TOPUP' ELSE 'AGENT_CASH_TOPUP' END
+                        AND claim.idempotency_key = claim_key AND claim.status = 'CLAIMED'
+                        AND claim.topup_id IS NULL AND claim.response_status IS NULL
+                        AND claim.finished_at IS NULL
+                ) THEN
+                    RAISE EXCEPTION 'Audit fault reached before completed top-up and its claim'
+                        USING ERRCODE = 'P9992';
+                END IF;
             ELSE
                 RAISE EXCEPTION 'Unexpected audit fault action' USING ERRCODE = 'P9992';
             END IF;
@@ -134,7 +190,7 @@ class WalletAuditRollbackIntegrationTest {
         """
         CREATE TRIGGER k5_fail_selected_audit
         BEFORE INSERT ON audit_events
-        FOR EACH ROW WHEN (NEW.subject_type = 'PAYMENT')
+        FOR EACH ROW WHEN (NEW.subject_type IN ('PAYMENT', 'WALLET_TOPUP'))
         EXECUTE FUNCTION k5_fail_selected_audit()
         """);
   }
@@ -145,17 +201,8 @@ class WalletAuditRollbackIntegrationTest {
     UUID paymentId = payment(customer, null);
     DatabaseSnapshot before = snapshot();
 
-    DataAccessException failure =
-        assertThrows(
-            DataAccessException.class,
-            () ->
-                inTransaction(
-                    () -> {
-                      failAudit(paymentId, "HOLD_RESERVED");
-                      return reserve(paymentId, customer);
-                    }));
-
-    assertInjectedFailure(failure, "HOLD_RESERVED");
+    assertAuditFailure(
+        paymentId, "HOLD_RESERVED", () -> inTransaction(() -> reserve(paymentId, customer)));
     assertAll(
         () ->
             assertEquals(
@@ -189,18 +236,10 @@ class WalletAuditRollbackIntegrationTest {
     assertEquals(new PostingCounts(1, 1, 2, 1), postingCounts(paymentId));
     DatabaseSnapshot before = snapshot();
 
-    DataAccessException failure =
-        assertThrows(
-            DataAccessException.class,
-            () ->
-                inTransaction(
-                    () -> {
-                      failAudit(paymentId, "COMMISSION_POSTED");
-                      return capture(paymentId, agent);
-                    }));
+    assertAuditFailure(
+        paymentId, "COMMISSION_POSTED", () -> inTransaction(() -> capture(paymentId, agent)));
 
     Map<String, Object> hold = holdRow(paymentId);
-    assertInjectedFailure(failure, "COMMISSION_POSTED");
     assertAll(
         () ->
             assertEquals(
@@ -234,13 +273,172 @@ class WalletAuditRollbackIntegrationTest {
         () -> assertEquals(money("0.00"), balance(agent.walletId(), "WALLET_HELD")));
   }
 
-  private void failAudit(UUID paymentId, String action) {
-    jdbc.queryForObject(
-        "SELECT set_config('paylink_test.fail_payment', ?, true)",
-        String.class,
-        paymentId.toString());
-    jdbc.queryForObject(
-        "SELECT set_config('paylink_test.fail_action', ?, true)", String.class, action);
+  @Test
+  void failedReleaseAuditPreservesHoldAndOriginalAuditAndAllowsRetry() {
+    Fixture customer = fundedCustomer();
+    UUID paymentId = payment(customer, null);
+    ReserveResult held = inTransaction(() -> reserve(paymentId, customer));
+    assertEquals(ReserveResult.Status.HELD, held.status());
+    DatabaseSnapshot before = snapshot();
+
+    assertAuditFailure(paymentId, "HOLD_RELEASED", () -> inTransaction(() -> release(paymentId)));
+
+    Map<String, Object> hold = holdRow(paymentId);
+    assertAll(
+        () -> assertEquals(before, snapshot(), "Failed release must preserve the original hold"),
+        () -> assertEquals(new PostingCounts(1, 1, 2, 1), postingCounts(paymentId)),
+        () -> assertEquals("HELD", hold.get("status")),
+        () -> assertEquals(held.holdId().orElseThrow(), hold.get("id")),
+        () -> assertEquals(held.journalId().orElseThrow(), hold.get("hold_transaction_id")),
+        () -> assertNull(hold.get("resolution_transaction_id")),
+        () -> assertNull(hold.get("resolved_at")),
+        () -> assertEquals(money("147.50"), balance(customer.walletId(), "WALLET_AVAILABLE")),
+        () -> assertEquals(money("352.50"), balance(customer.walletId(), "WALLET_HELD")));
+
+    ReleaseResult retried = inTransaction(() -> release(paymentId));
+    DatabaseSnapshot afterRetry = snapshot();
+    ReleaseResult replay = inTransaction(() -> release(paymentId));
+    Map<String, Object> released = holdRow(paymentId);
+
+    assertAll(
+        () -> assertEquals(ReleaseResult.Status.RELEASED, retried.status()),
+        () -> assertEquals(retried, replay),
+        () -> assertEquals(afterRetry, snapshot(), "Replay must not add or change a row"),
+        () -> assertEquals(new PostingCounts(1, 2, 4, 2), postingCounts(paymentId)),
+        () -> assertEquals("RELEASED", released.get("status")),
+        () -> assertEquals(held.holdId().orElseThrow(), released.get("id")),
+        () -> assertEquals(held.journalId().orElseThrow(), released.get("hold_transaction_id")),
+        () ->
+            assertEquals(
+                retried.journalId().orElseThrow(), released.get("resolution_transaction_id")),
+        () -> assertNotNull(released.get("resolved_at")),
+        () -> assertEquals(money("500.00"), balance(customer.walletId(), "WALLET_AVAILABLE")),
+        () -> assertEquals(money("0.00"), balance(customer.walletId(), "WALLET_HELD")));
+  }
+
+  @ParameterizedTest(name = "{0} audit failure rolls back posting and claim")
+  @EnumSource(TopUpMethod.class)
+  void failedTopUpAuditRollsBackPostingAndClaimAndAllowsRetry(TopUpMethod method) {
+    Fixture customer = fundedCustomer();
+    Fixture initiator = method == TopUpMethod.CARD ? customer : account("AGENT");
+    UUID correlationId = UUID.randomUUID();
+    String key = "k5-audit-topup-" + correlationId;
+    String operation = method == TopUpMethod.CARD ? "CARD_TOPUP" : "AGENT_CASH_TOPUP";
+    DatabaseSnapshot before = snapshot();
+
+    assertAuditFailure(
+        correlationId,
+        "TOPUP_COMPLETED",
+        key,
+        () -> topUp(method, customer, initiator, key, correlationId));
+
+    assertAll(
+        () -> assertEquals(before, snapshot(), "Failed top-up must leave no posting or claim"),
+        () ->
+            assertEquals(
+                0,
+                jdbc.queryForObject(
+                    """
+                    SELECT count(*) FROM idempotency_records
+                    WHERE initiator_account_id = ? AND operation = ? AND idempotency_key = ?
+                    """,
+                    Integer.class,
+                    initiator.accountId(),
+                    operation,
+                    key)),
+        () -> assertEquals(money("500.00"), balance(customer.walletId(), "WALLET_AVAILABLE")),
+        () -> assertEquals(money("0.00"), balance(customer.walletId(), "WALLET_HELD")));
+    if (method == TopUpMethod.CASH) {
+      assertEquals(money("0.00"), balance(initiator.walletId(), "WALLET_AVAILABLE"));
+      assertEquals(money("0.00"), balance(initiator.walletId(), "WALLET_HELD"));
+    }
+
+    TopUpService.TopUpOutcome retried = topUp(method, customer, initiator, key, correlationId);
+    assertEquals(201, retried.status(), retried.body());
+    DatabaseSnapshot afterRetry = snapshot();
+    TopUpService.TopUpOutcome replay = topUp(method, customer, initiator, key, correlationId);
+    UUID topUpId = UUID.fromString(json.readTree(retried.body()).required("topUpId").asString());
+    Map<String, Object> topUp =
+        jdbc.queryForMap("SELECT * FROM wallet_topups WHERE id = ?", topUpId);
+    UUID journalId = (UUID) topUp.get("completed_transaction_id");
+    Map<String, Object> claim =
+        jdbc.queryForMap(
+            """
+            SELECT * FROM idempotency_records
+            WHERE initiator_account_id = ? AND operation = ? AND idempotency_key = ?
+            """,
+            initiator.accountId(),
+            operation,
+            key);
+    Map<String, Object> audit =
+        jdbc.queryForMap(
+            "SELECT * FROM audit_events WHERE subject_type = 'WALLET_TOPUP' AND subject_id = ?",
+            topUpId);
+
+    assertAll(
+        () -> assertEquals(retried, replay),
+        () -> assertEquals(afterRetry, snapshot(), "Replay must not add or change a row"),
+        () -> assertEquals(customer.walletId(), topUp.get("wallet_id")),
+        () -> assertEquals(initiator.accountId(), topUp.get("initiated_by_account_id")),
+        () -> assertEquals(method.name(), topUp.get("method")),
+        () -> assertEquals(money("100.00"), topUp.get("amount")),
+        () -> assertEquals("COMPLETED", topUp.get("status")),
+        () -> assertNotNull(topUp.get("completed_at")),
+        () -> assertNotNull(journalId),
+        () ->
+            assertEquals(
+                1,
+                jdbc.queryForObject(
+                    "SELECT count(*) FROM ledger_transactions WHERE topup_id = ?",
+                    Integer.class,
+                    topUpId)),
+        () ->
+            assertEquals(
+                2,
+                jdbc.queryForObject(
+                    "SELECT count(*) FROM ledger_entries WHERE transaction_id = ?",
+                    Integer.class,
+                    journalId)),
+        () -> assertEquals("COMPLETED", claim.get("status")),
+        () -> assertEquals(201, claim.get("response_status")),
+        () -> assertEquals(retried.body(), claim.get("response_body")),
+        () -> assertEquals(topUpId, claim.get("topup_id")),
+        () -> assertNull(claim.get("payment_id")),
+        () -> assertNotNull(claim.get("finished_at")),
+        () -> assertEquals("TOPUP_COMPLETED", audit.get("action")),
+        () -> assertEquals(initiator.accountId(), audit.get("actor_account_id")),
+        () ->
+            assertEquals(
+                method == TopUpMethod.CARD ? "CUSTOMER" : "AGENT", audit.get("actor_type")),
+        () -> assertEquals(journalId, audit.get("ledger_transaction_id")),
+        () -> assertEquals(correlationId.toString(), audit.get("correlation_id")),
+        () -> assertTrue(audit.get("reason") instanceof String reason && !reason.isBlank()),
+        () -> assertNotNull(audit.get("occurred_at")),
+        () -> assertEquals(money("600.00"), balance(customer.walletId(), "WALLET_AVAILABLE")),
+        () -> assertEquals(money("0.00"), balance(customer.walletId(), "WALLET_HELD")));
+    if (method == TopUpMethod.CASH) {
+      assertEquals(money("0.00"), balance(initiator.walletId(), "WALLET_AVAILABLE"));
+      assertEquals(money("0.00"), balance(initiator.walletId(), "WALLET_HELD"));
+    }
+  }
+
+  private void assertAuditFailure(UUID correlationId, String action, Executable work) {
+    assertAuditFailure(correlationId, action, null, work);
+  }
+
+  private void assertAuditFailure(
+      UUID correlationId, String action, String idempotencyKey, Executable work) {
+    jdbc.update(
+        "INSERT INTO k5_audit_faults (correlation_id, action, idempotency_key) VALUES (?, ?, ?)",
+        correlationId.toString(),
+        action,
+        idempotencyKey);
+    try {
+      DataAccessException failure = assertThrows(DataAccessException.class, work);
+      assertInjectedFailure(failure, action);
+    } finally {
+      jdbc.update("DELETE FROM k5_audit_faults WHERE correlation_id = ?", correlationId.toString());
+    }
   }
 
   private void assertInjectedFailure(DataAccessException failure, String action) {
@@ -273,6 +471,28 @@ class WalletAuditRollbackIntegrationTest {
             Optional.empty(),
             Optional.of("K5 commission audit rollback"),
             Optional.of(paymentId.toString())));
+  }
+
+  private ReleaseResult release(UUID paymentId) {
+    return wallet.release(
+        paymentId,
+        new AuditContext(
+            "SYSTEM",
+            Optional.empty(),
+            Optional.of("K5 release audit rollback"),
+            Optional.of(paymentId.toString())));
+  }
+
+  private TopUpService.TopUpOutcome topUp(
+      TopUpMethod method, Fixture customer, Fixture initiator, String key, UUID correlationId) {
+    Optional<String> correlation = Optional.of(correlationId.toString());
+    return switch (method) {
+      case CARD ->
+          topUps.cardTopUp(customer.accountId(), "100.00", "demo-approved", key, correlation);
+      case CASH ->
+          topUps.agentCashTopUp(
+              initiator.accountId(), customer.accountId(), "100.00", key, correlation);
+    };
   }
 
   private <T> T inTransaction(Supplier<T> work) {
@@ -351,7 +571,9 @@ class WalletAuditRollbackIntegrationTest {
         jdbc.queryForList("SELECT * FROM wallet_holds ORDER BY id"),
         jdbc.queryForList("SELECT * FROM ledger_transactions ORDER BY id"),
         jdbc.queryForList("SELECT * FROM ledger_entries ORDER BY id"),
-        jdbc.queryForList("SELECT * FROM audit_events ORDER BY id"));
+        jdbc.queryForList("SELECT * FROM audit_events ORDER BY id"),
+        jdbc.queryForList("SELECT * FROM wallet_topups ORDER BY id"),
+        jdbc.queryForList("SELECT * FROM idempotency_records ORDER BY id"));
   }
 
   private PostingCounts postingCounts(UUID paymentId) {
@@ -403,10 +625,17 @@ class WalletAuditRollbackIntegrationTest {
 
   private record PostingCounts(int holds, int journals, int entries, int audits) {}
 
+  private enum TopUpMethod {
+    CARD,
+    CASH
+  }
+
   private record DatabaseSnapshot(
       List<Map<String, Object>> ledgerAccounts,
       List<Map<String, Object>> holds,
       List<Map<String, Object>> journals,
       List<Map<String, Object>> entries,
-      List<Map<String, Object>> audits) {}
+      List<Map<String, Object>> audits,
+      List<Map<String, Object>> topUps,
+      List<Map<String, Object>> idempotencyClaims) {}
 }

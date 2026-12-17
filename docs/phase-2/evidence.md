@@ -1664,3 +1664,67 @@ These two cases do not establish full HC4,
 suite-wide audit completeness, top-up/release audit-failure coverage, funded
 load fixtures, or K6 rollback evidence. Those remain separate work; payment
 admission and PR #33 are unchanged.
+
+## K5 - top-up and release audit-insert failure regression proof
+
+The next local step extends
+[WalletAuditRollbackIntegrationTest](../../src/test/java/com/paylink/wallet/WalletAuditRollbackIntegrationTest.java)
+from the initial proof commit `8003b756cd8b8fca69c48262a0a1caf2f0b690f1` on
+`feat/wallet-audit-proof`. It adds a parameterized card/agent-cash top-up test
+(two cases) and a release test, for five cases in the class. No production
+code, Flyway migration, build configuration or payment-admission code changed.
+
+The test-only fault control is now a disposable `k5_audit_faults` table keyed
+by correlation ID and audit action, with the expected idempotency key for a
+top-up. This replaces the first step's transaction-local settings. Fault
+controls are committed before the operation and removed in `finally`, so the
+top-up tests call the real `TopUpService` without an outer test transaction.
+The tests therefore exercise the service's own transaction boundary rather
+than supplying one that could conceal a missing service transaction.
+
+The real audit adapter still reaches a test-only `BEFORE INSERT` trigger.
+Before faulting `TOPUP_COMPLETED`, the trigger verifies a completed top-up,
+its two-line journal and the matching still-`CLAIMED` idempotency record. The
+release fault verifies its two-line journal and a resolved `RELEASED` hold.
+As before, only the intended post-write fault raises `P9991`; failed
+preconditions raise `P9992` and fail the expected-fault assertion. Snapshots
+now include `wallet_topups` and `idempotency_records` as well as all ledger,
+hold and audit rows. The instrumentation table is not business state and is
+excluded from those snapshots.
+
+- Card and agent cash: start with `500.00` in the customer wallet, attempt
+  `100.00` and reject its audit insert. Every business snapshot must match
+  the baseline, including no surviving new claim or top-up. Retry the same
+  key and correlation after disarming: one completed top-up, two journal
+  lines, a linked completed claim and saved `201` body, and one real audit.
+  Available becomes `600.00`; replay returns the identical outcome/body and
+  leaves every snapshot unchanged. Agent available/held remain `0.00` for
+  the cash case, and the top-up/audit record the agent as initiator/actor.
+- Release: reject `HOLD_RELEASED` after the resolution writes. The original
+  hold and hold audit keep their IDs, no release rows survive, and balances
+  remain `147.50` available / `352.50` held. Retry releases once to
+  `500.00` / `0.00`; replay keeps the same journal ID and changes no rows.
+- The original reserve and commission cases also run against the new
+  correlation-scoped fault controls and stricter snapshots.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `8003b75` plus local test edits (uncommitted) | `.\mvnw.cmd spotless:apply -B` (Temurin Java 21.0.13.1) | Passed; only the edited test required formatting. |
+| 2026-12-17 | `8003b75` plus local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Temurin Java 21.0.13.1) | **5 tests, 0 failures, 0 errors, 0 skipped**. The new cases passed against the existing implementation without a production fix; the class's database pool closed normally. |
+| 2026-12-17 | `8003b75` plus local test edits (uncommitted) | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **274 tests, 0 failures, 0 errors, 0 skipped** across 42 Surefire XML reports, all reporting Java 21.0.13.1. All five audit-failure cases passed. Spotless and domain coverage passed (**1193/1277 domain lines, 93.42%**); `target/app.jar` built and repackaged successfully. The known suite-wide Surefire 30-second shutdown timeout reproduced; Maven reported `BUILD SUCCESS`, exit code 0. |
+
+Both runs selected the portable Temurin JDK listed above through process-local
+`JAVA_HOME` and `PATH`. The focused and full logs are in
+`C:\Users\PC\AppData\Local\Temp\opencode\` as
+`k5-audit-topup-release-focused-java21.log` and
+`k5-audit-topup-release-clean-verify-java21.log`.
+
+The full run again logged: "Surefire is going to kill self fork JVM. The exit
+has elapsed 30 seconds after System.exit(0)." The separate lifecycle issue
+remains open despite the successful verification and packaging result.
+This is regression proof of existing behavior; no production fix or artificial
+red/green sequence was needed. It does not establish full HC4, suite-wide
+audit completeness, funded load fixtures, full K5 completion or K6 evidence.
+After this proof is approved and integrated, measure audit completeness, then
+prepare funded load fixtures. Full HC4 still awaits real payment admission;
+payment-admission work and PR #33 remain untouched.
