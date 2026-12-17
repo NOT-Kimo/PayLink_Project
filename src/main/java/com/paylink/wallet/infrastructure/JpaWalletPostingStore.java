@@ -113,6 +113,7 @@ class JpaWalletPostingStore implements WalletPostingStore {
   }
 
   @Override
+  @SuppressWarnings("unchecked")
   @Transactional(propagation = Propagation.MANDATORY)
   public CaptureOutcome capture(
       UUID paymentId, UUID billerId, BigDecimal billAmount, BigDecimal fee) {
@@ -202,6 +203,7 @@ class JpaWalletPostingStore implements WalletPostingStore {
     return new CaptureOutcome(CaptureResult.captured(journalId, Optional.empty()), true);
   }
 
+  @SuppressWarnings("unchecked")
   private boolean captureMatches(
       UUID journalId, UUID billerId, BigDecimal billAmount, BigDecimal fee) {
     List<Object[]> entries =

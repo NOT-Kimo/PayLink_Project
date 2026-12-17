@@ -1435,3 +1435,15 @@ validation. No assertion was removed.
 Next: release and conflict resolution red tests, then positive commission
 posting and immutable ledger-by-payment lookup as separate steps. K5/K6 and
 payment admission remain outside this work.
+
+## K4 — capture without commission: warning cleanup
+
+`JpaWalletPostingStore.capture` and its `captureMatches` helper now carry
+`@SuppressWarnings("unchecked")` for JPA's raw `getResultList()` result, matching
+the existing `reserve` method. No SQL, lock, posting or validation behavior
+changed; the IDE's unchecked-conversion warning for `List<Object[]>` is
+suppressed at the two methods that read native `Object[]` rows.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `44db1c8` plus local warning cleanup (uncommitted) | `.\mvnw.cmd verify -B` | **248 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed, domain coverage checks met, and `target/app.jar` was built. |
