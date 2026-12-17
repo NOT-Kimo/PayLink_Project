@@ -1793,3 +1793,48 @@ The synchronization logs are in `C:\Users\PC\AppData\Local\Temp\opencode\` as
 `k5-audit-sync-main-cc43c53-clean-verify-java21.log` and
 `k5-audit-sync-main-cc43c53-topupnet-verify-java21.log`. Merge edits and the exact
 merge commit still require separate approval; no push or PR has been made.
+
+## Z2 - V10 activation in the default Flyway path
+
+On 2026-12-17 the `feat/notifications-v10-activation` branch, based on `9d04d00`
+(PR #44), removes the temporary Z2 persistence gate now that V9 has landed
+(PR #42). The switch existed only while V10 stayed outside Flyway's default
+scan; the Z2 section above required removing it once V9 and V10 were part of
+the default path:
+
+- `V10__notifications.sql` moved unchanged from `db/notification` to
+  `db/migration`, so a fresh database now applies V1-V10 in order.
+- `@ConditionalOnProperty(...persistence-enabled...)` removed from
+  `NotificationPersistenceConfiguration`, and the
+  `paylink.notifications.persistence-enabled` property removed from
+  `application.yml`. The store, scheduler, poller, notifier, and after-commit
+  listener are now always registered at default startup. V11 reconciliation
+  keeps its own gate (Alaa to activate with her module).
+- Tests updated to the through-V10 default: migration-version expectations in
+  `FeeAdminApiTest`, `LimitPolicyMigrationTest`, `PaymentMigrationTest`, and
+  `LedgerPaymentForeignKeyMigrationTest` (lists and current versions 9 -> 10);
+  `NotificationStoreIntegrationTest` no longer sets the property or a custom
+  Flyway location; `PaylinkApplicationTests` now asserts V10 applied and the
+  notification beans present at default startup instead of absent.
+
+Red/green evidence: with only the production move/switch removal applied, the
+targeted run (`FeeAdminApiTest, LimitPolicyMigrationTest, PaymentMigrationTest,
+LedgerPaymentForeignKeyMigrationTest, NotificationStoreIntegrationTest`) failed
+as expected — 46 run, 7 failures, all migration-expectation mismatches
+(`expected "9" but was "10"` / unexpected element "10"). After the test
+updates the same targeted run passed 46/46. A first full run then exposed one
+more obsolete expectation (`defaultStartupLeavesNotificationPersistenceDisabledBeforeV9`,
+286 run, 1 failure), which the flipped startup test above resolves.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | working tree (red, production only) | `.\mvnw.cmd "-Dtest=FeeAdminApiTest,LimitPolicyMigrationTest,PaymentMigrationTest,LedgerPaymentForeignKeyMigrationTest,NotificationStoreIntegrationTest" test -B` | 46 run, 7 failures, 0 errors/skipped — migration lists/current version expected through V9, Flyway now at V10. |
+| 2026-12-17 | working tree (green targeted) | same command | 46 passed, 0 failures/errors/skipped; BUILD SUCCESS (after `spotless:apply` for one formatting fix). |
+| 2026-12-17 | working tree (full) | `.\mvnw.cmd verify -B` | 286 passed, 0 failures, 0 errors, 0 skipped; JaCoCo domain-coverage check met; BUILD SUCCESS. |
+| 2026-12-17 | working tree (Compose smoke) | `docker compose --env-file .env.example up -d --build --wait` | All six services healthy; `/actuator/health` UP; fresh database `flyway_schema_history` ends at version 10; stack removed with `down --volumes --remove-orphans`. |
+
+Still blocked, unchanged: end-to-end HC5 against a production
+`PaymentOutcome` publisher (ElSayed's payment flow is unmerged and publishes
+no outcome event yet) and the broker switch of the same handler (V12 outbox).
+Push-device destinations still have no `AccountContact` push-token field, so
+push remains fixture-only in the real-port test.

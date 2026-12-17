@@ -64,14 +64,14 @@ class PaylinkApplicationTests {
   }
 
   @Test
-  void defaultStartupLeavesNotificationPersistenceDisabledBeforeV9() {
+  void defaultStartupAppliesNotificationSchemaAndRegistersPersistence() {
     var v10 = MigrationVersion.fromVersion("10");
     assertTrue(
         Arrays.stream(flyway.info().applied())
-            .noneMatch(migration -> v10.equals(migration.getVersion())));
-    assertTrue(context.getBeansOfType(NotificationStore.class).isEmpty());
-    assertTrue(context.getBeansOfType(NotificationScheduler.class).isEmpty());
-    assertTrue(context.getBeansOfType(NotificationReadPort.class).isEmpty());
+            .anyMatch(migration -> v10.equals(migration.getVersion())));
+    assertFalse(context.getBeansOfType(NotificationStore.class).isEmpty());
+    assertFalse(context.getBeansOfType(NotificationScheduler.class).isEmpty());
+    assertFalse(context.getBeansOfType(NotificationReadPort.class).isEmpty());
   }
 
   @Test

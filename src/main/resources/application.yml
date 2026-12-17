@@ -48,8 +48,6 @@ paylink:
     retry-count: ${PAYLINK_NOTIFICATIONS_RETRY_COUNT:3}
     retry-delay: ${PAYLINK_NOTIFICATIONS_RETRY_DELAY:1m}
     poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
-    # V10 stays outside the default Flyway scan until V9 lands.
-    persistence-enabled: ${PAYLINK_NOTIFICATIONS_PERSISTENCE_ENABLED:false}
   reconciliation:
     # V11 stays outside the default Flyway scan until V7-V10 land.
     persistence-enabled: ${PAYLINK_RECONCILIATION_PERSISTENCE_ENABLED:false}
