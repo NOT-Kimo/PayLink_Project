@@ -33,36 +33,33 @@ class DemoUiTest {
   }
 
   @Test
-  void demoPageIsServedWithoutAuthenticationWithCoreSections() throws Exception {
-    HttpRequest request =
-        HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/"))
-            .timeout(Duration.ofSeconds(10))
-            .GET()
-            .build();
-    HttpResponse<String> response;
-    try (HttpClient client = HttpClient.newHttpClient()) {
-      response = client.send(request, HttpResponse.BodyHandlers.ofString());
-    }
+  void demoWebAppPagesAndAssetsAreServedWithoutAuthentication() throws Exception {
+    assertPage("/", "PayLink", "href=\"login.html\"", "href=\"register.html\"");
+    assertPage("/login.html", "id=\"login-form\"", "href=\"register.html\"");
+    assertPage("/register.html", "id=\"register-form\"", "href=\"login.html\"");
+    assertPage(
+        "/dashboard.html",
+        "id=\"wallet-panel\"",
+        "id=\"verify-button\"",
+        "href=\"topup.html\"",
+        "href=\"billers.html\"",
+        "href=\"pay-bill.html\"");
+    assertPage("/topup.html", "id=\"topup-form\"");
+    assertPage("/billers.html", "id=\"billers-list\"");
+    assertPage("/pay-bill.html", "id=\"payments-panel\"");
 
-    assertEquals(200, response.statusCode(), response.body());
+    HttpResponse<String> css = get("/css/app.css");
+    assertEquals(200, css.statusCode(), css.body());
+    assertTrue(css.body().contains(":root"), "Shared stylesheet is missing");
     assertTrue(
-        response.headers().firstValue("Content-Type").orElse("").contains("text/html"),
-        "Demo page must be served as HTML");
-    String body = response.body();
-    assertTrue(body.contains("PayLink Demo"), "Missing demo page title");
-    for (String element :
-        new String[] {
-          "id=\"register-form\"",
-          "id=\"login-form\"",
-          "id=\"verify-button\"",
-          "id=\"topup-form\"",
-          "id=\"wallet-panel\"",
-          "id=\"billers-panel\"",
-          "id=\"payments-panel\"",
-          "id=\"activity-panel\""
-        }) {
-      assertTrue(body.contains(element), "Missing UI element " + element);
-    }
+        css.headers().firstValue("Content-Type").orElse("").contains("text/css"),
+        "Stylesheet must be served as CSS");
+
+    HttpResponse<String> script = get("/js/app.js");
+    assertEquals(200, script.statusCode(), script.body());
+    assertTrue(
+        script.headers().firstValue("Content-Type").orElse("").contains("javascript"),
+        "Shared script must be served as JavaScript");
     for (String path :
         new String[] {
           "/api/v1/auth/register",
@@ -72,7 +69,29 @@ class DemoUiTest {
           "/api/v1/wallet",
           "/api/v1/billers"
         }) {
-      assertTrue(body.contains(path), "Demo page is not wired to " + path);
+      assertTrue(script.body().contains(path), "App script is not wired to " + path);
+    }
+  }
+
+  private void assertPage(String path, String... markers) throws Exception {
+    HttpResponse<String> response = get(path);
+    assertEquals(200, response.statusCode(), path + " returned " + response.body());
+    assertTrue(
+        response.headers().firstValue("Content-Type").orElse("").contains("text/html"),
+        path + " must be served as HTML");
+    for (String marker : markers) {
+      assertTrue(response.body().contains(marker), path + " is missing " + marker);
+    }
+  }
+
+  private HttpResponse<String> get(String path) throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+            .timeout(Duration.ofSeconds(10))
+            .GET()
+            .build();
+    try (HttpClient client = HttpClient.newHttpClient()) {
+      return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
   }
 }
