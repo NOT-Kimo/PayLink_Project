@@ -1386,3 +1386,23 @@ scenario instead of using random payment UUIDs, so V8 validates real parents.
 Next: capture/release resolution, then positive commission posting and immutable
 ledger-by-payment lookup as separate red/green steps. K5/K6 and payment
 admission remain outside this work.
+
+## K4 — capture without commission: test step
+
+[WalletCapturePortIntegrationTest](../../src/test/java/com/paylink/wallet/WalletCapturePortIntegrationTest.java)
+specifies capture with no agent commission. A confirmed payment must consume
+the held funds, debit `WALLET_HELD` and credit system `BILLER_PAYABLE` for the
+biller plus `FEE_REVENUE` for the fee in one balanced `CAPTURE` journal, mark
+the hold `CAPTURED`, and write one `PAYMENT_CAPTURED` audit event. The tests
+also cover identical replay, conflicts on the held total and on a different
+split after capture, caller-transaction enforcement, rollback with the caller,
+and rejection of invalid amounts. No commission journal is expected in this
+slice.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `24ed49a` plus local test edits (red, uncommitted) | `.\mvnw.cmd "-Dtest=WalletCapturePortIntegrationTest" test -B` | Expected compilation failure: `CaptureResult` is absent from `com.paylink.wallet.api` and `WalletPort` has no `capture(...)` method. Spotless passed. No production code changed. |
+
+Next: after edit approval and a separate red-commit approval, add the public
+result shape and capture implementation for this no-commission slice. Release,
+positive commission posting and ledger lookup remain separate steps.
