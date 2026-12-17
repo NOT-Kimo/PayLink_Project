@@ -1462,3 +1462,37 @@ now include migration 7. The focused run passed 30/30 (12 + 4 + 8 + 6). Full
 domain coverage check passed and Maven built `target/app.jar`. V7 is intended to
 merge before the rest of PR #33 (E1/E2/E3 admission remain on
 `feat/payment-lifecycle`).
+
+## E3 - Customer payment admission: replay-safe POST /api/v1/payments (HC1, FR-9, FR-10, FR-17)
+
+On 2026-12-17, the red commit `3646a36` added `PaymentAdmissionApiTest` with 11
+real-JWT/PostgreSQL cases covering successful admission, same-key replay,
+same-key different-quote conflict, validation, unknown/foreign quote, expired
+quote, changed price, insufficient funds, daily limit, velocity block, and
+role/authentication checks. Focused `.\mvnw.cmd "-Dtest=PaymentAdmissionApiTest"
+test -B` compiled and ran 11 tests: 11 failed, 0 errors, 0 skipped; every case
+failed on the missing `POST /api/v1/payments` route (`404`) while the register,
+500.00 card top-up and 350.00 + 2.50 inquiry fixtures succeeded.
+
+The green step added `PaymentController` (`POST /api/v1/payments`, customer-only,
+required `Idempotency-Key`), `PaymentAdmissionService`, `PaymentStore` /
+`JdbcPaymentStore`, request/response DTOs, and `BillInquiryStore.findQuoted`.
+Admission claims the idempotency key before reading the quote, revalidates quote
+ownership/expiry and re-prices the service through `CatalogPort`/`FeeQuotePort`,
+runs `FraudAdmissionService` (locking the customer), records `Initiated` then
+`FundsHeld` (or `Rejected`) in `payments` plus two `payment_status_history` rows,
+and reserves the total through `WalletPort.reserve` in the same transaction.
+Per the build guide, insufficient funds and amount-limit rejections save `422`
+with `paymentReference` and a `Rejected` payment; a velocity block saves `403`
+`ACCOUNT_BLOCKED` with `paymentReference` and applies the 10-minute block; the
+saved response is replayed for the same key, while a different quote with the
+same key returns `409 IDEMPOTENCY_CONFLICT`. Expired or re-priced quotes return
+`409 REQUOTE_REQUIRED` and persist nothing.
+
+Focused `.\mvnw.cmd "-Dtest=PaymentAdmissionApiTest,PaymentReplayTest" test -B`
+passed 12/12 (11 new cases + the previously red HC1 concurrent replay test),
+0 failures, 0 errors, 0 skipped. Full `.\mvnw.cmd verify -B` passed 256/256 with
+0 failures, 0 errors, 0 skipped; Spotless, the JaCoCo domain coverage check
+("All coverage checks have been met.") and `target/app.jar` packaging succeeded.
+Still pending for E3: state-transition unit test, `GET /api/v1/payments/{reference}`,
+agent-assisted admission, and dispatch after commit.

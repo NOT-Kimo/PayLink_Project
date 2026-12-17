@@ -2,9 +2,15 @@ package com.paylink.payment.infrastructure;
 
 import com.paylink.biller.api.CatalogPort;
 import com.paylink.fee.api.FeeQuotePort;
+import com.paylink.fraud.domain.FraudAdmissionService;
 import com.paylink.payment.domain.BillInquiryService;
 import com.paylink.payment.domain.BillInquiryStore;
 import com.paylink.payment.domain.BillerInquiryPort;
+import com.paylink.payment.domain.PaymentAdmissionService;
+import com.paylink.payment.domain.PaymentStore;
+import com.paylink.wallet.api.AccountAccessPort;
+import com.paylink.wallet.api.IdempotencyPort;
+import com.paylink.wallet.api.WalletPort;
 import java.math.BigDecimal;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
@@ -14,6 +20,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import tools.jackson.databind.ObjectMapper;
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(PaymentProperties.class)
@@ -45,5 +52,30 @@ class PaymentConfiguration {
         billerInquiries,
         clock.getIfAvailable(Clock::systemUTC),
         properties.quoteValidity());
+  }
+
+  @Bean
+  PaymentAdmissionService paymentAdmissionService(
+      BillInquiryStore inquiries,
+      CatalogPort catalog,
+      FeeQuotePort feeQuotes,
+      FraudAdmissionService fraud,
+      AccountAccessPort accounts,
+      WalletPort wallets,
+      IdempotencyPort idempotency,
+      PaymentStore payments,
+      ObjectMapper json,
+      ObjectProvider<Clock> clock) {
+    return new PaymentAdmissionService(
+        inquiries,
+        catalog,
+        feeQuotes,
+        fraud,
+        accounts,
+        wallets,
+        idempotency,
+        payments,
+        json,
+        clock.getIfAvailable(Clock::systemUTC));
   }
 }
