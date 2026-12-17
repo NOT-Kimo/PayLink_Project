@@ -13,6 +13,7 @@ Bill-payment and wallet backend — Phase 1 scaffold.
 ## Run the system
 
 ```bash
+cp .env.example .env     # Windows PowerShell: Copy-Item .env.example .env
 docker compose up --build
 ```
 
@@ -21,11 +22,13 @@ Health check: `http://localhost:8080/actuator/health`.
 OpenAPI: `http://localhost:8080/v3/api-docs`.
 Web app: `http://localhost:8080/` (login/register, dashboard wallet, top-up and biller catalog pages; the Pay bill page will enable payment and refund controls when the payment API is available).
 
-Compose works without an `.env` file using local-development defaults. To
-customize the database credentials or application port, copy `.env.example` to
-`.env` and edit `POSTGRES_*` and `SERVER_PORT`. The application datasource follows
-the database settings automatically unless you explicitly override `SPRING_DATASOURCE_*`.
+`.env.example` contains local-demo-only defaults for PostgreSQL, RabbitMQ, the mock
+billers and the login JWT signing key, so the first start works without extra
+configuration. To customize the database credentials or application port, edit
+`.env` (`POSTGRES_*`, `SERVER_PORT`). The application datasource follows the
+database settings automatically unless you explicitly override `SPRING_DATASOURCE_*`.
 Use the selected port instead of `8080` in the URLs above.
+Replace credentials and the JWT signing key before any shared or real deployment.
 
 Changing `POSTGRES_*` does not update credentials in an existing PostgreSQL volume.
 Keep the original settings or migrate them deliberately; do not delete a volume
