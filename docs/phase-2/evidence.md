@@ -1116,6 +1116,39 @@ persists a `QUOTED` row in V7 `bill_inquiries`. The focused run passed 5/5. Full
 only failure is the intentional red `PaymentReplayTest`: its funding and inquiry fixtures
 now pass, and it fails only because `POST /api/v1/payments` is still `404`. Maven stopped
 before packaging. The real biller adapter remains pending Alaa's integration port.
+## A3 — Normalized biller adapters (FR-15, HC8)
+
+On 2026-12-17, branch `feat/biller-adapters` (from `main` at `fa8d92f`)
+added the normalized biller adapter slice:
+
+- `com.paylink.integration.api`: `BillerPort`, `BillerOutcome`
+  (`CONFIRMED`, `REFUSED`, `ACCEPTED`, `NO_FINAL_RESULT`), `BillerInquiry`,
+  `BillerInquiryResult`, `BillerSubmission`, `BillerStatusQuery`,
+  `BillerResult`.
+- `com.paylink.integration.infrastructure`: `BillerAdapter`,
+  `BillerAdapterRegistry` (routes by configured biller code; unknown billers
+  return `NO_FINAL_RESULT` / `BILLER_NOT_CONFIGURED`), `BillerHttp`,
+  `ElectroCoAdapter` (v1 REST/JSON), `AquaCoAdapter` (v1 SOAP/XML; provider
+  `OVER_BILL` maps to `AMOUNT_EXCEEDS_BILL` with a safe message), and
+  `TopUpNetAdapter` (v1 REST/JSON asynchronous `ACCEPTED` plus status query).
+- `src/main/resources/application.yml`: `paylink.integration.deadline`
+  (default `10s`) and per-biller codes, base URLs and TopUpNet callback URL,
+  all overridable through `PAYLINK_BILLER_DEADLINE`,
+  `PAYLINK_*_BILLER_CODE`, `PAYLINK_*_BASE_URL` and
+  `PAYLINK_TOPUPNET_CALLBACK_URL`.
+
+TDD evidence: `b895b9c` added
+[`BillerContractTest`](../../src/test/java/com/paylink/integration/BillerContractTest.java)
+(local JDK HTTP stub, six cases); its red run failed at compilation because
+the new packages did not exist. `09ac45f` added the implementation and
+configuration; focused `BillerContractTest` passed 6/6 and full
+`.\mvnw.cmd verify -B` passed 195/195 with BUILD SUCCESS.
+
+Deferred until the dependencies exist on `main`: the callback endpoint,
+`TopUpCallbackTest`, and `V9` migration (`PaymentResultPort`, `V7` payments
+migration and `V8` are not yet on `main`). The current TopUpNet mock callback
+body has no `eventId` and sends no `X-Mock-Callback-Token` header; alignment
+is needed before wiring live callbacks.
 ## K4 — Payment wallet reserve port (V7 dependency)
 
 On `feat/wallet-reserve`, branched from the merged `main` tip `fa8d92f`
