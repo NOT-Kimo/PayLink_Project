@@ -1504,3 +1504,25 @@ capture after release conflicts and posts nothing.
 Next: positive agent commission posting, then immutable ledger-by-payment lookup
 as separate red/green steps. K5/K6 and payment admission remain outside this
 work.
+
+## K4 — positive agent commission posting: test step
+
+[WalletCommissionPortIntegrationTest](../../src/test/java/com/paylink/wallet/WalletCommissionPortIntegrationTest.java)
+specifies positive agent commission posting without changing production code.
+A positive commission must post a separate balanced `COMMISSION` journal keyed
+`{paymentId}:COMMISSION` that debits system `COMMISSION_EXPENSE` and credits the
+agent wallet's `WALLET_AVAILABLE`, return that journal ID from `capture`, and
+write one `COMMISSION_POSTED` audit event with the caller's actor, reason and
+commission journal ID. The tests also cover identical replay returning the same
+capture and commission journals, zero or absent commission posting no commission
+journal, mismatched commission replays, capture conflict with commission, and
+rollback of the commission journal, audit and agent credit with the caller. No
+production code changed.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `3347ba3` plus local test edits (red, uncommitted) | `.\mvnw.cmd "-Dtest=WalletCommissionPortIntegrationTest" test -B` | Expected RED: **10 tests run, 2 failures, 7 errors, 1 passed, 0 skipped**. Nine commission cases failed with `UnsupportedOperationException: Agent commission posting is not implemented in this step`; the absent-commission test already passes. Spotless passed after `spotless:apply`. |
+
+Next: after edit approval and a separate red-commit approval, validate and post
+the positive commission journal, audit and replay/conflict handling. Immutable
+ledger-by-payment lookup remains a separate step.
