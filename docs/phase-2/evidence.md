@@ -1557,3 +1557,24 @@ audit roll back with a failed caller transaction.
 
 Next: immutable ledger-by-payment lookup, as a separate red/green step. K5/K6
 and payment admission remain outside this work.
+
+## K4 - immutable ledger-by-payment lookup: test step
+
+[WalletLedgerLookupPortIntegrationTest](../../src/test/java/com/paylink/wallet/WalletLedgerLookupPortIntegrationTest.java)
+specifies the read-only ledger lookup for Support without changing production
+code. `WalletPort.ledgerByPayment(UUID)` must return an immutable list of
+immutable `JournalSummary` values carrying journal ID, operation type and
+posting time, in posting order: `HOLD`, `CAPTURE`, `COMMISSION` for a captured
+payment with commission and `HOLD`, `RELEASE` for a released payment. The tests
+also cover isolation from another payment's journals and top-up funding, empty
+results for a payment with no journals and an unknown ID, rejection of a null
+payment ID, snapshot stability across later postings, and no new journals or
+audit rows from lookups.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `49d2d86` plus local test edits (red, uncommitted) | `.\mvnw.cmd "-Dtest=WalletLedgerLookupPortIntegrationTest" test -B` | Expected RED: test compilation failed with **19 errors**, all from the missing `com.paylink.wallet.api.JournalSummary` type and `WalletPort.ledgerByPayment(UUID)` method; 0 tests ran. Spotless passed after `spotless:apply`. |
+
+Next: after edit approval and a separate red-commit approval, implement the
+read-only ledger-by-payment lookup. K5/K6 and payment admission remain outside
+this work.
