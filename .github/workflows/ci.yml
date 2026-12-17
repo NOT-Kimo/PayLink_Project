@@ -119,8 +119,8 @@ jobs:
             "paylink-aquaco:${{ github.sha }}" \
             "paylink-topupnet:${{ github.sha }}" \
             -o "deploy-images-${{ github.sha }}.tar"
-          docker images \
-            --format '{{.Repository}}:{{.Tag}} {{.ID}}' \
+          docker image inspect \
+            --format '{{.RepoTags}} {{.Id}}' \
             "paylink-app:${{ github.sha }}" \
             "paylink-electroco:${{ github.sha }}" \
             "paylink-aquaco:${{ github.sha }}" \
