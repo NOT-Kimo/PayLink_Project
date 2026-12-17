@@ -19,6 +19,7 @@ docker compose up --build
 The app starts at `http://localhost:8080`.
 Health check: `http://localhost:8080/actuator/health`.
 OpenAPI: `http://localhost:8080/v3/api-docs`.
+Web app: `http://localhost:8080/` (login/register, dashboard wallet, top-up and biller catalog pages; the Pay bill page will enable payment and refund controls when the payment API is available).
 
 Compose works without an `.env` file using local-development defaults. To
 customize the database credentials or application port, copy `.env.example` to
