@@ -1897,3 +1897,53 @@ Still blocked, unchanged: end-to-end HC5 against a production
 no outcome event yet) and the broker switch of the same handler (V12 outbox).
 Push-device destinations still have no `AccountContact` push-token field, so
 push remains fixture-only in the real-port test.
+
+## Z6 - Demo CLI first half, README, and deployment comparison
+
+On 2026-12-17 the `feat/demo-cli` branch, based on `e9c6c50` (PR #45), starts
+Z6 with everything that is honestly exercisable today. The payment half of
+the demo, the workload measurement, and the video remain blocked and are
+guarded/documented rather than claimed:
+
+- `scripts/demo.sh` (`success`/`refund`): health preflight, register a fresh
+  synthetic customer (unique email/phone per run), login (access token
+  captured by `sed` extraction, never printed), card top-up of `500.00` EGP
+  with `demo-approved` + a unique `Idempotency-Key`, then `GET /wallet`
+  asserting `available=500.00 held=0.00`. The inquiry → pay → poll half
+  (ElectroCo `meter_number=1000000001` for success expecting `COMPLETED` and
+  `147.50/0.00`; AquaCo `customer_number=2000000009` refusal for refund
+  expecting `REFUNDED` and `500.00/0.00`) is implemented against the
+  `feat/payment-lifecycle` shapes (`BillInquiryRequest/Response`,
+  `PaymentAdmissionRequest{quoteId}`) but guarded by
+  `PAYLINK_DEMO_PAYMENT_ENABLED=true`; by default the script prints the exact
+  missing pieces and exits 3 (blocked).
+- `README.md`: two-command run (`docker compose up --build --wait`, then
+  `./scripts/demo.sh success`, Git Bash on Windows), the
+  `PAYLINK_LOGIN_JWT_SIGNING_KEY` prerequisite for login/demo, and the
+  guarded-payment limitation stated plainly.
+- `docs/deployment/comparison.md`: local Docker host vs cloud VM vs managed
+  containers (cost assumptions, scaling, operations, reproducibility,
+  data safety, demo access) with a recommendation for the assessed demo.
+
+Live validation (Git Bash on this machine, stack started with
+`PAYLINK_LOGIN_JWT_SIGNING_KEY` set, `--env-file .env.example`):
+
+| Run | Result |
+|---|---|
+| `bash -n scripts/demo.sh` | syntax OK (shellcheck not installed on this machine) |
+| `./scripts/demo.sh success` (1st live run) | FAIL at register: generated phone had 12 digits — fixed to `010` + 8 digits (11 total) |
+| `./scripts/demo.sh success` (2nd run) | FAIL at top-up: expected HTTP 200, actual **201** — fixed to accept 200/201 |
+| `./scripts/demo.sh success` and `./scripts/demo.sh refund` (final) | Register/login/top-up/wallet passed (`available=500.00 held=0.00`), then the documented BLOCKED message, exit 3, in both modes |
+| `PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success` | Clean FAIL: `POST /api/v1/bill-inquiries` returned 404 as expected pre-merge (exit 1, no hang) |
+| token-leak grep over all captured outputs | 0 matches for `eyJ`/`Bearer` — tokens never printed |
+
+No Java or configuration changed, so no Maven run was needed; the Compose
+stack stayed healthy throughout and was removed with
+`down --volumes --remove-orphans` after the checks.
+
+Still blocked for Z6 completion: the payment half end-to-end (needs
+ElSayed's payments flow merged — inquiry is fixture-only on her branch and
+there is no `GET /payments/{reference}` or outcome publisher yet), the
+100 payments/s × 60s workload (needs Karim's funded synthetic accounts plus
+that same payments flow; no numbers are quoted), and the 8-minute video
+(segments need ElectroCo v2 (Alaa) and a real Z5 deployment).
