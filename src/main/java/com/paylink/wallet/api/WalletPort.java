@@ -1,6 +1,7 @@
 package com.paylink.wallet.api;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -45,4 +46,12 @@ public interface WalletPort {
    * join the caller's transaction.
    */
   ReleaseResult release(UUID paymentId, AuditContext audit);
+
+  /**
+   * Lists the payment's posted journals for Support in posting order: journal ID, operation type
+   * and posting time.
+   *
+   * <p>Returns an immutable snapshot; reading the ledger posts nothing and changes no audit rows.
+   */
+  List<JournalSummary> ledgerByPayment(UUID paymentId);
 }

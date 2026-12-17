@@ -2,9 +2,11 @@ package com.paylink.wallet.domain;
 
 import com.paylink.wallet.api.AgentCommission;
 import com.paylink.wallet.api.CaptureResult;
+import com.paylink.wallet.api.JournalSummary;
 import com.paylink.wallet.api.ReleaseResult;
 import com.paylink.wallet.api.ReserveResult;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -45,6 +47,9 @@ public interface WalletPostingStore {
 
   /** Whether the wallet exists; lets the service reject unknown wallets with a clear error. */
   boolean walletExists(UUID walletId);
+
+  /** Returns the payment's posted journals in posting order, or an empty list when none exist. */
+  List<JournalSummary> ledgerByPayment(UUID paymentId);
 
   /** The reserve outcome plus whether this call created a new hold and journal. */
   record PostingOutcome(ReserveResult result, boolean posted) {}

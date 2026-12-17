@@ -2,11 +2,15 @@ package com.paylink.wallet.infrastructure;
 
 import com.paylink.wallet.api.AgentCommission;
 import com.paylink.wallet.api.CaptureResult;
+import com.paylink.wallet.api.JournalSummary;
 import com.paylink.wallet.api.ReleaseResult;
 import com.paylink.wallet.api.ReserveResult;
 import com.paylink.wallet.domain.WalletPostingStore;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -334,6 +338,45 @@ class JpaWalletPostingStore implements WalletPostingStore {
         .executeUpdate();
 
     return new ReleaseOutcome(ReleaseResult.released(journalId), true);
+  }
+
+  @Override
+  @SuppressWarnings("unchecked")
+  @Transactional(readOnly = true)
+  public List<JournalSummary> ledgerByPayment(UUID paymentId) {
+    List<Object[]> rows =
+        entities
+            .createNativeQuery(
+                """
+                SELECT id, operation_type, posted_at
+                FROM ledger_transactions
+                WHERE payment_id = :paymentId
+                ORDER BY posted_at,
+                         CASE operation_type
+                             WHEN 'HOLD' THEN 1
+                             WHEN 'CAPTURE' THEN 2
+                             WHEN 'COMMISSION' THEN 3
+                             WHEN 'RELEASE' THEN 4
+                             ELSE 5
+                         END,
+                         id
+                """,
+                Object[].class)
+            .setParameter("paymentId", paymentId)
+            .getResultList();
+    return rows.stream()
+        .map(row -> new JournalSummary((UUID) row[0], (String) row[1], toInstant(row[2])))
+        .toList();
+  }
+
+  private static Instant toInstant(Object value) {
+    if (value instanceof Instant instant) {
+      return instant;
+    }
+    if (value instanceof OffsetDateTime offsetDateTime) {
+      return offsetDateTime.toInstant();
+    }
+    return ((Timestamp) value).toInstant();
   }
 
   @SuppressWarnings("unchecked")

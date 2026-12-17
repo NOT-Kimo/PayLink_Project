@@ -1578,3 +1578,27 @@ audit rows from lookups.
 Next: after edit approval and a separate red-commit approval, implement the
 read-only ledger-by-payment lookup. K5/K6 and payment admission remain outside
 this work.
+
+## K4 - immutable ledger-by-payment lookup: green step
+
+[JournalSummary](../../src/main/java/com/paylink/wallet/api/JournalSummary.java)
+adds the immutable public summary (journal ID, operation type, posting time),
+and `WalletPort.ledgerByPayment(UUID)` now declares the Support lookup.
+`WalletPostingService` rejects a null payment ID and delegates to
+`WalletPostingStore.ledgerByPayment`.
+
+`JpaWalletPostingStore.ledgerByPayment` runs a read-only native query over
+`ledger_transactions` filtered by `payment_id`, ordered by `posted_at` with
+`HOLD`, `CAPTURE`, `COMMISSION`, `RELEASE` priority for equal transaction
+timestamps and the journal ID as the final tie-breaker. It returns an immutable
+list of `JournalSummary` values converted to `Instant`. Lookups create no
+journals, entries or audit rows and leave other payments and top-up funding
+excluded.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `086a07d` plus local green edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletLedgerLookupPortIntegrationTest" test -B` | **4 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed after `spotless:apply`. |
+| 2026-12-17 | `086a07d` plus local green edits (uncommitted) | `.\mvnw.cmd verify -B` | **269 tests, 0 failures, 0 errors, 0 skipped**. Spotless and domain coverage checks passed, and `target/app.jar` was built. |
+
+Next: finish the K4 wallet slice and hand off for review. K5/K6 and payment
+admission remain outside this work.

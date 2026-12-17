@@ -5,12 +5,14 @@ import com.paylink.wallet.api.AuditContext;
 import com.paylink.wallet.api.AuditEvent;
 import com.paylink.wallet.api.AuditPort;
 import com.paylink.wallet.api.CaptureResult;
+import com.paylink.wallet.api.JournalSummary;
 import com.paylink.wallet.api.ReleaseResult;
 import com.paylink.wallet.api.ReserveResult;
 import com.paylink.wallet.api.WalletPort;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -111,6 +113,12 @@ public class WalletPostingService implements WalletPort {
       audit.append(releaseEvent(paymentId, auditContext, outcome.result()));
     }
     return outcome.result();
+  }
+
+  @Override
+  public List<JournalSummary> ledgerByPayment(UUID paymentId) {
+    Objects.requireNonNull(paymentId, "paymentId");
+    return store.ledgerByPayment(paymentId);
   }
 
   private static void requireCallerTransaction() {
