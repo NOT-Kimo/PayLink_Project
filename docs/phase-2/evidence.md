@@ -1353,3 +1353,36 @@ parents to affected reserve fixtures, and update migration-version assertions.
 Capture/release, commission and ledger lookup then proceed in further red/green
 steps. K5/K6 and payment admission are outside this work. There is no production
 implementation to refactor at this red step.
+
+The red step was committed as `b7a78fe` after edit and commit approval.
+
+## K4 — V8 deferred foreign keys: green step
+
+[V8__ledger_payment_foreign_keys.sql](../../src/main/resources/db/migration/V8__ledger_payment_foreign_keys.sql)
+adds the five deferred validated foreign keys with `ON DELETE RESTRICT`:
+`ledger_accounts.biller_id` to `billers.id`,
+`ledger_transactions.payment_id` to `payments.id`,
+`wallet_holds.payment_id` to `payments.id`,
+`idempotency_records.payment_id` to `payments.id`, and
+`idempotency_records.topup_id` to `wallet_topups.id`. V7's commission journal
+link was already present and was not duplicated. No column, constraint or
+migration was weakened.
+
+Existing migration expectations now include V8 in `FeeAdminApiTest`,
+`LimitPolicyMigrationTest`, `NotificationStoreIntegrationTest` and
+`PaymentMigrationTest`. The rename of `PaymentMigrationTest`'s fresh-database
+method changed its execution order under JUnit's default ordering, so the
+existing "empty payment tables" assertion ran after inserting tests. That class
+now uses `@TestMethodOrder(OrderAnnotation.class)` with `@Order(1)` on the
+fresh-database check; the empty-table assertions were kept unchanged.
+`WalletReservePortIntegrationTest` now inserts a real V7 payment for each hold
+scenario instead of using random payment UUIDs, so V8 validates real parents.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `b7a78fe` plus local green edits (uncommitted) | `.\mvnw.cmd "-Dtest=LedgerPaymentForeignKeyMigrationTest,WalletReservePortIntegrationTest,PaymentMigrationTest,FeeAdminApiTest,LimitPolicyMigrationTest,NotificationStoreIntegrationTest" test -B` | First run: 53/54 passed; `PaymentMigrationTest` ordering issue fixed. Focused `PaymentMigrationTest` rerun: 6/6 passed. |
+| 2026-12-17 | `b7a78fe` plus local green edits (uncommitted) | `.\mvnw.cmd verify -B` | **241 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed, domain coverage checks met, and `target/app.jar` was built. |
+
+Next: capture/release resolution, then positive commission posting and immutable
+ledger-by-payment lookup as separate red/green steps. K5/K6 and payment
+admission remain outside this work.
