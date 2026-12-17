@@ -1962,3 +1962,49 @@ there is no `GET /payments/{reference}` or outcome publisher yet), the
 100 payments/s × 60s workload (needs Karim's funded synthetic accounts plus
 that same payments flow; no numbers are quoted), and the 8-minute video
 (segments need ElectroCo v2 (Alaa) and a real Z5 deployment).
+
+## Phase 2 UI - simple customer web app and Compose startup fix
+
+Added a simple multi-page customer web app on `feat/demo-ui` (worktree
+`D:\coding\PayLink_Project_DemoUI`) without new Maven dependencies:
+
+- Static pages under `src/main/resources/static/`: `index.html` (landing),
+  `login.html`, `register.html`, `dashboard.html` (account/verification,
+  wallet balances, recent transactions), `topup.html` (card top-up with hidden
+  automatic idempotency key), `billers.html` (active billers and required
+  fields), and `pay-bill.html` (normal page stating payment/refund controls are
+  pending the payment API; no fake payments). Shared `css/app.css` and
+  `js/app.js`; the token is kept only in `sessionStorage` and never rendered.
+- TDD history: red commits `4c9a15e` and `a9298e9` added/revised
+  `DemoUiTest`; both runs failed genuinely (initial single-page test 404;
+  revised multi-page test failed on missing page links/assets). Green commit
+  `82df64b` added the pages/assets; focused Java 21 `DemoUiTest` passed 1/1
+  with 0 failures/errors/skips, `node --check` passed, and live browser smoke
+  covered register -> login -> verify -> 2000.00 top-up -> dashboard wallet
+  (`2000.00 EGP` available) -> billers (AquaCo/ElectroCo/TopUpNet; ElectroCo
+  service and required `meter_number`) -> pay-bill pending page.
+- Compose fix commit `6a5e677`: removed the RabbitMQ named volume from
+  `docker-compose.yml` (mounting it caused `.erlang.cookie: eacces` on this
+  Windows Docker setup and blocked app startup) and added local-demo defaults
+  including `PAYLINK_LOGIN_JWT_SIGNING_KEY` to `.env.example`; README now
+  documents copying `.env.example` to `.env` and running
+  `docker compose up --build --wait`. Fresh validation: all six Compose
+  services (`app`, `db`, `rabbitmq`, `electroco`, `aquaco`, `topupnet`) were
+  healthy, `http://localhost:8080/` loaded, and register/login through the
+  Compose app returned `BASIC`/`ACTIVE` with a token. Stack was stopped after
+  the check.
+- Synced with `origin/main` at `0297d57`; merge commit `84f05f6` preserved the
+  README conflict by keeping both the UI/env/Compose instructions and main's
+  `scripts/demo.sh` second command note. Full Java 21
+  `.\mvnw.cmd verify -B` on the merged tree passed **287 tests, 0 failures, 0
+  errors, 0 skipped**; Spotless, domain coverage and `target/app.jar` passed.
+  The known Surefire 30-second shutdown timeout reproduced despite
+  `BUILD SUCCESS` and exit code 0. Logs:
+  `demo-ui-pages-red-java21.log`, `demo-ui-pages-green-java21.log`,
+  `demo-ui-compose-up.log`, `demo-ui-merge-0297d57-verify-java21.log` in
+  `C:\Users\PC\AppData\Local\Temp\opencode\`.
+
+The web app satisfies the simple-UI requirement for current account, wallet,
+top-up and biller-catalog features only. Bill inquiry/payment/refund UI and
+the demo video's pay/refund segments remain blocked on the payment flow; no
+payment behavior was fabricated.
