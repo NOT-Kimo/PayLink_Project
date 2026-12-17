@@ -1280,3 +1280,23 @@ The app now receives the real adapter environment names:
 execution and the TopUpNet callback route are not on main yet, so no payment or
 receipt flow was exercised. Stage B (RabbitMQ, V12 outbox and the two consumers)
 remains blocked on the publisher and broker work.
+
+## E3 - V7 payments migration (payments schema prerequisite)
+
+On 2026-12-17, the V7 schema from PR #33 was extracted onto a small branch from
+latest `main` (`b6d4c10`) so V8/V9/V10/V11 work is no longer blocked on the full
+payment admission endpoint. The red commit `53f15be` added
+`PaymentMigrationTest`; focused `.\mvnw.cmd "-Dtest=PaymentMigrationTest" test -B`
+compiled and ran 6 tests: 2 failed and 4 errors, 0 skipped. The fresh database was
+still at V6, the V6->V7 upgrade returned no V7 migration, and inserts failed
+because `bill_inquiries`, `payments` and `payment_status_history` did not exist.
+
+The green step added `src/main/resources/db/migration/V7__payments.sql` with the
+three Payment Processing tables, amount/status/commission/history checks, indexes
+and the append-only history trigger. Existing migration expectations in
+`FeeAdminApiTest`, `LimitPolicyMigrationTest` and `NotificationStoreIntegrationTest`
+now include migration 7. The focused run passed 30/30 (12 + 4 + 8 + 6). Full
+`.\mvnw.cmd verify -B` passed 225/225 with 0 failures, 0 errors, 0 skipped; the
+domain coverage check passed and Maven built `target/app.jar`. V7 is intended to
+merge before the rest of PR #33 (E1/E2/E3 admission remain on
+`feat/payment-lifecycle`).
