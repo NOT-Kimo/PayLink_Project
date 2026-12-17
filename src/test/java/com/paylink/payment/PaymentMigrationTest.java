@@ -10,7 +10,10 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
@@ -23,6 +26,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 @SpringBootTest
 @Testcontainers
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class PaymentMigrationTest {
 
   private static final UUID ELECTRICITY_SERVICE_ID =
@@ -42,15 +46,16 @@ class PaymentMigrationTest {
   @Autowired private Flyway flyway;
 
   @Test
-  void freshDatabaseIsAtV7WithEmptyPaymentTables() {
-    assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("7");
+  @Order(1)
+  void freshDatabaseIsAtV8WithEmptyPaymentTables() {
+    assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("8");
     assertThat(count("bill_inquiries")).isZero();
     assertThat(count("payments")).isZero();
     assertThat(count("payment_status_history")).isZero();
   }
 
   @Test
-  void upgradesV6DatabaseToV7() throws Exception {
+  void upgradesV6DatabaseThroughV8() throws Exception {
     var config = flyway.getConfiguration();
     String schema = "e3_payment_upgrade";
     var baseline =
@@ -72,7 +77,7 @@ class PaymentMigrationTest {
             .load();
     assertThat(upgraded.migrate().migrations)
         .extracting(migration -> migration.version)
-        .containsExactly("7");
+        .containsExactly("7", "8");
     upgraded.validate();
     assertThat(countPaymentTablesInSchema(config.getDataSource(), schema)).isEqualTo(3);
   }
