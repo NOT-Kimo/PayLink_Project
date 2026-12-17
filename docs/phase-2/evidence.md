@@ -1201,6 +1201,56 @@ Implementation files:
 | 2026-12-17 | working tree (implementation) | `.\mvnw.cmd "-Dtest=SettlementReportTest" test -B` | 16 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
 | 2026-12-17 | working tree (implementation) | `.\mvnw.cmd verify -B` | 219 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
 
+## Z4 - Build, coverage and API checks (hosted build gate)
+
+On 2026-12-17 the `chore/phase2-build-checks` branch, based on `aa7757e`, turns
+the Phase 1 CI job into the Phase 2 hosted build gate from the plan (p. 13):
+
+- `pom.xml` JaCoCo gains a `check-domain-coverage` execution bound to `verify`.
+  It analyzes only `**/domain/**` classes (101 of 247 bundle classes) and fails
+  the build when aggregate domain LINE coverage is at or below the configured
+  0.70 minimum. The restriction was proven empirically before setting 0.70: at a
+  temporary 0.90 minimum the check still passed ("Analyzed bundle 'paylink' with
+  101 classes", BUILD SUCCESS), which the whole-bundle ratio of 89.21% would not.
+- `.github/workflows/ci.yml` keeps the existing triggers (push any branch/tag,
+  PR to `main`) and `./mvnw verify -B` with no skip flags, and adds:
+  - a "Print and assert domain coverage" step that sums LINE counters over the
+    `jacoco.xml` domain packages, prints covered/total/ratio, and fails when no
+    domain lines are measured or the ratio is not strictly above 70%;
+  - a Surefire test-results artifact upload (`target/surefire-reports/`) with
+    `if: always()`, next to the existing JaCoCo report upload;
+  - an OpenAPI business-operation counter in the existing health/OpenAPI smoke
+    step: distinct method+path pairs from `/v3/api-docs`, `/actuator` excluded,
+    asserted at 20 or more and printed in full.
+
+Measured on `aa7757e` before the gate was added (`.\mvnw.cmd verify -B`, 219
+passed, 0 failures/errors/skipped):
+
+| Domain package | Covered / total lines | Ratio |
+|---|---|---|
+| `com.paylink.biller.domain` | 781 / 853 | 91.6% |
+| `com.paylink.fraud.domain` | 333 / 342 | 97.4% |
+| `com.paylink.wallet.domain` | 1140 / 1197 | 95.2% |
+| `com.paylink.fee.domain` | 801 / 856 | 93.6% |
+| `com.paylink.notification.domain` | 536 / 544 | 98.5% |
+| `com.paylink.reconciliation.domain` | 900 / 1041 | 86.5% |
+| **All domain packages** | **4491 / 4833** | **92.92%** |
+
+There is no `com.paylink.payment.domain` package on `main` yet (V7/payment flow
+is on ElSayed's branch), so the aggregate covers the six existing packages.
+
+Local Compose smoke on this branch (`docker compose --env-file .env.example up
+-d --build --wait`, then removed with `down --volumes --remove-orphans`):
+`/actuator/health` returned UP for app+db, `/v3/api-docs` returned OpenAPI
+3.1.0, and the new counter found **21 business operations** (the reconciliation
+report route is absent while `paylink.reconciliation.persistence-enabled` is
+false, so it is not counted). The counter and coverage scripts were also run
+directly against the downloaded `openapi.json` and `jacoco.xml` (21 >= 20;
+92.92% > 70%), and `ci.yml` was parsed as YAML in a throwaway container with
+both embedded Python blocks compile-checked. The hosted run on this branch is
+still pending push/PR; mock-image smoke in CI waits for the `feat/compose-mocks`
+merge (Z3 Stage A), after which the mock health checks from that branch can be
+asserted here.
 ## Z3 - Compose mock stack (Stage A)
 
 On 2026-12-17 the `feat/compose-mocks` branch, based on `aa7757e`, added the
