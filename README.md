@@ -23,33 +23,22 @@ OpenAPI: `http://localhost:8080/v3/api-docs`.
 Web app: `http://localhost:8080/` (login/register, dashboard wallet, top-up, biller catalog, and Pay bill pages with real bill inquiry, quote, payment and status).
 
 Second command — the repeatable demo (registers a fresh synthetic customer,
-logs in, tops up 500.00 EGP, and shows the wallet). By default it stops before
-inquiry/payment with a clear `BLOCKED` message and exit code 3:
-Web app: `http://localhost:8080/` (login/register, dashboard wallet, top-up and biller catalog pages).
-
-Second command — the repeatable demo (registers a fresh synthetic customer,
 logs in, tops up 500.00 EGP, inquires, pays, polls to a terminal status, and
 shows the wallet; `./scripts/demo.sh refund` runs the AquaCo refusal flow):
 
 ```bash
 ./scripts/demo.sh success    # Windows: run it from Git Bash
-```
-
-With the payment endpoints available, enable the full flow:
-
-```bash
-PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success   # ElectroCo -> Completed
-PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh refund    # AquaCo refusal -> Refunded
+./scripts/demo.sh refund     # AquaCo refusal -> Refunded
 ```
 
 `.env.example` contains local-demo-only defaults for PostgreSQL, RabbitMQ, the
 mock billers and the login JWT signing key, so the first start works without
-extra configuration.
 extra configuration. The demo asserts payment status and wallet balances
 (success: `Completed` with 147.50 available; refund: `Refunded` with 500.00
 restored). Set `PAYLINK_DEMO_PAYMENT_ENABLED=false` to run only the
-register/login/top-up half. Note: SMS/push receipt assertions are not part of
-the demo yet — no production `PaymentOutcome` publisher exists (Z2 follow-up).
+register/login/top-up half (exit 3). Payment outcome notifications are created
+in-process after commit (Stage A); the RabbitMQ broker consumer stays gated
+off and SMS/push receipts are not asserted by the demo script.
 
 To customize the database credentials or application port, edit `.env`
 (`POSTGRES_*`, `SERVER_PORT`). The application datasource follows the

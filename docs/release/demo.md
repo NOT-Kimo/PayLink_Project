@@ -4,11 +4,13 @@
 PR #64; tree-equal to tested PR head `ac85ca4`). This guide is the recording
 script for the 8-minute demo; the video itself has not been recorded yet.
 
-> **Important:** `scripts/demo.sh` on `bff7178` still contains a merge-artifact
-> shell syntax error (see `docs/phase-2/evidence.md`, A6 section), so this
-> script uses the working web UI and direct HTTP checks instead. No secret or
-> real personal data is used; every customer, phone, meter and reference below
-> is a local synthetic fixture.
+> **Important:** `scripts/demo.sh` was repaired after `bff7178` (the
+> `fix/demo-skipped-heredoc` follow-up makes `bash -n` clean and restores the
+> `PAYLINK_DEMO_PAYMENT_ENABLED=false` opted-out path); the default payment
+> flow is the one live-verified in PR #60. The web UI and direct HTTP steps
+> below remain an equivalent recording path. No secret or real personal data
+> is used; every customer, phone, meter and reference below is a local
+> synthetic fixture.
 
 ## Before recording (do these off-camera)
 
@@ -172,15 +174,17 @@ rollback.
 
 ## Caveats to state on camera
 
-1. `scripts/demo.sh` is not runnable at `bff7178` (merge-artifact syntax
-   error), and `README.md` still has duplicated merge paragraphs; the web UI
-   above is the working path.
+1. `scripts/demo.sh` is runnable again after the heredoc repair
+   (`bash -n scripts/demo.sh` is clean); the web UI above remains an
+   equivalent recording path.
 2. Hosted deployment/rollback has not executed; only the local disposable K6
    rehearsal and the A6 outage run are recorded.
-3. Production `PaymentOutcome.v1` publisher/outbox is still missing and the
-   broker consumer defaults off (`paylink.notifications.broker-enabled=false`);
-   automatic completion/failure SMS is not end-to-end. Do not claim SMS
-   notification in this demo.
+3. Payment outcomes are published in-process after commit (PR #67, Stage A),
+   so completion/failure SMS rows are real and retried to `UNDELIVERED` on
+   outage (HC3/HC5 acceptance tests); the RabbitMQ broker consumer stays gated
+   off (`paylink.notifications.broker-enabled=false`) and V12 outbox/broker
+   delivery is not implemented. Do not claim broker/RabbitMQ delivery, and the
+   demo script asserts wallet/status only.
 4. Payment resolution in the happy/refund demo uses the default timeout/retry
    worker, so expect a short wait while explaining the hold state.
 5. Bill inquiry uses the real mock billers by default; there is no fixture
