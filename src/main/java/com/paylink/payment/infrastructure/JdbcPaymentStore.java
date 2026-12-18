@@ -759,6 +759,66 @@ class JdbcPaymentStore implements PaymentStore {
     return rows.stream().findFirst();
   }
 
+  @Override
+  @Transactional(readOnly = true)
+  public Optional<SupportPayment> findSupportPayment(String reference) {
+    List<SupportPayment> rows =
+        jdbc.query(
+            """
+            SELECT p.id, p.reference, p.status, b.code AS biller_code, p.biller_reference,
+                   p.bill_amount, p.fee_amount, p.total_amount, p.failure_code, p.failure_reason,
+                   p.created_at, p.finalized_at
+            FROM payments p
+            JOIN biller_services s ON s.id = p.service_id
+            JOIN billers b ON b.id = s.biller_id
+            WHERE p.reference = ?
+            """,
+            (rs, rowNum) -> {
+              UUID paymentId = rs.getObject("id", UUID.class);
+              return new SupportPayment(
+                  paymentId,
+                  rs.getString("reference"),
+                  rs.getString("status"),
+                  rs.getString("biller_code"),
+                  rs.getString("biller_reference"),
+                  rs.getBigDecimal("bill_amount").setScale(2, RoundingMode.HALF_UP),
+                  rs.getBigDecimal("fee_amount").setScale(2, RoundingMode.HALF_UP),
+                  rs.getBigDecimal("total_amount").setScale(2, RoundingMode.HALF_UP),
+                  rs.getString("failure_code"),
+                  rs.getString("failure_reason"),
+                  toInstant(rs.getTimestamp("created_at")),
+                  toInstant(rs.getTimestamp("finalized_at")),
+                  findHistory(paymentId));
+            },
+            reference);
+    return rows.stream().findFirst();
+  }
+
+  private List<HistoryEntry> findHistory(UUID paymentId) {
+    return jdbc.query(
+        """
+        SELECT sequence_number, previous_state, new_state, event, reason, actor_account_id,
+               occurred_at
+        FROM payment_status_history
+        WHERE payment_id = ?
+        ORDER BY sequence_number
+        """,
+        (rs, rowNum) ->
+            new HistoryEntry(
+                rs.getInt("sequence_number"),
+                rs.getString("previous_state"),
+                rs.getString("new_state"),
+                rs.getString("event"),
+                rs.getString("reason"),
+                rs.getObject("actor_account_id", UUID.class),
+                toInstant(rs.getTimestamp("occurred_at"))),
+        paymentId);
+  }
+
+  private static Instant toInstant(Timestamp timestamp) {
+    return timestamp == null ? null : timestamp.toInstant();
+  }
+
   private PaymentState lockStatus(UUID paymentId) {
     List<String> statuses =
         jdbc.query(
