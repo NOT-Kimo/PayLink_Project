@@ -13,16 +13,15 @@
 # Each run creates one fresh synthetic customer (unique email/phone), tops up
 # 500.00 EGP with the demo card token, and never prints tokens or passwords.
 #
-# The inquiry/payment/status steps require PAYLINK_DEMO_PAYMENT_ENABLED=true.
-# Without it, the script stops after register/login/top-up/wallet with exit
-# code 3 so the guarded behavior stays explicit. Set PAYLINK_DEMO_BASE_URL to
-# target a different app URL (default http://localhost:${SERVER_PORT:-8080}).
+# The payment half is on by default. Set PAYLINK_DEMO_PAYMENT_ENABLED=false to
+# run only register/login/top-up/wallet and exit 3. Set PAYLINK_DEMO_BASE_URL
+# to target a different app URL (default http://localhost:${SERVER_PORT:-8080}).
 # The payments flow merged to main (inquiry, admission/dispatch, resolution,
-# status read). Inquiry still uses the fixture biller adapter (350.00 EGP by
-# default configuration), while submit/status go to the live mock adapters.
-# No production PaymentOutcome publisher exists yet, so this script asserts
-# payment status and wallet balances only — not SMS/push receipts.
-# Set PAYLINK_DEMO_PAYMENT_ENABLED=false to run only the first half (exit 3).
+# status read). Bill inquiry uses the real mock billers by default (the fixture
+# is opt-in, 350.00 EGP fixture bill for ElectroCo). Payment outcome
+# notifications are produced in-process after commit (Stage A, PR #67); the
+# broker consumer stays gated off, and this script asserts payment status and
+# wallet balances only — not SMS/push receipts.
 
 set -euo pipefail
 
@@ -122,12 +121,6 @@ fi
 # --- payment half (on by default; opt out with PAYLINK_DEMO_PAYMENT_ENABLED=false)
 
 if [ "$PAYMENT_ENABLED" != "true" ]; then
-  cat <<'BLOCKED'
-BLOCKED: payment steps are disabled by default.
-  Re-run with PAYLINK_DEMO_PAYMENT_ENABLED=true after the stack is healthy
-  and the payment endpoints are available:
-    PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success
-    PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh refund
   cat <<'SKIPPED'
 SKIPPED: payment steps disabled by PAYLINK_DEMO_PAYMENT_ENABLED=false.
 Demo partially exercised: register/login/top-up/wallet above passed.

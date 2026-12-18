@@ -98,7 +98,10 @@ makes status-only queries at the configured offsets (+1/+5/+15 minutes by
 default) that do not change the state by themselves; only a final
 CONFIRMED/REFUSED answer moves the payment, through the same resolver.
 Every remaining transition must use the same state
-machine rather than writing status strings directly. See the
+machine rather than writing status strings directly. Agent-assisted payment
+admission (`feat/agent-assisted-payment`, not yet merged) reuses the same
+`Initiated -> FundsHeld` and `Initiated -> Rejected` transitions; only the
+`AGENT` actor on history/audit and the commission snapshot differ. See the
 [payment state diagram](../design/application/payment-state-diagram.puml) and
 [payment lifecycle context](../context/payment-lifecycle.md) for the business
 rules.

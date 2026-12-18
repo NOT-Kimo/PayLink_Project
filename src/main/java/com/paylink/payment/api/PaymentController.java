@@ -51,6 +51,26 @@ class PaymentController {
     }
     AdmissionOutcome outcome =
         admissions.admit(customerId, request.quoteId(), idempotencyKey, correlationId(http));
+    return admissionResponse(outcome);
+  }
+
+  @PostMapping("/api/v1/agent/customers/{customerId}/payments")
+  ResponseEntity<String> admitForAgent(
+      @PathVariable UUID customerId,
+      @RequestBody(required = false) PaymentAdmissionRequest request,
+      @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+      HttpServletRequest http) {
+    UUID agentId = agentAccountId(http);
+    if (request == null || request.quoteId() == null) {
+      throw new InvalidAdmissionException("quoteId is required");
+    }
+    AdmissionOutcome outcome =
+        admissions.admitForAgent(
+            agentId, customerId, request.quoteId(), idempotencyKey, correlationId(http));
+    return admissionResponse(outcome);
+  }
+
+  private static ResponseEntity<String> admissionResponse(AdmissionOutcome outcome) {
     return ResponseEntity.status(outcome.status())
         .contentType(MediaType.APPLICATION_JSON)
         .body(outcome.body());
@@ -65,6 +85,24 @@ class PaymentController {
     if (!request.isUserInRole("CUSTOMER")) {
       throw new PaymentAccessException(
           HttpStatus.FORBIDDEN, "FORBIDDEN", "Only customers can admit payments");
+    }
+    try {
+      return UUID.fromString(principal.getName());
+    } catch (IllegalArgumentException invalid) {
+      throw new PaymentAccessException(
+          HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Invalid account identity");
+    }
+  }
+
+  private static UUID agentAccountId(HttpServletRequest request) {
+    Principal principal = request.getUserPrincipal();
+    if (principal == null || principal.getName() == null) {
+      throw new PaymentAccessException(
+          HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication is required");
+    }
+    if (!request.isUserInRole("AGENT")) {
+      throw new PaymentAccessException(
+          HttpStatus.FORBIDDEN, "FORBIDDEN", "Only agents can admit agent payments");
     }
     try {
       return UUID.fromString(principal.getName());

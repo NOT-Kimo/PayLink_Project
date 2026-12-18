@@ -25,6 +25,7 @@ links below are immutable GitHub links; local file links point to files on
 
 | Tested SHA | Tree / scope | Validation actually run | Result | Source |
 |---|---|---|---|---|
+| `70abf8c` (branch `feat/agent-assisted-payment`) | Agent-assisted payment (E3 p.5 / E2 p.4 step 03): `POST /api/v1/agent/customers/{customerId}/payments`, red `ba054ad`, green `8593d5a`, sync merge `70abf8c` with `origin/main` `e7302b7`; **not yet merged to `origin/main`** | Focused `AgentPaymentApiTest` 5/5; customer-path regression 24/24; full `.\mvnw.cmd verify -B` on merged tree (Java 25.0.2, Docker/Testcontainers) | Focused **5/5** green (red: 4 failures, 1 error); regression **24/24**; full **398 tests, 0 failures, 0 errors, 0 skipped** across 75 Surefire XML reports; Spotless 312 files clean; JaCoCo domain LINE **1,906 / 2,061 = 92.48%**; coverage gate met; `target/app.jar` built (71,311,175 bytes); **BUILD SUCCESS** in 5m57s | [E3 agent-assisted evidence](evidence.md) / prompt log |
 | `7a7e24c` | `origin/main` merge of PR #65 (probe), after PR #68, #67, #66, #64; current main at this snapshot | Local `.\mvnw.cmd verify -B` on a fresh checkout (Java 21.0.13.1, Docker/Testcontainers) | **393 tests, 0 failures, 0 errors, 0 skipped** across 74 Surefire XML reports; JaCoCo domain LINE coverage **7,564 / 8,194 = 92.31%**; coverage gate met; `target/app.jar` built; **BUILD SUCCESS** in 6m07s | This Z4 refresh, 2026-12-18 |
 | `d529857` | PR #67 merge (`feat/hc-payment-events`): production in-process `PaymentOutcomeEvent` publishing, HC1–HC8 acceptance tests, K2 hardening (`fb246f2`, `3bbab0c`, `2613bc3`, `0fb0885`, `0d15e1e`, `264616c`) | Focused Karim set; full `verify -B` (recorded in PR #67 prompt row; re-verified as part of the `7a7e24c` run) | Focused **51/51** post-sync (47/47 pre-sync), 0 failures/errors/skips; full **393/393**, 0 failures/errors/skips; Spotless and coverage met; `target/app.jar` built; BUILD SUCCESS | PR #67 evidence / prompt log |
 | `9297247` | PR #66 merge (`feat/demo-workload`): Z6 workload driver (`scripts/workload.py`) + measured local run | Driver smoke 4/4; full run over 1,500 `PrepareWallets` customers on disposable Compose project `paylink-load-test` (app `b52732d`) | **6,000 planned / 6,000 admitted / 0 errors** in 60.7s; per-second buckets averaged 100.0/s but ranged 23–135 (19/60 below 95, strict every-second target not met); inquiry+pay latency p50 939.2ms, p95 1,677.6ms, max 3,260.8ms at concurrency 100; **all 6,000 eventually Completed** after a 213.2s outcome phase; local-machine result only | [Z6 evidence](evidence.md) / prompt log |
@@ -99,6 +100,7 @@ missing.
 | PR #67 outcome publishing + HC1–HC8 acceptance + K2 hardening | `3bbab0c`, `2613bc3` (HC acceptance tests); velocity/idempotency tests `0d15e1e` | [`fb246f2`](https://github.com/NOT-Kimo/PayLink_Project/commit/fb246f2) (publish outcomes), `0fb0885` (audit/idempotency hardening), merge `d529857` | Focused Karim set 47/47 pre-sync and 51/51 post-sync; full **393/393** (0 failures/errors/skips) on the `7a7e24c` combined tree; all HC1–HC8 Proven |
 | PR #66 Z6 workload driver + measured run | — | [`ccc5f8e`](https://github.com/NOT-Kimo/PayLink_Project/commit/ccc5f8e), merge `9297247` | Smoke 4/4 Completed; full run 6,000 planned / 6,000 admitted / 0 errors, all 6,000 eventually Completed; local disposable stack |
 | PR #65 Z5 ElectroCo v2 deploy probe | — | [`fd43648`](https://github.com/NOT-Kimo/PayLink_Project/commit/fd43648), merge `7a7e24c` | YAML/structure parse in throwaway container; identical probe code passed live on disposable deploy-override stack (wallet `147.50`/`0.00`); hosted deploy not executed |
+| E3 agent-assisted payment (branch `feat/agent-assisted-payment`) | [`ba054ad`](https://github.com/NOT-Kimo/PayLink_Project/commit/ba054ad) | [`8593d5a`](https://github.com/NOT-Kimo/PayLink_Project/commit/8593d5a), sync merge `70abf8c` | Red 5 run: 4 failed, 1 error (404 missing endpoint); green focused `AgentPaymentApiTest` 5/5, customer-path regression 24/24, full **398/398** on merged tree `70abf8c`; branch not yet merged |
 
 ## Architecture, patterns and release docs
 
@@ -164,6 +166,27 @@ missing.
    wording (e.g. publisher missing / live callbacks off) that predates PR #67.
    The CI domain-coverage step sums package counters and passed the >70% gate
    at 92.31% in this refresh run (7,564/8,194 domain lines).
+6. **Agent-assisted payment on branch (not yet merged):** `feat/agent-assisted-payment`
+   (red `ba054ad`, green `8593d5a`, sync merge `70abf8c` on `origin/main`
+   `e7302b7`) adds `POST /api/v1/agent/customers/{customerId}/payments` with
+   AGENT-only access, agent-created-quote ownership check, agent-assisted
+   repricing with commission snapshot, AGENT actor in history/audit, target
+   customer wallet reservation, and customer velocity counting; focused 5/5,
+   regression 24/24, full 398/398. It is not part of `origin/main` at `7a7e24c`
+   until its PR is merged.
+7. **Final tag/submission:** the `final` tag, tag CI verification, course
+5. **Documentation defects:** the `scripts/demo.sh` heredoc defect at
+   `7a7e24c` (`bash -n` exit 2 after the PR #59 merge) is fixed on
+   `fix/demo-skipped-heredoc`: `bash -n` is clean, the skipped opt-out path
+   exits 3 cleanly, and both full flows were re-run live on a disposable
+   current-main stack (`success`: `Completed`, wallet `147.50`/`0.00`;
+   `refund`: `Refunded`, wallet `500.00`/`0.00`) with the resulting
+   `COMPLETED.SMS` and `FAILED.SMS` notification rows observed `SENT`. README
+   and `docs/release/demo.md` demo text are aligned there too.
+   `docs/design/quality-analysis.md` still retains older branch-scoped wording
+   (e.g. publisher missing / live callbacks off) that predates PR #67. The CI
+   domain-coverage step sums package counters and passed the >70% gate at
+   92.31% in this refresh run (7,564/8,194 domain lines).
 6. **Final tag/submission:** the `final` tag, tag CI verification, course
    PDF upload and receipt have not been done. They require separate explicit
    user approval after review/merge and must point at the approved tagged

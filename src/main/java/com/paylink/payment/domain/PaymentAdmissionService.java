@@ -93,6 +93,28 @@ public class PaymentAdmissionService {
   public AdmissionOutcome admit(
       UUID customerId, UUID quoteId, String idempotencyKey, Optional<String> correlationId) {
     Objects.requireNonNull(customerId);
+    return admit(customerId, CUSTOMER_ACTOR, customerId, quoteId, idempotencyKey, correlationId);
+  }
+
+  @Transactional
+  public AdmissionOutcome admitForAgent(
+      UUID agentAccountId,
+      UUID customerId,
+      UUID quoteId,
+      String idempotencyKey,
+      Optional<String> correlationId) {
+    Objects.requireNonNull(agentAccountId);
+    Objects.requireNonNull(customerId);
+    return admit(agentAccountId, "AGENT", customerId, quoteId, idempotencyKey, correlationId);
+  }
+
+  private AdmissionOutcome admit(
+      UUID actorAccountId,
+      String actorType,
+      UUID customerId,
+      UUID quoteId,
+      String idempotencyKey,
+      Optional<String> correlationId) {
     Objects.requireNonNull(correlationId);
     if (quoteId == null) {
       throw new InvalidAdmissionException("quoteId is required");
@@ -106,7 +128,7 @@ public class PaymentAdmissionService {
     }
 
     String hash = sha256(OPERATION + "|" + customerId + "|" + quoteId);
-    ClaimResult claim = idempotency.claim(customerId, OPERATION, key, hash);
+    ClaimResult claim = idempotency.claim(actorAccountId, OPERATION, key, hash);
     if (claim.status() == ClaimResult.Status.CONFLICT) {
       return new AdmissionOutcome(
           409,
@@ -138,6 +160,9 @@ public class PaymentAdmissionService {
     if (!quote.customerAccountId().equals(customerId)) {
       throw new QuoteNotFoundException();
     }
+    if ("AGENT".equals(actorType) && !quote.initiatedByAccountId().equals(actorAccountId)) {
+      throw new QuoteNotFoundException();
+    }
     if (!quote.expiresAt().isAfter(now)) {
       throw new RequoteRequiredException("The quote has expired; request a new quote");
     }
@@ -159,18 +184,32 @@ public class PaymentAdmissionService {
     }
 
     BigDecimal billAmount = money(quote.billAmount());
+    boolean agentAssisted = "AGENT".equals(actorType);
     FeeQuote fresh =
-        feeQuotes.quote(resolved.serviceId(), resolved.billerCode(), billAmount, false, now);
+        feeQuotes.quote(
+            resolved.serviceId(), resolved.billerCode(), billAmount, agentAssisted, now);
     BigDecimal fee = money(fresh.fee());
     BigDecimal total = money(fresh.total());
     if (fee.compareTo(money(quote.feeAmount())) != 0
         || total.compareTo(money(quote.totalAmount())) != 0) {
       throw new RequoteRequiredException("The price changed; request a new quote");
     }
+    UUID commissionAgentAccountId = null;
+    BigDecimal commissionRate = null;
+    BigDecimal commissionAmount = null;
+    if (agentAssisted) {
+      FeeQuote.CommissionEstimate commission =
+          fresh
+              .agentCommission()
+              .orElseThrow(() -> new IllegalStateException("Agent commission estimate is missing"));
+      commissionAgentAccountId = actorAccountId;
+      commissionRate = commission.rate();
+      commissionAmount = money(commission.amount());
+    }
 
     AuditContext audit =
         new AuditContext(
-            CUSTOMER_ACTOR, Optional.of(customerId), Optional.of(ADMISSION_REASON), correlationId);
+            actorType, Optional.of(actorAccountId), Optional.of(ADMISSION_REASON), correlationId);
     Decision decision =
         fraud
             .check(
@@ -189,7 +228,7 @@ public class PaymentAdmissionService {
             paymentId,
             reference,
             customerId,
-            customerId,
+            actorAccountId,
             walletId,
             quote.serviceId(),
             quote.id(),
@@ -199,15 +238,18 @@ public class PaymentAdmissionService {
             billAmount,
             fee,
             total,
+            commissionAgentAccountId,
+            commissionRate,
+            commissionAmount,
             now));
 
     if (decision.outcome() != Outcome.ALLOWED) {
-      return reject(claimId, paymentId, reference, customerId, decision, now);
+      return reject(claimId, paymentId, reference, actorAccountId, decision, now);
     }
 
     ReserveResult reservation = wallets.reserve(paymentId, walletId, total, audit);
     if (reservation.status() == ReserveResult.Status.HELD) {
-      payments.markFundsHeld(paymentId, customerId, now);
+      payments.markFundsHeld(paymentId, actorAccountId, now);
       PaymentAdmissionResponse response =
           new PaymentAdmissionResponse(
               reference,
@@ -228,7 +270,7 @@ public class PaymentAdmissionService {
           claimId,
           paymentId,
           reference,
-          customerId,
+          actorAccountId,
           422,
           "INSUFFICIENT_FUNDS",
           "INSUFFICIENT_FUNDS",
@@ -242,7 +284,7 @@ public class PaymentAdmissionService {
       UUID claimId,
       UUID paymentId,
       String reference,
-      UUID customerId,
+      UUID actorAccountId,
       Decision decision,
       Instant now) {
     Outcome outcome = decision.outcome();
@@ -252,7 +294,7 @@ public class PaymentAdmissionService {
               claimId,
               paymentId,
               reference,
-              customerId,
+              actorAccountId,
               403,
               "ACCOUNT_BLOCKED",
               outcome.name(),
@@ -263,7 +305,7 @@ public class PaymentAdmissionService {
               claimId,
               paymentId,
               reference,
-              customerId,
+              actorAccountId,
               403,
               "ACCOUNT_BLOCKED",
               outcome.name(),
@@ -274,7 +316,7 @@ public class PaymentAdmissionService {
               claimId,
               paymentId,
               reference,
-              customerId,
+              actorAccountId,
               422,
               outcome.name(),
               outcome.name(),
@@ -287,7 +329,7 @@ public class PaymentAdmissionService {
               claimId,
               paymentId,
               reference,
-              customerId,
+              actorAccountId,
               422,
               outcome.name(),
               outcome.name(),
@@ -300,7 +342,7 @@ public class PaymentAdmissionService {
               claimId,
               paymentId,
               reference,
-              customerId,
+              actorAccountId,
               422,
               outcome.name(),
               outcome.name(),
@@ -316,13 +358,13 @@ public class PaymentAdmissionService {
       UUID claimId,
       UUID paymentId,
       String reference,
-      UUID customerId,
+      UUID actorAccountId,
       int status,
       String code,
       String failureCode,
       String message,
       Instant now) {
-    payments.markRejected(paymentId, customerId, failureCode, message, now);
+    payments.markRejected(paymentId, actorAccountId, failureCode, message, now);
     String body = json.writeValueAsString(new RejectionBody(code, message, reference));
     idempotency.finish(
         claimId,
