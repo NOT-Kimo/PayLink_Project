@@ -117,10 +117,13 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-paylink}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-paylink}
-    # No named data volume here: mounting a host/Windows Docker named volume at
-    # /var/lib/rabbitmq causes an .erlang.cookie eacces failure on Docker Desktop.
-    # Stage B event durability lives in the PostgreSQL V12 outbox, so the relay
-    # republishes pending rows after a broker restart.
+    # RabbitMQ keeps its cookie and runtime state in an ephemeral tmpfs mount:
+    # mounting a Windows Docker named volume at /var/lib/rabbitmq causes an
+    # .erlang.cookie eacces failure on Docker Desktop. Stage B event durability
+    # lives in the PostgreSQL V12 outbox, so the relay republishes pending rows
+    # after a broker restart.
+    tmpfs:
+      - /var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s

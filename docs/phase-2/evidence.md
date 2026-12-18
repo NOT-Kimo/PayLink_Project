@@ -3691,6 +3691,16 @@ On 2026-12-18, on `feat/hc-payment-events` after syncing `origin/main` through P
 
 Not done in this slice: the K2 later migration (drop redundant `idempotency_records_lookup_idx`; add `audit_events (occurred_at DESC, id DESC)` and `actor_account_id` indexes) remains pending migration-number coordination because V12 is reserved for the Stage B outbox. K6 hosted deploy/rollback and human pairing remain external blockers recorded in the K6 section.
 
+### K2 index migration (Karim lane, `feat/k2-audit-indexes`)
+
+On 2026-12-18, branch `feat/k2-audit-indexes` (from `origin/main` `e7302b7`, later synced through PR #73 V12 outbox and PR #74/#75 docs) adds the deferred K2 cleanup as `V13__k2_audit_indexes.sql`: it drops the redundant `idempotency_records_lookup_idx` index (the unique constraint on `(initiator_account_id, operation, idempotency_key)` remains) and adds `audit_events_occurred_at_id_idx` on `(occurred_at DESC, id DESC)` and `audit_events_actor_account_id_idx` on `(actor_account_id)`. V12 is now merged on `main` via PR #73 (`b77ea93`), so the branch applies V12 then V13 in order on fresh and upgraded schemas.
+
+- **Red `b7e7235`:** new `AuditIndexMigrationTest` failed 2/2 before the migration existed (fresh schema still at V11; V11 upgrade produced no V13 migration).
+- **Green `402154d`:** added V13 and updated the existing migration expectations (`LedgerPaymentForeignKeyMigrationTest`, `PaymentMigrationTest`, `LimitPolicyMigrationTest`, `FeeAdminApiTest`, `NotificationStoreIntegrationTest`) to include V13. Full `.\mvnw.cmd verify -B` on the branch passed **395 tests, 0 failures, 0 errors, 0 skipped**, with Spotless and coverage met and `target/app.jar` built (BUILD SUCCESS in 9m22s).
+- **Sync `ccb00ea` with `origin/main` `b77ea93` (PR #73 V12):** resolved the five migration expectations to include `12` before `13`, updated `AuditIndexMigrationTest`'s V11 upgrade expectation to exactly `12` then `13`, and preserved both K2 and incoming evidence sections.
+- **Validation on synced branch `5766b52` (Java 21.0.13.1, local Compose stopped):** full `.\mvnw.cmd verify -B` passed **414 tests, 0 failures, 0 errors, 0 skipped**, Spotless clean (327 files), domain coverage gate met, `target/app.jar` built, **BUILD SUCCESS in 10m52s**. An earlier run while the local Compose stack was listening on mock ports failed only `BillInquiryUnavailableApiTest` (expected `503` when no biller adapter is reachable, got `200` from the local ElectroCo mock on `localhost:8081`); the focused test passed 1/1 after stopping the stack.
+- **Branch status:** validated locally, not pushed yet; push/PR require separate approval.
+
 ## E3 - Agent-assisted payment admission (PDF E3 p.5 / E2 p.4 step 03)
 
 **Snapshot:** 2026-12-18. Branch `feat/agent-assisted-payment` (worktree

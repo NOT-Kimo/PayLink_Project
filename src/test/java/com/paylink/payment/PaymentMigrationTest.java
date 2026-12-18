@@ -47,15 +47,15 @@ class PaymentMigrationTest {
 
   @Test
   @Order(1)
-  void freshDatabaseIsAtLatestV12WithEmptyPaymentTables() {
-    assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("12");
+  void freshDatabaseIsAtLatestV13WithEmptyPaymentTables() {
+    assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("13");
     assertThat(count("bill_inquiries")).isZero();
     assertThat(count("payments")).isZero();
     assertThat(count("payment_status_history")).isZero();
   }
 
   @Test
-  void upgradesV6DatabaseThroughV12() throws Exception {
+  void upgradesV6DatabaseThroughV13() throws Exception {
     var config = flyway.getConfiguration();
     String schema = "e3_payment_upgrade";
     var baseline =
@@ -77,7 +77,7 @@ class PaymentMigrationTest {
             .load();
     assertThat(upgraded.migrate().migrations)
         .extracting(migration -> migration.version)
-        .containsExactly("7", "8", "9", "10", "11", "12");
+        .containsExactly("7", "8", "9", "10", "11", "12", "13");
     upgraded.validate();
     assertThat(countPaymentTablesInSchema(config.getDataSource(), schema)).isEqualTo(3);
   }
