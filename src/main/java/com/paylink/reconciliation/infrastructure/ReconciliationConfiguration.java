@@ -17,7 +17,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import tools.jackson.databind.ObjectMapper;
 
-/** Temporary activation while V11 stays outside Flyway's default scan until V7-V10 land. */
+/**
+ * Runs when reconciliation persistence is enabled; the V11 tables are created by Flyway's default
+ * scan (classpath:db/migration plus classpath:db/reconciliation).
+ */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 @EnableConfigurationProperties(ReconciliationProperties.class)

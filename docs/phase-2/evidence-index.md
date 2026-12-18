@@ -1,18 +1,15 @@
 # Phase 2 Evidence Index
 
-**Snapshot:** 2026-12-18. `origin/main` is `02a25a6`, the merge commit for PR
-#54 (E4 resolution; includes PR #53 dispatch and PR #33 payment admission).
-The K5 branch `feat/k5-completion` is synced with `02a25a6` and adds K5
-acceptance evidence. Commit links below are immutable GitHub links; local file
-links point to files present on the branch/main.
-#54 (E4 result resolution, head `bd894dc`; merge tree identical to the tested
-head); PR #53 (E3 dispatch) merged as `c2a2fce`, PR #52 (E6 docs) as
-`ead4a00`, and PR #33 (`feat/payment-lifecycle`) earlier as `5f2c032`
-(approved by `alaaahmedd1` on head `7874c85`; merge tree `ccc32ba` matched the
-tested PR head). The E4 timeout-to-`Unknown` / status-query retry worker is
-on local `feat/payment-unknown-retry` from `bd894dc` (red `9aaf992`; no PR
-yet). Commit links below are immutable GitHub links; local file links point
-to files present on the branch/main.
+**Snapshot:** 2026-12-18. `origin/main` is `55d3fa0`, the merge commit for PR
+#57 (K6 data ownership ADR and rollback evidence); PR #56 (K5 completion /
+HC4 acceptance) merged as `8220f38` after PR #55 (E4 timeout/retry worker) as
+`f64ad9d`, PR #54 (E4 result resolution) as `02a25a6`, PR #53 (E3 dispatch) as
+`c2a2fce`, PR #52 (E6 docs) as `ead4a00`, and PR #33 (`feat/payment-lifecycle`)
+earlier as `5f2c032`. The E4 production settlement lookup
+(`JdbcPaymentLookup`) enabling V11 reconciliation by default is on
+`feat/settlement-lookup` from `f64ad9d` (red `d22db76`; PR #58 open, being
+synced with `55d3fa0`). Commit links below are immutable GitHub links; local
+file links point to files present on the branch/main.
 
 ## Tested heads and validation
 
@@ -23,8 +20,10 @@ to files present on the branch/main.
 | `5f2c032` | PR #33 merge commit on `main` | Tree equality checked against tested head `7874c85` (`ccc32ba`); no separate local test run claimed on the merge commit | Same tree as the 332-test/CI-passed head | GitHub PR #33 |
 | working tree on `feat/payment-dispatch` | E3 dispatch after hold commit (base `ead4a00`) | Focused dispatch + admission + status + replay; full `verify -B` | 24/24 focused; **338/338** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Dispatch evidence](evidence.md) / prompt log |
 | working tree on `feat/k5-completion` (`524cc7b` plus HC4 biller-latch hardening and `spring.properties`, synced with `02a25a6`) | K5 audit completeness, funded load fixture, HC4 acceptance, Surefire exit fix | Focused `Hc4ConcurrentPaymentAcceptanceTest`; full `verify -B` (Java 21.0.13.1; Linux `./mvnw clean verify -B`) | 1/1 focused; **348/348** full, 0 failures/errors/skips; Spotless clean; domain coverage 1746/1879 (92.92%); `target/app.jar` built; BUILD SUCCESS in 7m01s with no Surefire kill warning/dump | [K5 evidence](evidence.md) / prompt log |
+| working tree on `docs/k6-ownership` (base `8220f38`) | K6 ADR 0004, migration checks, local rollback rehearsal | Java 21 targeted `LedgerPaymentForeignKeyMigrationTest,PaymentMigrationTest,FeeAdminApiTest,NotificationStoreIntegrationTest`; local Compose project `paylink-k6-rehearsal` with previous `f64ad9d` and candidate `8220f38` images | **42/42** migration tests passed; fresh V1–V10 and saved V1 upgrade validated with no migration edits; local rollback health/business checks passed with identical before/after snapshot; **no hosted deploy claimed** | [K6 evidence](evidence.md) / [ADR 0004](../adr/0004-data-ownership.md) / prompt log |
 | working tree on `feat/payment-resolution` | E4 payment result resolution (base `698f3c3`) | Focused `PaymentResolutionTest`; full `verify -B` | 6/6 focused; **344/344** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Resolution evidence](evidence.md) / prompt log |
 | working tree on `feat/payment-unknown-retry` | E4 timeout to `Unknown` + status-query retry (base `bd894dc`, red `9aaf992`) | Focused `UnknownRetryTest,PaymentResolutionTest,PaymentDispatchApiTest,PaymentDispatchRecoveryTest`; full `verify -B` | 17/17 focused; **349/349** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Timeout/retry evidence](evidence.md) / prompt log |
+| working tree on `feat/settlement-lookup` | E4 settlement lookup + V11 enabled by default (base `f64ad9d`, red `d22db76`) | Focused `SettlementLookupTest,SettlementReportTest`; full `verify -B` | 20/20 focused; **353/353** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Settlement lookup evidence](evidence.md) / prompt log |
 | `0227679` | PR #33 status read | Focused `PaymentStatusApiTest` + admission + replay; full `verify -B` | 18/18 focused; **310/310** full; coverage met; JAR built | PR #33 evidence / prompt log |
 | `8b9a9b1` | PR #33 state machine | Focused state machine + admission + replay; full `verify -B` | 16/16 focused; **304/304** full; coverage met; JAR built | PR #33 evidence / prompt log |
 | `a826c66` | PR #33 customer admission | Focused admission + replay; full `verify -B` | 12/12 focused; **256/256** full; coverage met; JAR built | PR #33 evidence / prompt log |
@@ -45,7 +44,7 @@ required flow is not implemented yet.
 | HC4 | Two payments same wallet at once, balance covers one -> one succeeds, other Rejected, balance never negative | **Proven** | `Hc4ConcurrentPaymentAcceptanceTest` (1 case on `feat/k5-completion`, synced with `02a25a6`): funded `500.00`, two simultaneous `352.50` admissions through `POST /api/v1/payments`, one `202` hold plus one persisted `422` `Rejected`, `147.50` available / `352.50` held while pending, single `CONFIRMED` capture with replay `DUPLICATE`, balanced journals and no negative balance. Lower-layer concurrency remains covered by `WalletReservePortIntegrationTest`. |
 | HC5 | SMS provider down when payment completes -> payment completes, SMS retried then undelivered | **Partial** | Notification templates, retries, outage/`UNDELIVERED`, intake dedupe and after-commit listener tests pass on `main`; full payment-completion-to-SMS path is blocked on the production `PaymentOutcome.v1` publisher. |
 | HC6 | TopUpNet calls success callback twice -> completes once, second ignored/logged | **Partial** | TopUpNet mock sends the double callback; `TopUpCallbackTest` (12/12 on `main`, fake marked `@Primary` after the production bean landed on the resolution branch) proves validation, dedupe, conflict and single `PaymentResultPort.resolve` call. Production callbacks remain disabled (`paylink.integration.callbacks.enabled=false`) and are not yet wired end-to-end to the real resolver. |
-| HC7 | Settlement lists a payment PayLink has as Failed -> discrepancy flagged for support | **Partial** | `SettlementReportTest` (16/16 on `main`, fake marked `@Primary` after the production bean landed on the resolution branch) proves `STATUS_MISMATCH` reporting without resolving; V11 remains gated off (`paylink.reconciliation.persistence-enabled=false`) and production `PaymentLookupPort` is absent. |
+| HC7 | Settlement lists a payment PayLink has as Failed -> discrepancy flagged for support | **Partial** | `SettlementReportTest` (16/16, fake lookup marked `@Primary`) proves `STATUS_MISMATCH` reporting without resolving. On `feat/settlement-lookup` the production `JdbcPaymentLookup` exists and V11 is enabled by default (Flyway scan + `paylink.reconciliation.persistence-enabled=true`), but the end-to-end run of a real settlement file against real payment rows flagging the discrepancy is not yet proven, so HC7 remains Partial. |
 | HC8 | New biller requires only integration + config; ElectroCo v2 change isolated | **Partial** | ElectroCo v2 (`711ff4f` red, `057043e` green) changed only adapter, config, mock, README and ElectroCo tests; full new-biller onboarding acceptance test is not present. |
 
 ## TDD and proof links
@@ -57,7 +56,8 @@ required flow is not implemented yet.
 | E3 payment status read | [`493e21b`](https://github.com/NOT-Kimo/PayLink_Project/commit/493e21b) | [`0227679`](https://github.com/NOT-Kimo/PayLink_Project/commit/0227679) | Red 6 run, 5 failed; green 18/18, full 310/310 |
 | E3 dispatch after hold commit | [`c1c00c0`](https://github.com/NOT-Kimo/PayLink_Project/commit/c1c00c0) | working tree on `feat/payment-dispatch` | Red 6 run, 4 failed, 1 error; green 24/24 focused, full 338/338 |
 | E4 payment result resolution | [`fc01096`](https://github.com/NOT-Kimo/PayLink_Project/commit/fc01096) | working tree on `feat/payment-resolution` | Red 6 run, 6 failed; green 6/6 focused, full 344/344 |
-| E4 timeout/retry worker (HC2) | [`9aaf992`](https://github.com/NOT-Kimo/PayLink_Project/commit/9aaf992) | working tree on `feat/payment-unknown-retry` | Red 5 run, 5 failed; green 5/5 `UnknownRetryTest`, 17/17 focused set, full 349/349 |
+| E4 timeout/retry worker (HC2) | [`9aaf992`](https://github.com/NOT-Kimo/PayLink_Project/commit/9aaf992) | [`d9d8058`](https://github.com/NOT-Kimo/PayLink_Project/commit/d9d8058) (PR #55) | Red 5 run, 5 failed; green 5/5 `UnknownRetryTest`, 17/17 focused set, full 349/349 |
+| E4 settlement lookup + V11 enable (HC7) | [`d22db76`](https://github.com/NOT-Kimo/PayLink_Project/commit/d22db76) | working tree on `feat/settlement-lookup` | Red 4 run, 4 errors (no `PaymentLookupPort` bean); green 4/4 `SettlementLookupTest`, 20/20 with report, full 353/353 |
 | E2 single-payment bounds | [`b45864c`](https://github.com/NOT-Kimo/PayLink_Project/commit/b45864c) | [`309cc38`](https://github.com/NOT-Kimo/PayLink_Project/commit/309cc38) | Red 4/4 failed; green 4 focused, 25 full |
 | E2 BASIC daily limit | [`f16b583`](https://github.com/NOT-Kimo/PayLink_Project/commit/f16b583) | [`1e89af4`](https://github.com/NOT-Kimo/PayLink_Project/commit/1e89af4) | Red 6 run, 1 failed; green 6 focused, 35 full |
 | E2 velocity | [`55e54ad`](https://github.com/NOT-Kimo/PayLink_Project/commit/55e54ad) | [`cbdc747`](https://github.com/NOT-Kimo/PayLink_Project/commit/cbdc747) | Red 8 run, 1 failed; green 8 focused, 37 full |
@@ -71,6 +71,7 @@ required flow is not implemented yet.
 - [ADR 0001 — database table consolidation](../adr/0001-database-table-consolidation.md)
 - [ADR 0002 — architecture style](../adr/0002-architecture-style.md)
 - [ADR 0003 — module communication](../adr/0003-module-communication.md)
+- [ADR 0004 — data ownership](../adr/0004-data-ownership.md)
 - [ADR 0005 — broker evolution](../adr/0005-broker-evolution.md)
 - [Quality analysis](../design/quality-analysis.md)
 - [State pattern note](../patterns/state.md)
@@ -81,12 +82,14 @@ required flow is not implemented yet.
 ## Known gaps at this snapshot
 
 1. Dispatch records immediate provider results on `biller_attempts` and leaves
-   the payment `SentToBiller`; the production resolver (PR #54) and, on
-   `feat/payment-unknown-retry`, the timeout-to-`Unknown` / +1/+5/+15 minute
-   retry worker exist, but `PaymentLookupPort`, Support read and
-   `PaymentOutcome.v1` publisher are still missing, so callbacks and
-   reconciliation stay disabled, HC2 remains partial (literal ElectroCo 12s
-   end-to-end scenario pending) and HC3/HC5 end-to-end proof is pending.
+   the payment `SentToBiller`; the production resolver (PR #54), the
+   timeout-to-`Unknown` / +1/+5/+15 minute retry worker (PR #55) and, on
+   `feat/settlement-lookup`, the production `PaymentLookupPort` with V11
+   reconciliation enabled by default exist, but Support read and the
+   `PaymentOutcome.v1` publisher are still missing and live callbacks stay
+   disabled, HC2 remains partial (literal ElectroCo 12s end-to-end scenario
+   pending), HC7 remains partial (real-file end-to-end pending) and
+   HC3/HC5 end-to-end proof is pending.
 2. E5 V12 outbox, relay, RabbitMQ consumers and broker restart/replay tests
    are not implemented; only broker infrastructure exists.
 3. A complete new-biller acceptance test is still missing; ElectroCo v2 proves
@@ -95,3 +98,10 @@ required flow is not implemented yet.
    `audit_events` row; an audited block remains follow-up.
 5. No latency or throughput benchmark has been measured; do not infer
    performance numbers from test durations.
+6. Hosted deployment/rollback is still not executed: no self-hosted
+   `paylink-local` runner, host `.env` or hosted previous manifest exists. K6
+   provides only a local disposable rehearsal (project `paylink-k6-rehearsal`);
+   hosted deploy/rollback evidence and human K6 pair-work sign-off remain open.
+7. K6 ADR 0004 records two existing data-ownership boundary exceptions for
+   follow-up: `JdbcPaymentStore` writes `biller_attempts` and
+   `JdbcSettlementStore` joins `billers` for report reads.

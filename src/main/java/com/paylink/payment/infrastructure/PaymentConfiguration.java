@@ -4,6 +4,7 @@ import com.paylink.biller.api.CatalogPort;
 import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fraud.domain.FraudAdmissionService;
 import com.paylink.integration.api.BillerPort;
+import com.paylink.payment.api.PaymentLookupPort;
 import com.paylink.payment.api.PaymentResultPort;
 import com.paylink.payment.domain.BillInquiryService;
 import com.paylink.payment.domain.BillInquiryStore;
@@ -28,6 +29,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.ObjectMapper;
 
@@ -163,5 +165,10 @@ class PaymentConfiguration {
       matchIfMissing = true)
   PaymentUnknownRetryJob paymentUnknownRetryJob(PaymentUnknownRetryService retries) {
     return new PaymentUnknownRetryJob(retries);
+  }
+
+  @Bean
+  PaymentLookupPort paymentLookupPort(JdbcTemplate jdbc) {
+    return new JdbcPaymentLookup(jdbc);
   }
 }
