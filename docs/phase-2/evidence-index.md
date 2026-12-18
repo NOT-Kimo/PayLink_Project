@@ -156,14 +156,18 @@ missing.
 4. **K6 data-ownership exceptions:** ADR 0004 records two existing boundary
    exceptions for follow-up (`JdbcPaymentStore` writes `biller_attempts`;
    `JdbcSettlementStore` joins `billers` for report reads).
-5. **Documentation defects at `7a7e24c`:** `scripts/demo.sh` still fails
-   `bash -n` (exit 2) because the PR #59 merge left `cat <<'BLOCKED'`
-   without its closing delimiter and mixed it with `cat <<'SKIPPED'`
-   (lines 125–131); a separate small fix branch follows. `docs/release/demo.md`
-   caveats and `docs/design/quality-analysis.md` retain older branch-scoped
-   wording (e.g. publisher missing / live callbacks off) that predates PR #67.
-   The CI domain-coverage step sums package counters and passed the >70% gate
-   at 92.31% in this refresh run (7,564/8,194 domain lines).
+5. **Documentation defects:** the `scripts/demo.sh` heredoc defect at
+   `7a7e24c` (`bash -n` exit 2 after the PR #59 merge) is fixed on
+   `fix/demo-skipped-heredoc`: `bash -n` is clean, the skipped opt-out path
+   exits 3 cleanly, and both full flows were re-run live on a disposable
+   current-main stack (`success`: `Completed`, wallet `147.50`/`0.00`;
+   `refund`: `Refunded`, wallet `500.00`/`0.00`) with the resulting
+   `COMPLETED.SMS` and `FAILED.SMS` notification rows observed `SENT`. README
+   and `docs/release/demo.md` demo text are aligned there too.
+   `docs/design/quality-analysis.md` still retains older branch-scoped wording
+   (e.g. publisher missing / live callbacks off) that predates PR #67. The CI
+   domain-coverage step sums package counters and passed the >70% gate at
+   92.31% in this refresh run (7,564/8,194 domain lines).
 6. **Final tag/submission:** the `final` tag, tag CI verification, course
    PDF upload and receipt have not been done. They require separate explicit
    user approval after review/merge and must point at the approved tagged
