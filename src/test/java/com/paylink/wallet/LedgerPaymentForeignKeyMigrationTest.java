@@ -48,14 +48,14 @@ class LedgerPaymentForeignKeyMigrationTest {
   @Autowired private Flyway flyway;
 
   @Test
-  void freshDatabaseIsAtLatestV11() {
-    assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("11");
+  void freshDatabaseIsAtLatestV13() {
+    assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("13");
     flyway.validate();
     assertThat(
             jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank",
                 String.class))
-        .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+        .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "13");
   }
 
   @Test
@@ -63,7 +63,7 @@ class LedgerPaymentForeignKeyMigrationTest {
     assertForeignKeys(jdbc);
   }
 
-  @ParameterizedTest(name = "V{0} upgrades through V11")
+  @ParameterizedTest(name = "V{0} upgrades through V13")
   @ValueSource(ints = {1, 7})
   void upgradesExistingSchemaAndPreservesValidV7Links(int version) throws Exception {
     var config = flyway.getConfiguration();
@@ -98,7 +98,7 @@ class LedgerPaymentForeignKeyMigrationTest {
         assertThat(upgraded.migrate().migrations)
             .extracting(migration -> migration.version)
             .containsExactly(
-                IntStream.rangeClosed(version + 1, 11)
+                IntStream.concat(IntStream.rangeClosed(version + 1, 11), IntStream.of(13))
                     .mapToObj(Integer::toString)
                     .toArray(String[]::new));
         upgraded.validate();

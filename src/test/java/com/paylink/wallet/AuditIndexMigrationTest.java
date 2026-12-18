@@ -50,7 +50,9 @@ class AuditIndexMigrationTest {
                 """
                 SELECT count(*) FROM pg_constraint c
                 JOIN pg_class t ON t.oid = c.conrelid
-                WHERE t.relname = 'idempotency_records' AND c.contype = 'u'
+                JOIN pg_namespace n ON n.oid = t.relnamespace
+                WHERE n.nspname = current_schema()
+                  AND t.relname = 'idempotency_records' AND c.contype = 'u'
                   AND pg_get_constraintdef(c.oid) =
                     'UNIQUE (initiator_account_id, operation, idempotency_key)'
                 """,
