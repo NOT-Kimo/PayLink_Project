@@ -2849,7 +2849,119 @@ The production pieces are now in place for that run: a live
 `PaymentLookupPort`, V11 tables in the default Flyway scan and
 reconciliation persistence on by default. Remaining E4 work: the
 Support read endpoint, the `PaymentOutcome.v1` after-commit publisher,
+and enabling callbacks/reconciliation by default.
+
+## Demo payment flow - web UI and CLI (2026-12-18)
+
+On branch `feat/demo-payment` from `origin/main` at `8220f38`, the customer
+Pay bill page was wired to the real bill inquiry, payment admission and status
+endpoints, and the guarded demo CLI payment path was updated and exercised
+against the disposable Compose/mock stack.
+
+### TDD and web UI
+
+- Red commit `5cb4b13` extended
+  [DemoUiTest](../../src/test/java/com/paylink/DemoUiTest.java) to require the
+  real pay-bill controls, API wiring, `sessionStorage`-only session handling
+  and safe text rendering, and to reject the placeholder and inline handlers.
+  Java 21 focused run: **1 test, 1 failure, 0 errors, 0 skipped** -
+  `Pay-bill page is missing id="pay-bill-form"`.
+- Green commit `8843688` replaced the `pay-bill.html` placeholder with biller
+  and service selectors, dynamic required fields, quote/pay/status panels and
+  no inline scripts or event handlers. `js/app.js` now loads
+  `/api/v1/billers` and `/api/v1/billers/{code}/services`, posts
+  `/api/v1/bill-inquiries`, pays through `/api/v1/payments` with an
+  `Idempotency-Key`, polls `/api/v1/payments/{reference}`, and renders real
+  PascalCase states and failure/refund reasons with `textContent`. Tokens stay
+  in `sessionStorage` only; the script does not use `localStorage` or
+  `innerHTML`. Small styles were added to `css/app.css`.
+- Validation: `node --check src/main/resources/static/js/app.js` passed; Java
+  21 `.\mvnw.cmd "-Dtest=DemoUiTest" test -B` passed **1/1** with 0 failures,
+  0 errors and 0 skipped. Live HTTP smoke returned `200` HTML for
+  `/pay-bill.html` and `200` JavaScript for `/js/app.js`.
+
+### Demo CLI
+
+- Commit `a802701` updated `scripts/demo.sh`: expected terminal states now use
+  the real API casing (`Completed` and `Refunded`), the disabled-mode message
+  reflects the default guard, and the synthetic email/phone suffix includes the
+  process ID so back-to-back runs do not collide. `README.md` demo instructions
+  now document the guarded run and the enabled `success`/`refund` commands.
+  `bash -n scripts/demo.sh` passed.
+- Disposable Compose project `paylink-demo-payment-smoke` (all six services
+  healthy; an initial combined `up` hit a RabbitMQ cookie EACCES, and restarting
+  the `rabbitmq` service brought it up healthy):
+  - Default guard run: register/login/top-up/wallet passed, printed the
+    `BLOCKED` message and exited `3`.
+  - `PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success`: inquiry
+    quoted `350.00 + 2.50 = 352.50`, payment was admitted, then the script
+    observed real statuses `SentToBiller` -> `Unknown` and exited `1` after
+    not reaching `Completed` within its 30-second poll window.
+  - `PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh refund`: inquiry and
+    admission passed, then real statuses `SentToBiller` -> `Unknown`; it exited
+    `1` after not reaching `Refunded` within the poll window.
+- Known blocker outside this lane: `PaymentDispatchService` records immediate
+  `CONFIRMED`/`REFUSED` biller results on `biller_attempts` but does not call
+  `PaymentResultPort.resolve`; callbacks and reconciliation are disabled by
+  default. Final live `Completed`/`Refunded` verification is therefore pending
+  the HC/events dispatch-resolution fix. No payment production code or
+  migrations were changed by this task.
+- Cleanup: `docker compose -p paylink-demo-payment-smoke down -v --remove-orphans`
+  removed the stack, network and volume; disposable test images and
+  Testcontainers containers/anonymous volume from this session were removed.
+  Existing unrelated old containers/volumes were left untouched.
 and enabling live callbacks by default.
+
+## Z3 - Notification broker consumer prep (Stage B, gated)
+
+On 2026-12-18 the `feat/notification-broker-consumer` branch, based on
+`8220f38`, builds the notification side of Stage B event delivery while the
+producer does not exist yet. This is prep, not activation: every new bean is
+gated behind `paylink.notifications.broker-enabled` (default `false`), the
+Stage A in-app listener remains the only active intake, and the
+reconciliation queue/consumer stays with Alaa's module.
+
+- `NotificationBrokerConfiguration` declares the durable topic exchange
+  `paylink.events`, durable queue `paylink.notifications` bound with
+  `payment.outcome.v1` and dead-lettering (default exchange) to
+  `paylink.notifications.dlq`, plus the DLQ itself.
+- `PaymentOutcomeBrokerListener` parses the versioned contract envelope
+  (`eventId/type/schemaVersion/occurredAt/correlationId/payload`) into the
+  existing `PaymentOutcomeEvent` and calls the same `PaymentOutcomeNotifier`
+  handler as Stage A; the store's `(event_key, recipient, channel)` identity
+  deduplicates replays. Malformed JSON, unsupported type/version, or missing
+  required payload fields reject straight to the DLQ
+  (`AmqpRejectAndDontRequeueException`); handler failures go through the
+  configured container retry (3 attempts, 1s→10s backoff,
+  `default-requeue-rejected=false`) and then to the DLQ.
+- `application.yml`: `paylink.notifications.broker-enabled` (default false,
+  flip only after ElSayed's V12 outbox publisher lands, together with
+  retiring the in-app listener), listener retry settings, and
+  `management.health.rabbit.enabled=false` by default — with the RabbitMQ
+  starter on the classpath the actuator Rabbit indicator otherwise reports
+  `DOWN` whenever no broker is reachable, which broke the default-startup
+  health test and would misreport app health before Stage B is enabled.
+- **Dependency correction:** PR #44 added `spring-boot-starter-amqp`, which in
+  Spring Boot 4 is the generic **AMQP 1.0** starter (no RabbitMQ classes at
+  all — verified against the downloaded jars, zero `RabbitListener`/
+  `RabbitTemplate` hits). It was inert because nothing referenced it. This
+  branch replaces it with `spring-boot-starter-rabbitmq` (spring-rabbit +
+  `amqp-client`), the Boot 4 RabbitMQ starter.
+
+Red/green evidence (test-first):
+
+| Date | Command | Result |
+|---|---|---|
+| 2026-12-18 | `.\mvnw.cmd "-Dtest=PaymentOutcomeBrokerListenerTest" test -B` (tests only) | Compilation failure as expected: `PaymentOutcomeBrokerListener` did not exist yet. |
+| 2026-12-18 | same + `NotificationBrokerIntegrationTest` after implementing | 8 run, 0 failures — 6 unit (COMPLETED→SMS+push rows, FAILED reason in rendered content, malformed/wrong-version/missing-recipient rejected to DLQ, replay deduped) and 2 container (real RabbitMQ + PostgreSQL: published contract event creates the receipt row, replay stays 1 row, malformed message received from the DLQ). |
+| 2026-12-18 | `.\mvnw.cmd verify -B` | First run: 361 run, **1 failure** — `healthEndpointIsAvailable` saw `DOWN` from the new Rabbit health indicator (fixed by the `management.health.rabbit.enabled=false` default above). Re-run: **361 passed, 0 failures/errors/skipped**, JaCoCo domain-coverage check met, BUILD SUCCESS. |
+
+`testcontainers-rabbitmq` added as a test dependency for the container test.
+Still blocked for activation: ElSayed's V12 outbox publisher and the
+`PaymentOutcome.v1` after-commit publisher (her remaining E4 work, per the
+section above), at which point this consumer flips on and the Stage A
+listener retires; the reconciliation-side queue/binding is Alaa's follow-up
+in her module.
 
 ## K6 - data ownership and rollback evidence
 
@@ -3049,3 +3161,121 @@ AI session did not claim a live human pairing session):
   human practice with ElSayed/Alaa remains to be signed off separately.
 - No payment/demo/notification code, CI workflow, shared Compose/YAML hotspot,
   README or Flyway migration was edited.
+
+## E4 - Support payment view (history, journals, notifications)
+
+On 2026-12-18, local branch `feat/support-payment-view` from `27d6649`
+(PR #58 merge), synced with `6c303eb` (PR #60 merge) as merge commit
+`1c7cc2f`, implemented `GET /api/v1/support/payments/{reference}`
+(SUPPORT only): one JSON view joining the stored payment, its status
+history, its wallet ledger journals and its notification delivery rows.
+
+Red commit `f0648f6` added `SupportPaymentApiTest` (5 real-PostgreSQL
+cases, mock `BillerPort` returning ACCEPTED): SUPPORT views a
+`Completed` payment built through the real flow (register, top-up
+`500.00`, inquiry `350.00` + `2.50` fee, admit, dispatch, resolve
+CONFIRMED) with one directly inserted SENT SMS notification row;
+SUPPORT views a `Refunded` payment (resolve REFUSED,
+`AMOUNT_EXCEEDS_BILL`) with an UNDELIVERED SMS row; the owning CUSTOMER
+gets 403; an unknown reference gets 404 `NOT_FOUND` for SUPPORT; an
+unauthenticated request gets 401. Focused run: **5 tests, 5 failures,
+0 errors, 0 skipped** — the Completed and Refunded cases expected `200`
+but got `404` because no endpoint existed yet, and the 401/403/404-code
+cases failed on Spring's default 404 body. Spotless passed.
+
+The green step (`95a12b4`):
+
+- `PaymentStore.findSupportPayment` returns a new `SupportPayment`
+  snapshot (stored status name, biller code/reference, scale-2 bill,
+  fee and total, failure code/reason, created/finalized times) with
+  ordered `HistoryEntry` rows; `JdbcPaymentStore` implements it with a
+  `payments` to `biller_services` to `billers` join plus a
+  `payment_status_history` query ordered by sequence;
+- new `SupportPaymentService` joins that snapshot with
+  `WalletPort.ledgerByPayment(paymentId)` (HOLD/CAPTURE/RELEASE journals
+  in posting order) and `NotificationReadPort.byPayment(reference)` in a
+  read-only transaction, reusing `PaymentNotFoundException`;
+- new `SupportPaymentController` checks the SUPPORT role before any
+  query (401 `UNAUTHENTICATED`, 403 `FORBIDDEN`, following
+  `ReconciliationReportController`), returns amounts as scale-2 strings
+  with currency `EGP`, omits null biller reference/failure/finalized
+  fields, and maps unknown references to 404 `NOT_FOUND`;
+- `PaymentConfiguration` registers the `SupportPaymentService` bean.
+  No wallet, notification or migration files changed: both reads go
+  through the existing public ports.
+
+Observed validation: Spotless BUILD SUCCESS; `SupportPaymentApiTest`
+**5/5**; `SupportPaymentApiTest,PaymentStatusApiTest,SettlementReportTest`
+**27/27**; full `.\mvnw.cmd verify -B` **362 tests, 0 failures,
+0 errors, 0 skipped**, BUILD SUCCESS on the green tree, and re-run
+green (**362/362**, BUILD SUCCESS) on the tree synced with `6c303eb`
+(PR #60 touched no Java: README, evidence, prompt-log and `demo.sh`
+only). After merging `1920037` (PR #61, which adds
+`TopUpCallbackEndToEndTest`), the merged tree was re-run green:
+**363 tests, 0 failures, 0 errors, 0 skipped**, BUILD SUCCESS.
+
+Not yet proven: this view only reads notification rows that already
+exist, so it proves no new hard case by itself. HC3 (refusal-to-SMS)
+and HC5 (completion-to-SMS) remain Partial in the evidence index until
+the production `PaymentOutcome.v1` after-commit publisher lands.
+Remaining E4 work: that publisher. Live TopUpNet callbacks were enabled by
+the A3 slice below.
+
+## A3 - TopUpNet callback activation and HC6 end-to-end proof
+
+**Baseline:** `6c303eb` on `feat/a3-callback-activation` (fast-forward synced
+with `origin/main`, including PR #58 settlement lookup/V11 and PR #60 demo
+payment flows before commits).
+
+**Approved edits**
+
+- `src/test/java/com/paylink/integration/TopUpCallbackEndToEndTest.java`:
+  real Spring Boot/PostgreSQL/Testcontainers test using the default
+  configuration, a TopUpNet HTTP stub, the production callback controller and
+  the real `PaymentResolutionService`.
+- `src/main/resources/application.yml`: enable callbacks by default
+  (`paylink.integration.callbacks.enabled=true`) and give the local-demo token
+  a matching default (`local-topupnet-callback-token`; override with
+  `PAYLINK_TOPUPNET_CALLBACK_TOKEN`).
+- `docker-compose.yml`: pass the same token env var to the app and TopUpNet
+  mock (`PAYLINK_TOPUPNET_CALLBACK_TOKEN`).
+- `.env.example`: document the local-demo shared token.
+
+**Red/green TDD cycle**
+
+- Red commit `6b3d6f2`: before enabling callbacks, the new end-to-end test
+  failed with `Status expected:<401> but was:<404>` because the callback route
+  was disabled by default.
+- Green commit `0d59b97`: after enabling the callback configuration and
+  sharing the local-demo token in Compose, the test passes.
+
+**Observed behavior (HC6)**
+
+1. A synthetic customer tops up `500.00`, gets a TopUpNet quote, and submits a
+   payment. The real TopUpNet adapter posts `amountEgp: "50.00"` to the stub's
+   `/v1/topups`; the payment becomes `SentToBiller` with a hold.
+2. A callback with a wrong `X-Mock-Callback-Token` returns `401` and stores no
+   callback event.
+3. A valid `SUCCESS` callback with the default token returns `200`
+   `PROCESSED`/`CONFIRMED`: the payment becomes `Completed`, the hold becomes
+   `CAPTURED`, exactly one capture journal and one `RESOLUTION` attempt exist,
+   and the wallet reflects one debit.
+4. Replaying the same callback returns `200` `DUPLICATE` with `duplicate_count`
+   1, the same `first_received_at`, and no second capture, resolution attempt,
+   journal, or balance change.
+5. `TopUpCallbackTest` (12/12) covers validation, dedupe, conflict and
+   concurrent/duplicate behavior; `TopUpNetContractTest` (6/6) covers the
+   mock's double-callback contract.
+
+**Validation actually run on the synced working tree**
+
+| Command | Result |
+|---|---|
+| `.\mvnw.cmd "-Dtest=TopUpCallbackEndToEndTest,TopUpCallbackTest,SettlementLookupTest" test -B` | 17/17 passed (1 + 12 + 4) |
+| `.\mvnw.cmd -f mock-billers\topupnet\pom.xml test -B` | 6/6 passed |
+| `docker compose config --quiet` | exit 0 |
+| `.\mvnw.cmd verify -B` | **358 tests, 0 failures, 0 errors, 0 skipped**; Spotless and coverage passed; `target/app.jar` built; BUILD SUCCESS |
+
+No push or PR was created in this slice. HC6 is marked **Proven**; the rest of
+Phase 2's pending HC/notification gaps remain as recorded in
+`evidence-index.md`.

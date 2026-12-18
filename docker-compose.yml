@@ -64,6 +64,7 @@ services:
       PAYLINK_AQUACO_BASE_URL: ${PAYLINK_AQUACO_BASE_URL:-http://aquaco:8080}
       PAYLINK_TOPUPNET_BASE_URL: ${PAYLINK_TOPUPNET_BASE_URL:-http://topupnet:8080}
       PAYLINK_TOPUPNET_CALLBACK_URL: ${PAYLINK_TOPUPNET_CALLBACK_URL:-http://app:${SERVER_PORT:-8080}/api/v1/callbacks/topupnet}
+      PAYLINK_TOPUPNET_CALLBACK_TOKEN: ${PAYLINK_TOPUPNET_CALLBACK_TOKEN:-local-topupnet-callback-token}
       PAYLINK_RABBITMQ_HOST: ${PAYLINK_RABBITMQ_HOST:-rabbitmq}
       PAYLINK_RABBITMQ_PORT: ${PAYLINK_RABBITMQ_PORT:-5672}
       PAYLINK_RABBITMQ_USERNAME: ${RABBITMQ_USER:-paylink}
@@ -96,6 +97,8 @@ services:
     build: ./mock-billers/topupnet
     ports:
       - "${TOPUPNET_PORT:-8083}:8080"
+    environment:
+      TOPUPNET_CALLBACK_TOKEN: ${PAYLINK_TOPUPNET_CALLBACK_TOKEN:-local-topupnet-callback-token}
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
       interval: 10s

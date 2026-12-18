@@ -13,6 +13,10 @@
 # Each run creates one fresh synthetic customer (unique email/phone), tops up
 # 500.00 EGP with the demo card token, and never prints tokens or passwords.
 #
+# The inquiry/payment/status steps require PAYLINK_DEMO_PAYMENT_ENABLED=true.
+# Without it, the script stops after register/login/top-up/wallet with exit
+# code 3 so the guarded behavior stays explicit. Set PAYLINK_DEMO_BASE_URL to
+# target a different app URL (default http://localhost:${SERVER_PORT:-8080}).
 # The payments flow merged to main (inquiry, admission/dispatch, resolution,
 # status read). Inquiry still uses the fixture biller adapter (350.00 EGP by
 # default configuration), while submit/status go to the live mock adapters.
@@ -31,9 +35,9 @@ fi
 BASE_URL="${PAYLINK_DEMO_BASE_URL:-http://localhost:${SERVER_PORT:-8080}}"
 PAYMENT_ENABLED="${PAYLINK_DEMO_PAYMENT_ENABLED:-true}"
 
-suffix="$(date +%s)"
+suffix="$(date +%s)-$$"
 email="demo${suffix}@example.test"
-phone="010$(printf %s "$suffix" | tail -c 8)"
+phone="010$(printf %s "$suffix" | tr -cd '0-9' | tail -c 8)"
 password="DemoPass123!"
 display_name="Demo Customer ${suffix}"
 
@@ -118,6 +122,12 @@ fi
 # --- payment half (on by default; opt out with PAYLINK_DEMO_PAYMENT_ENABLED=false)
 
 if [ "$PAYMENT_ENABLED" != "true" ]; then
+  cat <<'BLOCKED'
+BLOCKED: payment steps are disabled by default.
+  Re-run with PAYLINK_DEMO_PAYMENT_ENABLED=true after the stack is healthy
+  and the payment endpoints are available:
+    PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success
+    PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh refund
   cat <<'SKIPPED'
 SKIPPED: payment steps disabled by PAYLINK_DEMO_PAYMENT_ENABLED=false.
 Demo partially exercised: register/login/top-up/wallet above passed.
@@ -172,7 +182,7 @@ while [ "$attempt" -lt 60 ]; do
     break
   fi
   case "$status" in
-    Completed | Refunded | Rejected)
+    Completed | Failed | Refunded | Rejected)
       echo "FAIL: payment ended at ${status}, expected ${terminal_status}" >&2
       exit 1
       ;;

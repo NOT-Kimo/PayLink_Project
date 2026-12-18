@@ -86,6 +86,12 @@ public interface PaymentStore {
   /** Finds a payment by its public reference for status reads. */
   Optional<StoredPayment> findByReference(String reference);
 
+  /**
+   * Finds one payment with its biller code and full status history for the Support read view.
+   * Nullable fields are the biller reference, failure code/reason and finalized time.
+   */
+  Optional<SupportPayment> findSupportPayment(String reference);
+
   record UnknownQueryClaim(
       UUID paymentId,
       String reference,
@@ -151,4 +157,30 @@ public interface PaymentStore {
       BigDecimal totalAmount,
       String failureCode,
       String failureReason) {}
+
+  /** Support read snapshot: the payment row joined to its biller code, plus ordered history. */
+  record SupportPayment(
+      UUID id,
+      String reference,
+      String status,
+      String billerCode,
+      String billerReference,
+      BigDecimal billAmount,
+      BigDecimal feeAmount,
+      BigDecimal totalAmount,
+      String failureCode,
+      String failureReason,
+      Instant createdAt,
+      Instant finalizedAt,
+      List<HistoryEntry> history) {}
+
+  /** One append-only status-history row; previous state, reason and actor are null on row 1 etc. */
+  record HistoryEntry(
+      int sequence,
+      String previousState,
+      String newState,
+      String event,
+      String reason,
+      UUID actorAccountId,
+      Instant occurredAt) {}
 }
