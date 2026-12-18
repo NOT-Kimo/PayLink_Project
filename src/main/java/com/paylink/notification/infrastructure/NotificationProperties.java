@@ -10,11 +10,16 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record NotificationProperties(
     @DefaultValue("3") int retryCount,
     @DefaultValue("1m") Duration retryDelay,
-    @DefaultValue("30s") Duration pollInterval) {
+    @DefaultValue("30s") Duration pollInterval,
+    @DefaultValue("0") int simulatedSmsFailures) {
 
   public NotificationProperties {
     if (retryCount < 0) {
       throw new IllegalArgumentException("paylink.notifications.retry-count cannot be negative");
+    }
+    if (simulatedSmsFailures < 0) {
+      throw new IllegalArgumentException(
+          "paylink.notifications.simulated-sms-failures cannot be negative");
     }
     Objects.requireNonNull(retryDelay, "paylink.notifications.retry-delay is required");
     if (retryDelay.isNegative()) {

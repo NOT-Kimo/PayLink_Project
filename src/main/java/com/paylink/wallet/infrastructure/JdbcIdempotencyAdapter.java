@@ -71,8 +71,8 @@ class JdbcIdempotencyAdapter implements IdempotencyPort {
           Optional.empty(),
           Optional.of(new SavedResponse(record.responseStatus(), record.responseBody())));
     }
-    // Same intent is already claimed; reuse its ID so the caller can finish it.
-    return new ClaimResult(ClaimResult.Status.NEW, Optional.of(record.id()), Optional.empty());
+    // A previously committed but unfinished claim must not be treated as a fresh request.
+    return new ClaimResult(ClaimResult.Status.IN_PROGRESS, Optional.empty(), Optional.empty());
   }
 
   @Override
