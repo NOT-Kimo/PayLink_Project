@@ -217,17 +217,125 @@ jobs:
           echo "Health and OpenAPI probes passed for ${{ github.sha }} on port ${port}."
 
       - name: Probe ElectroCo v2 payment
-        env:
-          # Flip to true only after the ElectroCo v2 adapter (A4) and the
-          # payments flow are merged; see docs/deployment/local-runbook.md.
-          PAYLINK_DEPLOY_PROBE_V2_PAYMENT: "false"
         run: |
-          if [ "${PAYLINK_DEPLOY_PROBE_V2_PAYMENT}" != "true" ]; then
-            echo "Skipping ElectroCo v2 payment probe: blocked on the v2 adapter and payments flow (documented in the runbook)."
-            exit 0
-          fi
-          echo "::error::v2 payment probe is not implemented yet; do not enable blindly."
-          exit 1
+          set -euo pipefail
+          port="$(docker compose --project-name paylink-local \
+            --env-file "$HOME/paylink-local-deployment/.env" \
+            --env-file .release.env \
+            -f docker-compose.yml -f docker-compose.deploy.yml \
+            config --format json | \
+            python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["app"]["environment"]["SERVER_PORT"])')"
+          python3 - "${port}" <<'PY'
+          import json
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+          from decimal import Decimal
+
+          base = f"http://localhost:{sys.argv[1]}"
+
+          def call(method, path, body=None, token=None, idempotency_key=None):
+              data = json.dumps(body).encode() if body is not None else None
+              request = urllib.request.Request(base + path, data=data, method=method)
+              request.add_header("Content-Type", "application/json")
+              if token:
+                  request.add_header("Authorization", f"Bearer {token}")
+              if idempotency_key:
+                  request.add_header("Idempotency-Key", idempotency_key)
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      return response.status, json.loads(response.read() or b"{}")
+              except urllib.error.HTTPError as error:
+                  raw = error.read()
+                  try:
+                      return error.code, json.loads(raw or b"{}")
+                  except json.JSONDecodeError:
+                      return error.code, {"raw": raw.decode(errors="replace")}
+
+          def expect(condition, message):
+              if not condition:
+                  raise SystemExit(f"FAIL: {message}")
+
+          def money(value):
+              return f"{Decimal(str(value)):.2f}"
+
+          suffix = str(int(time.time()))
+          email = f"deploy-probe-{suffix}@example.test"
+          phone = "010" + suffix[-8:]
+          password = "DeployProbe123!"
+
+          status, _ = call("POST", "/api/v1/auth/register", {
+              "displayName": f"Deploy Probe {suffix}",
+              "email": email,
+              "phone": phone,
+              "password": password,
+          })
+          expect(status == 201, f"register expected HTTP 201, got {status}")
+
+          status, body = call("POST", "/api/v1/auth/login", {
+              "email": email,
+              "password": password,
+          })
+          expect(status == 200, f"login expected HTTP 200, got {status}")
+          token = body.get("accessToken")
+          expect(bool(token), "login response contained no accessToken")
+
+          status, _ = call("POST", "/api/v1/wallet/topups/card", {
+              "amount": "500.00",
+              "paymentToken": "demo-approved",
+          }, token=token, idempotency_key=f"deploy-probe-topup-{suffix}")
+          expect(status in (200, 201), f"card top-up expected HTTP 200/201, got {status}")
+
+          status, body = call("GET", "/api/v1/wallet", token=token)
+          expect(status == 200, f"wallet read expected HTTP 200, got {status}")
+          expect(money(body.get("available")) == "500.00" and money(body.get("held")) == "0.00",
+                 f"expected wallet 500.00/0.00 after top-up, got {body.get('available')}/{body.get('held')}")
+
+          status, body = call("POST", "/api/v1/bill-inquiries", {
+              "billerCode": "ELECTROCO",
+              "serviceCode": "ELECTRICITY",
+              "inputs": {"meter_number": "1000000001"},
+          }, token=token)
+          expect(status == 200, f"bill inquiry expected HTTP 200, got {status}: {body}")
+          quote_id = body.get("quoteId")
+          expect(bool(quote_id), "inquiry response contained no quoteId")
+          expect(money(body.get("billAmount")) == "350.00"
+                 and money(body.get("fee")) == "2.50"
+                 and money(body.get("total")) == "352.50",
+                 f"unexpected quote amounts: {body.get('billAmount')}/{body.get('fee')}/{body.get('total')}")
+          print(f"Quote {quote_id}: bill=350.00 fee=2.50 total=352.50")
+
+          status, body = call("POST", "/api/v1/payments", {"quoteId": quote_id},
+                              token=token, idempotency_key=f"deploy-probe-pay-{suffix}")
+          expect(status in (200, 201, 202), f"payment admission expected 2xx, got {status}: {body}")
+          reference = body.get("reference")
+          expect(bool(reference), "payment response contained no reference")
+          print(f"Payment admitted, reference={reference}")
+
+          # A live payment can go SentToBiller -> Unknown at the 10s dispatch
+          # deadline and only resolve on the first scheduled retry (+1m), so
+          # poll generously (75 x 2s) as the demo CLI does.
+          last_status = None
+          for _ in range(75):
+              status, body = call("GET", f"/api/v1/payments/{reference}", token=token)
+              expect(status == 200, f"payment status poll expected HTTP 200, got {status}")
+              last_status = body.get("status")
+              print(f"Payment status: {last_status}")
+              if last_status == "Completed":
+                  break
+              expect(last_status not in ("Failed", "Refunded", "Rejected"),
+                     f"payment ended at {last_status}, expected Completed")
+              time.sleep(2)
+          expect(last_status == "Completed",
+                 f"payment did not reach Completed in time (last: {last_status})")
+
+          status, body = call("GET", "/api/v1/wallet", token=token)
+          expect(status == 200, f"final wallet read expected HTTP 200, got {status}")
+          expect(money(body.get("available")) == "147.50" and money(body.get("held")) == "0.00",
+                 f"expected wallet 147.50/0.00 after capture, got {body.get('available')}/{body.get('held')}")
+          print(f"ElectroCo v2 payment probe passed: payment {reference} is Completed, wallet 147.50/0.00.")
+          PY
 
       - name: Record deployed manifest
         run: |
