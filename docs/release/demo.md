@@ -1,10 +1,11 @@
 # PayLink final demo guide (8 minutes)
 
 **Prepared:** 2026-12-18. **Evidence snapshot:** code `bff7178` (merge of
-PR #64; tree-equal to tested PR head `ac85ca4`), plus the PR #65–#69 fixes
-(`7a7e24c`, `e7302b7`) that repaired the demo CLI and refreshed the evidence
-index. This guide is the recording script for the 8-minute demo; the video
-itself has not been recorded yet.
+PR #64; tree-equal to tested PR head `ac85ca4`), plus the PR #65–#71 fixes
+(`7a7e24c`, `e7302b7`, `9c3abd6`, `61dc73b`) that repaired the demo CLI,
+refreshed the evidence index and deployed the real Z5 stack. This guide is
+the recording script for the 8-minute demo; the video itself has not been
+recorded yet.
 
 > **Important:** `scripts/demo.sh` is repaired (`fix/demo-skipped-heredoc`):
 > `bash -n` is clean, and both full flows were re-run live on a disposable
@@ -38,8 +39,8 @@ itself has not been recorded yet.
 
 3. Open `http://localhost:8080/` in a clean browser window (or a private
    window) and have these tabs ready: the PayLink app, the GitHub Actions run
-   for PR #64
-   (`https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487`),
+   for the real `main` deployment
+   (`https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454`),
    and a terminal at the repository root.
 
 4. Keep the `.env` defaults for the demo: bill inquiry fixture is **off**
@@ -59,8 +60,8 @@ itself has not been recorded yet.
 | 0:45-1:45 | Register and fund wallet | Register a fresh synthetic customer, sign in, open **Top up**, top up `500.00` EGP via simulated card. | Dashboard shows `available=500.00`, `held=0.00`; a card top-up credit appears in history. |
 | 1:45-4:15 | Successful bill payment (ElectroCo) | Open **Pay bill**, choose ElectroCo and its electricity service, enter synthetic meter `1000000001`, request quote, pay, then wait for status and refresh wallet. | Quote shows bill `350.00` + fee `2.50` = total `352.50`. Payment goes `SentToBiller -> Unknown -> Completed`; final wallet `available=147.50`, `held=0.00`; one capture is recorded. |
 | 4:15-6:30 | Refused payment and refund (AquaCo) | Sign out (or use a second private window), register another synthetic customer, top up `500.00`, open **Pay bill**, choose AquaCo water service, enter refusal fixture customer `2000000009`, request quote and pay. | Quote shows `350.00 + 2.50 = 352.50`. Payment goes `SentToBiller -> Unknown -> Refunded`; final wallet is restored to `available=500.00`, `held=0.00`; failure reason is shown. |
-| 6:30-7:30 | Tests, coverage and pipeline | In the terminal show `target/site/jacoco/index.html` or the recorded `verify` result; switch to the green PR #64 CI run; show the pipeline steps and the deploy job definition. | 380 tests passed; domain line coverage 1,875/2,021 = 92.78% (overall 5,175/5,938 = 87.15%); hosted PR CI success on `ac85ca4` (tree-equal to `bff7178`). Be explicit that hosted **deploy has not executed**. |
-| 7:30-8:00 | Outage, rollback and close | Show `docker compose stop electroco` and health/recovery evidence or the summary table, then mention the local K6 rollback run and the hosted-deploy blocker. | A stopped ElectroCo container does not stop the app; TopUpNet callback and AquaCo paths still run; ElectroCo recovers after restart. Hosted deploy remains unproven (no self-hosted `paylink-local` runner). |
+| 6:30-7:30 | Tests, coverage and pipeline | In the terminal show `target/site/jacoco/index.html` or the recorded `verify` result; show the green main run [50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454), its build and `Deploy to local host` job steps, and the recorded manifest. | Build green and deploy succeeded on the self-hosted `paylink-local-wsl` runner at SHA `61dc73b`; health `UP`, OpenAPI `3.1.0`, ElectroCo v2 probe `Completed` with wallet `147.50`/`0.00`. |
+| 7:30-8:00 | Outage, rollback and close | Show `docker compose stop electroco` and health/recovery evidence or the summary table, then mention the K6 rollback run and the real rollback drill on `paylink-local` (previous main `9c3abd6` -> `61dc73b`, data counts unchanged). | A stopped ElectroCo container does not stop the app; TopUpNet callback and AquaCo paths still run; ElectroCo recovers after restart. Rollback drill passed on the same `paylink-local` project and volume with counts `1/1/3/7/1/1/5/3/3`. |
 
 ## Detailed steps
 
@@ -120,30 +121,29 @@ itself has not been recorded yet.
 
 ### 5. Show the pipeline and tests
 
-- From the terminal, show the fresh local validation record from
-  `docs/phase-2/evidence.md` (A6): `.\mvnw.cmd verify -B` on `bff7178`
-  passed **380 tests, 0 failures, 0 errors, 0 skipped** across 67 Surefire XML
-  reports in 5m20s; Spotless kept **301 files clean**; domain line coverage
-  was **1,875/2,021 = 92.78%** (unique package LINE counters; overall
-  5,175/5,938 = 87.15%); all coverage checks met; `target/app.jar` was built
-  (71,304,779 bytes, SHA-256 prefix `6bc7a6a86113e54d`).
-- Show the green hosted PR #64 CI run
-  [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487)
-  (and push run
-  [50289584841](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289584841))
-  on head `ac85ca4` (tree identical to `bff7178`): build, Spotless, tests,
-  coverage assertion (`>70%` domain), Compose config/build/up, health and
-  OpenAPI checks passed. The main-push run on `bff7178`
-  ([50290713169](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50290713169))
-  was still pending when this guide was prepared; check its current status
-  before recording and do not call it passed unless it finished green. The
-  older main run [50286783668](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50286783668)
-  was cancelled.
-- Explain the configured `deploy` job: on a push to `main`, it downloads the
-  SHA-tagged images, records the previous manifest, runs Compose with
-  `--wait`, probes health/OpenAPI and writes a manifest. **It has not run in
-  GitHub Actions**: no self-hosted `paylink-local` runner or host `.env` is
-  registered. Do not claim a hosted deployment or hosted rollback.
+- From the terminal, show the latest recorded full validation from
+  `docs/phase-2/evidence.md` (PR #71 branch `70abf8c`, same application source
+  as `61dc73b`): `.\mvnw.cmd verify -B` passed **398 tests, 0 failures,
+  0 errors, 0 skipped** across 75 Surefire XML reports in 5m57s; Spotless
+  kept **312 files clean**; domain line coverage was
+  **1,906/2,061 = 92.48%**; coverage gate met; `target/app.jar` was built
+  (71,311,175 bytes).
+- Show the green `main` deployment run
+  [50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454)
+  at `61dc73bb010204f6260dbb43cbb2bfed3dd577aa`: the `build` job passed and
+  `Deploy to local host` passed on the self-hosted runner `paylink-local-wsl`
+  (labels `self-hosted`, `paylink-local`). The deploy job downloaded the
+  SHA-tagged images, ran Compose with `--wait`, probed health (`UP`) and
+  OpenAPI (`3.1.0`), ran the ElectroCo v2 payment probe (payment
+  `PL-1A2E07D5E9144409AB0B195885767308` `Completed`, wallet `147.50`/`0.00`),
+  and wrote `/home/loq/paylink-local-deployment/manifest.txt`.
+- Explain the rollback drill: on 2026-12-18 the same `paylink-local` project
+  was rolled back from `61dc73b` to previous main `9c3abd6` using the retained
+  tested image artifact, then rolled forward to `61dc73b`; PostgreSQL and
+  RabbitMQ stayed running, health/OpenAPI and wallet/payment checks stayed
+  green, and data counts stayed `1/1/3/7/1/1/5/3/3` before and after. The
+  drill was completed by Mariam Azzam. See
+  `docs/phase-2/evidence.md` (Z5).
 - Mention the PR #64 gap closure: EGP bill inquiries, agent `customerId`
   targeting/authorization, real normalized `BillerPort` inquiry default,
   `ACCOUNT_VELOCITY_BLOCKED` audit row only on applied velocity blocks, and
@@ -157,9 +157,9 @@ itself has not been recorded yet.
 - Restart with `docker compose start electroco`; within a few seconds the
   ElectroCo health endpoint returns UP and a new ElectroCo payment can succeed.
 - Link the recorded outage run in `docs/phase-2/evidence.md` (isolated project
-  `paylink-a6-outage`, cleaned up afterwards). Rollback is documented and was
-  rehearsed locally in the K6 run (`docs/deployment/local-runbook.md`), not on
-  a hosted runner.
+  `paylink-a6-outage`, cleaned up afterwards). Rollback is documented in
+  `docs/deployment/local-runbook.md`, rehearsed locally in the K6 run, and
+  drilled on the real `paylink-local` stack on 2026-12-18 (see Z5 evidence).
 
 ## Cleanup after recording
 
@@ -180,8 +180,11 @@ rollback.
 1. `scripts/demo.sh` is runnable again after the heredoc repair
    (`bash -n scripts/demo.sh` is clean); the web UI above remains an
    equivalent recording path.
-2. Hosted deployment/rollback has not executed; only the local disposable K6
-   rehearsal and the A6 outage run are recorded.
+2. Real deployment/rollback is recorded: run 50313104454 deployed `61dc73b` on
+   the self-hosted `paylink-local-wsl` runner, and the rollback drill on
+   `paylink-local` (`9c3abd6` -> `61dc73b`) kept data counts unchanged. See
+   `docs/phase-2/evidence.md` (Z5); the rollback drill was completed by Mariam
+   Azzam.
 3. Payment outcomes are published in-process after commit (PR #67, Stage A),
    so completion/failure SMS rows are real and retried to `UNDELIVERED` on
    outage (HC3/HC5 acceptance tests); the RabbitMQ broker consumer stays gated
