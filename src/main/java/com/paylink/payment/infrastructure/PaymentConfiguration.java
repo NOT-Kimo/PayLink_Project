@@ -7,6 +7,7 @@ import com.paylink.payment.domain.BillInquiryService;
 import com.paylink.payment.domain.BillInquiryStore;
 import com.paylink.payment.domain.BillerInquiryPort;
 import com.paylink.payment.domain.PaymentAdmissionService;
+import com.paylink.payment.domain.PaymentDispatchService;
 import com.paylink.payment.domain.PaymentStatusService;
 import com.paylink.payment.domain.PaymentStore;
 import com.paylink.wallet.api.AccountAccessPort;
@@ -83,5 +84,10 @@ class PaymentConfiguration {
   @Bean
   PaymentStatusService paymentStatusService(PaymentStore payments) {
     return new PaymentStatusService(payments);
+  }
+
+  @Bean
+  PaymentDispatchService paymentDispatchService() {
+    return new PaymentDispatchService();
   }
 }
