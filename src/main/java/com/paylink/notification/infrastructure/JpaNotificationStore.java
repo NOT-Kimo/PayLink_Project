@@ -17,6 +17,7 @@ import java.util.UUID;
 import org.hibernate.Session;
 import org.hibernate.query.NativeQuery;
 import org.jspecify.annotations.Nullable;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Persists notifications and exposes the Support read model. */
@@ -84,7 +85,7 @@ public class JpaNotificationStore implements NotificationStore, NotificationRead
   }
 
   @Override
-  @Transactional
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
   public boolean create(Notification notification) {
     return session()
             .createNativeMutationQuery(INSERT)
@@ -107,7 +108,7 @@ public class JpaNotificationStore implements NotificationStore, NotificationRead
   }
 
   @Override
-  @Transactional
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void update(Notification notification) {
     session()
         .createNativeMutationQuery(UPDATE)

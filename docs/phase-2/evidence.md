@@ -3324,6 +3324,56 @@ register/login steps require) still has to be prepared by the operator, and
 the hosted rollback rehearsal still needs the paired Karim session. **No real
 deployment has executed**; this section records the implemented probe and its
 local validation only.
+## Z6 - Workload measurement at the plan rate (100/s x 60s, local disposable stack)
+
+On 2026-12-18, on `feat/demo-workload` from `b52732d` (PR #63), the Z6
+workload measurement was actually run — no target numbers are quoted as
+results. The new `scripts/workload.py` driver (Python standard library only)
+logs in each prepared customer once (tokens in memory only, never printed),
+then schedules one ElectroCo payment every 10ms (fresh inquiry + pay by
+`quoteId`, distinct `z6-workload-<runId>-<index>` idempotency keys,
+round-robin across customers), records per-second admitted counts, errors,
+and inquiry+pay latency, and finally polls every admitted reference to a
+terminal state. Customers were prepared with Karim's merged
+`PrepareWallets` tool using the documented K5 command shape
+(`-Dloader.main=com.paylink.load.PrepareWallets`, `--count 1500`, `--run-id
+k5-load-1500`, `--phone-start 01071000000`; password supplied only via the
+`PAYLINK_LOAD_PASSWORD` environment variable). At 4 payments per customer
+the planned 6,000 payments total 1,410.00 EGP per customer — inside the
+2,000.00 funded balance, the VERIFIED 30,000.00 EGP daily limit, and the
+velocity cap. A 4-customer/4-payment smoke run first validated the driver
+end to end (4 admitted, 0 errors, all `Completed` after an 80.4s outcome
+phase through the `Unknown` -> +1m retry path).
+
+**Full run actually measured** (disposable Compose project
+`paylink-load-test`, `.env.example`, app code at `b52732d`; started
+2026-12-18T11:38:25Z; driver `--rate 100 --duration 60 --concurrency 100
+--outcome-timeout 900`; manifest and results JSON kept as local run
+artifacts, not committed):
+
+| Metric | Measured result |
+|---|---|
+| Planned / admitted / admission errors | 6,000 / **6,000** / **0** (no errors by stage/status) |
+| Run elapsed | 60.7s for the admission phase |
+| Accepted per-second buckets (60 x 1s by admission completion) | average **100.0/s**, min 23, max 135; **19 of 60 buckets below 95** (ramp-up: first buckets 23, 50, 58, 50, 69, 64, 70, ...) |
+| Inquiry+pay latency | min 95.3ms, p50 939.2ms, **p95 1,677.6ms**, max 3,260.8ms (at concurrency 100 on this local Docker Desktop stack) |
+| Eventual outcomes | **Completed 6,000 / 6,000**, 0 pending, after a 213.2s outcome-polling phase (10s rounds); resolution rides the dispatched -> `Unknown` (10s) -> +1m status-retry path observed in the demo flows |
+
+Reading of the result, honestly: the disposable local stack sustained the
+planned admission volume at an average of 100 accepted payments/s over the
+60s window with zero admission errors, and every payment eventually
+completed. It did **not** sustain >=95 accepted/s in every individual
+second (the driver's strict `targetMet` flag is therefore `false`):
+completion-time buckets jitter with the ~1-3s admission latency at
+concurrency 100, especially during ramp-up. This is a local-machine
+measurement, not a hosted capacity claim. The disposable stack was torn
+down with `down --volumes --remove-orphans` after the run.
+
+Still blocked for Z6 completion: the 8-minute video recording (its SMS
+segment needs the `PaymentOutcome.v1` publisher and its deployment segment
+needs a real hosted Z5 run), and a receipt assertion on the refund demo
+path (also publisher-dependent).
+
 ## E1/E2 gaps — real biller inquiry, agent inquiry, EGP currency, audited velocity blocks and concurrent daily-limit proof
 
 On 2026-12-18, local branch `feat/e1-e2-gaps` started from `origin/main`
@@ -3402,3 +3452,14 @@ bills `3000.00` and `2500.00` against a `5000.00` BASIC daily limit produce one
 and a non-negative available balance. This slice does not add the agent-assisted
 payment endpoint (C/E3), payment outcome publisher (B4), remaining B5 end-to-end
 proofs or E5 outbox/relay/consumer work.
+
+## K2 follow-up hardening (Karim lane)
+
+On 2026-12-18, on `feat/hc-payment-events` after syncing `origin/main` through PR #64 (`bff7178`), velocity-block audit and real biller inquiry are taken from PR #64 and were not duplicated. The remaining unique Karim follow-ups kept on this branch are:
+
+- **K2 shared-port hardening:** `ClaimResult.Status.IN_PROGRESS` is returned for an existing committed `CLAIMED` row with the same request hash instead of treating it as `NEW`. `TopUpService` and `PaymentAdmissionService` return `409 IDEMPOTENCY_IN_PROGRESS` without posting money; finish followed by retry still replays the saved response.
+- **Admin audit test hardening:** `AdminAuditApiTest` covers default limit 50, malformed `from`/`to`/UUID filters, `from >= to`, and equal-`occurred_at` tie-breaking by descending id.
+- **Tests:** `IdempotencyPortIntegrationTest` committed-`CLAIMED` regression and `AdminAuditApiTest` hardening; our HC/events acceptance tests remain on the branch with explicit fixture opt-ins where PR #64 changed the inquiry default.
+- **Validation actually run:** focused Karim set passed **47/47, 0 failures/errors/skips**, `BUILD SUCCESS` before PR #64 sync. After syncing PR #64 (`bff7178`) and removing duplicate velocity/inquiry changes, the focused set (Karim unique tests plus HC1/HC2/HC3/HC5/HC6/HC7/HC8 and SupportPaymentApiTest) passed **51/51, 0 failures/errors/skips**, `BUILD SUCCESS`; full `.\mvnw.cmd verify -B` passed **393 tests, 0 failures, 0 errors, 0 skipped**, Spotless and domain coverage met, `target/app.jar` built, `BUILD SUCCESS`.
+
+Not done in this slice: the K2 later migration (drop redundant `idempotency_records_lookup_idx`; add `audit_events (occurred_at DESC, id DESC)` and `actor_account_id` indexes) remains pending migration-number coordination because V12 is reserved for the Stage B outbox. K6 hosted deploy/rollback and human pairing remain external blockers recorded in the K6 section.

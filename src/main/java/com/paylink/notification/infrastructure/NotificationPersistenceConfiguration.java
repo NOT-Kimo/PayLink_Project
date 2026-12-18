@@ -47,4 +47,9 @@ class NotificationPersistenceConfiguration {
   PaymentOutcomeListener paymentOutcomeListener(PaymentOutcomeNotifier notifier) {
     return new PaymentOutcomeListener(notifier);
   }
+
+  @Bean
+  PaymentOutcomeEventAdapter paymentOutcomeEventAdapter(PaymentOutcomeNotifier notifier) {
+    return new PaymentOutcomeEventAdapter(notifier);
+  }
 }

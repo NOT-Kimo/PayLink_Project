@@ -4,6 +4,8 @@ import com.paylink.biller.api.CatalogPort;
 import com.paylink.biller.api.ServiceIdentity;
 import com.paylink.payment.api.FailureReason;
 import com.paylink.payment.api.FinalOutcome;
+import com.paylink.payment.api.PaymentOutcome;
+import com.paylink.payment.api.PaymentOutcomeEvent;
 import com.paylink.payment.api.PaymentResultPort;
 import com.paylink.payment.api.ResolutionResult;
 import com.paylink.payment.api.ResolutionSource;
@@ -18,6 +20,7 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -37,6 +40,7 @@ public class PaymentResolutionService implements PaymentResultPort {
   private final PaymentStore payments;
   private final WalletPort wallets;
   private final CatalogPort catalog;
+  private final ApplicationEventPublisher events;
   private final TransactionTemplate transactions;
   private final Clock clock;
 
@@ -44,11 +48,13 @@ public class PaymentResolutionService implements PaymentResultPort {
       PaymentStore payments,
       WalletPort wallets,
       CatalogPort catalog,
+      ApplicationEventPublisher events,
       PlatformTransactionManager transactionManager,
       Clock clock) {
     this.payments = Objects.requireNonNull(payments, "payments");
     this.wallets = Objects.requireNonNull(wallets, "wallets");
     this.catalog = Objects.requireNonNull(catalog, "catalog");
+    this.events = Objects.requireNonNull(events, "events");
     this.transactions =
         new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager"));
     this.clock = Objects.requireNonNull(clock, "clock");
@@ -122,7 +128,7 @@ public class PaymentResolutionService implements PaymentResultPort {
 
     return outcome == FinalOutcome.CONFIRMED
         ? confirm(payment, service.get(), source, sourceKey, status)
-        : refuse(payment, source, sourceKey, failure, status);
+        : refuse(payment, service.get(), source, sourceKey, failure, status);
   }
 
   private ResolutionResult confirm(
@@ -170,11 +176,13 @@ public class PaymentResolutionService implements PaymentResultPort {
     }
     payments.recordResolution(
         payment.id(), source.name(), sourceKey, FinalOutcome.CONFIRMED.name(), null, null, now);
+    events.publishEvent(outcomeEvent(payment, service, PaymentOutcome.COMPLETED, null, null, now));
     return ResolutionResult.APPLIED;
   }
 
   private ResolutionResult refuse(
       ResolutionPayment payment,
+      ServiceIdentity service,
       ResolutionSource source,
       String sourceKey,
       Optional<FailureReason> failure,
@@ -203,7 +211,28 @@ public class PaymentResolutionService implements PaymentResultPort {
     payments.markRefunded(payment.id(), message, now);
     payments.recordResolution(
         payment.id(), source.name(), sourceKey, FinalOutcome.REFUSED.name(), code, message, now);
+    events.publishEvent(outcomeEvent(payment, service, PaymentOutcome.FAILED, code, message, now));
     return ResolutionResult.APPLIED;
+  }
+
+  private PaymentOutcomeEvent outcomeEvent(
+      ResolutionPayment payment,
+      ServiceIdentity service,
+      PaymentOutcome outcome,
+      String reasonCode,
+      String message,
+      Instant occurredAt) {
+    return new PaymentOutcomeEvent(
+        UUID.randomUUID().toString(),
+        occurredAt,
+        payment.reference(),
+        payment.reference(),
+        payment.customerAccountId(),
+        service.billerCode(),
+        payment.billAmount(),
+        outcome,
+        reasonCode,
+        message);
   }
 
   private static String requiredText(String value, String name) {

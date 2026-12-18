@@ -146,10 +146,16 @@ class PaymentConfiguration {
       PaymentStore payments,
       WalletPort wallets,
       CatalogPort catalog,
+      ApplicationEventPublisher events,
       PlatformTransactionManager transactionManager,
       ObjectProvider<Clock> clock) {
     return new PaymentResolutionService(
-        payments, wallets, catalog, transactionManager, clock.getIfAvailable(Clock::systemUTC));
+        payments,
+        wallets,
+        catalog,
+        events,
+        transactionManager,
+        clock.getIfAvailable(Clock::systemUTC));
   }
 
   @Bean

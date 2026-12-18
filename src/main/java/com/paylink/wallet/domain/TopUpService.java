@@ -65,6 +65,9 @@ public class TopUpService {
     if (claim.status() == ClaimResult.Status.CONFLICT) {
       return conflictOutcome();
     }
+    if (claim.status() == ClaimResult.Status.IN_PROGRESS) {
+      return inProgressOutcome();
+    }
     if (claim.status() == ClaimResult.Status.REPLAY) {
       SavedResponse saved = claim.response().orElseThrow();
       return new TopUpOutcome(saved.status(), saved.body());
@@ -121,6 +124,9 @@ public class TopUpService {
     if (claim.status() == ClaimResult.Status.CONFLICT) {
       return conflictOutcome();
     }
+    if (claim.status() == ClaimResult.Status.IN_PROGRESS) {
+      return inProgressOutcome();
+    }
     if (claim.status() == ClaimResult.Status.REPLAY) {
       SavedResponse saved = claim.response().orElseThrow();
       return new TopUpOutcome(saved.status(), saved.body());
@@ -162,6 +168,17 @@ public class TopUpService {
                 "IDEMPOTENCY_CONFLICT",
                 "message",
                 "This idempotency key was already used for a different request."));
+    return new TopUpOutcome(409, body);
+  }
+
+  private TopUpOutcome inProgressOutcome() {
+    String body =
+        json.writeValueAsString(
+            Map.of(
+                "code",
+                "IDEMPOTENCY_IN_PROGRESS",
+                "message",
+                "This idempotency key is still being processed."));
     return new TopUpOutcome(409, body);
   }
 

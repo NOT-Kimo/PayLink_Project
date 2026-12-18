@@ -190,6 +190,91 @@ class AdminAuditApiTest {
   }
 
   @Test
+  void defaultLimitIsFiftyNewestEvents() throws Exception {
+    for (int i = 0; i < 52; i++) {
+      insertAuditEvent(
+          new UUID(0, 1000 + i),
+          "SYSTEM",
+          null,
+          "LIMIT_TEST",
+          "PAYMENT",
+          PAYMENT_SUBJECT,
+          "Limit fixture",
+          "corr-limit-" + i,
+          "{}",
+          Instant.parse("2026-12-13T00:00:00Z").plusSeconds(i));
+    }
+
+    getAuditEvents("", ADMIN)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(50)))
+        .andExpect(jsonPath("$[0].id").value(new UUID(0, 1051).toString()))
+        .andExpect(jsonPath("$[49].id").value(new UUID(0, 1002).toString()));
+  }
+
+  @Test
+  void malformedFiltersAndInvalidRangeAreRejected() throws Exception {
+    assertAll(
+        () ->
+            getAuditEvents("?from=not-an-instant", ADMIN)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR")),
+        () ->
+            getAuditEvents("?to=2026-12-12", ADMIN)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR")),
+        () ->
+            getAuditEvents("?actorAccountId=not-a-uuid", ADMIN)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR")),
+        () ->
+            getAuditEvents("?subjectId=not-a-uuid", ADMIN)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR")),
+        () ->
+            getAuditEvents("?from=2026-12-12T18:10:00Z&to=2026-12-12T18:05:00Z", ADMIN)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR")),
+        () ->
+            getAuditEvents("?from=2026-12-12T18:10:00Z&to=2026-12-12T18:10:00Z", ADMIN)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR")));
+  }
+
+  @Test
+  void equalOccurredAtEventsTieBreakByDescendingId() throws Exception {
+    Instant sameTime = Instant.parse("2026-12-14T12:00:00Z");
+    insertAuditEvent(
+        new UUID(0, 1401),
+        "SYSTEM",
+        null,
+        "TIE_BREAK_TEST",
+        "PAYMENT",
+        PAYMENT_SUBJECT,
+        "Tie fixture",
+        "corr-tie-a",
+        "{}",
+        sameTime);
+    insertAuditEvent(
+        new UUID(0, 1402),
+        "SYSTEM",
+        null,
+        "TIE_BREAK_TEST",
+        "PAYMENT",
+        PAYMENT_SUBJECT,
+        "Tie fixture",
+        "corr-tie-b",
+        "{}",
+        sameTime);
+
+    getAuditEvents("?action=TIE_BREAK_TEST", ADMIN)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(2)))
+        .andExpect(jsonPath("$[0].id").value(new UUID(0, 1402).toString()))
+        .andExpect(jsonPath("$[1].id").value(new UUID(0, 1401).toString()));
+  }
+
+  @Test
   void invalidLimitIsRejected() throws Exception {
     assertAll(
         () ->

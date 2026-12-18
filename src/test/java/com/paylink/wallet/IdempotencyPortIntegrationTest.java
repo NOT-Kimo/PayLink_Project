@@ -85,6 +85,40 @@ class IdempotencyPortIntegrationTest {
   }
 
   @Test
+  void committedUnfinishedClaimIsInProgressUntilFinishedThenReplays() {
+    UUID initiator = UUID.randomUUID();
+    assertEquals(
+        1,
+        jdbc.update(
+            """
+            INSERT INTO accounts (id, account_type, display_name, phone, email, password_hash)
+            VALUES (?, 'CUSTOMER', 'In Progress Idempotency Fixture', '01000000097',
+                    'in.progress.idempotency.fixture@example.test', 'fixture')
+            """,
+            initiator));
+
+    String operation = "PAYMENT_CREATE";
+    String key = "in-progress-key";
+    String requestHash = "sha256:in-progress";
+    ClaimResult first = idempotency.claim(initiator, operation, key, requestHash);
+    assertEquals(ClaimResult.Status.NEW, first.status());
+    UUID claimId = first.claimId().orElseThrow();
+
+    // Calling the port directly commits the CLAIMED row (no outer transaction).
+    ClaimResult retry = idempotency.claim(initiator, operation, key, requestHash);
+    assertEquals(ClaimResult.Status.IN_PROGRESS, retry.status());
+    assertTrue(retry.claimId().isEmpty());
+    assertTrue(retry.response().isEmpty());
+
+    SavedResponse saved = new SavedResponse(201, "{\"paymentId\":\"finished-after-in-progress\"}");
+    idempotency.finish(claimId, saved, Optional.empty());
+
+    ClaimResult replay = idempotency.claim(initiator, operation, key, requestHash);
+    assertEquals(ClaimResult.Status.REPLAY, replay.status());
+    assertEquals(Optional.of(saved), replay.response());
+  }
+
+  @Test
   void waitsForConcurrentSameIntentClaimAndReplaysSavedResponse() throws Exception {
     UUID initiator = UUID.randomUUID();
     assertEquals(
