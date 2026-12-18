@@ -48,18 +48,22 @@ numbers until measured.
   transaction; an ambiguous submit (`NO_FINAL_RESULT` or thrown exception)
   makes one status query using the original payment reference and never a
   second submit, and `resumePending()` recovers a crash before claim. However,
-  no production result resolver or timeout worker exists yet, so
-  timeout-to-`Unknown` with money still held (HC2) and refusal-to-`Failed`/
-  `Refunded` with receipt (HC3) are **not yet end-to-end proven**. Immediate
+  dispatch alone does not prove timeout-to-`Unknown` with money still held
+  (HC2) or refusal-to-`Failed`/`Refunded` with receipt (HC3). Immediate
   provider outcomes are recorded on the attempt while the payment stays
-  `SentToBiller` until final resolution. On `feat/payment-resolution`, the
-  production resolver now captures a confirmed hold (with optional agent
-  commission) before `Completed` commits, and records `Failed` then releases
-  the hold and records `Refunded` on refusal with the failure reason retained;
-  replay/source-key and concurrent callback-vs-query tests pass. A production
-  timeout worker that marks `SentToBiller -> Unknown` at the deadline and
-  schedules +1/+5/+15 minute status queries still does not exist, so HC2 and
-  the end-to-end refusal-to-SMS part of HC3 remain **not yet proven**.
+  `SentToBiller` until final resolution. On `feat/payment-resolution`
+  (merged as PR #54), the production resolver now captures a confirmed hold
+  (with optional agent commission) before `Completed` commits, and records
+  `Failed` then releases the hold and records `Refunded` on refusal with the
+  failure reason retained; replay/source-key and concurrent
+  callback-vs-query tests pass. On `feat/payment-unknown-retry`, a production
+  timeout worker now marks `SentToBiller -> Unknown` at the configured
+  deadline (hold kept, `PAYMENT_TIMEOUT` history) and schedules +1/+5/+15
+  minute status-only queries, stopping after three non-final answers with
+  the hold kept; `UnknownRetryTest` (5 cases, fake biller and adjustable
+  clock) proves that behaviour, including final-answer capture/refund once
+  through the resolver. The literal ElectroCo 12s end-to-end scenario (HC2)
+  and the end-to-end refusal-to-SMS part of HC3 remain **not yet proven**.
 - **Broker outage:** the Compose stack has a healthy RabbitMQ service
   (healthcheck, management endpoint, `rabbitmq-diagnostics -q ping`
   succeeded), and tests pass with no broker reachable because the connection
@@ -110,4 +114,6 @@ numbers until measured.
 | Performance | Not measured | No latency/throughput benchmark; build and startup timings only |
 | Availability — money consistency | Proven in integration tests | K5 audit rollback 5/5; audit completeness 7/7 money movements and 5/5 admin samples; HC4 acceptance 1/1; wallet reserve/capture/release tests |
 | Availability — biller/broker end-to-end | Partial / pending | Dispatch with deadline, ambiguous query and resume tests; adapter/fixture tests and Compose broker health; E4/E5 flows missing |
+| Availability — money consistency | Proven in integration tests | K5 audit rollback 5/5; wallet reserve/capture/release tests |
+| Availability — biller/broker end-to-end | Partial / pending | Dispatch with deadline, ambiguous query and resume tests; timeout/retry worker tests with fake biller/clock; resolver capture/refund tests; adapter/fixture tests and Compose broker health; literal HC2 ElectroCo end-to-end, HC3 refusal-to-SMS end-to-end and E5 flows missing |
 | Modifiability | Demonstrated for ElectroCo v2 | `057043e` touched only integration, config, mock, docs and tests |

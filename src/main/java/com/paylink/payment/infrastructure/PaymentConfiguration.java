@@ -13,6 +13,7 @@ import com.paylink.payment.domain.PaymentDispatchService;
 import com.paylink.payment.domain.PaymentResolutionService;
 import com.paylink.payment.domain.PaymentStatusService;
 import com.paylink.payment.domain.PaymentStore;
+import com.paylink.payment.domain.PaymentUnknownRetryService;
 import com.paylink.wallet.api.AccountAccessPort;
 import com.paylink.wallet.api.IdempotencyPort;
 import com.paylink.wallet.api.WalletPort;
@@ -136,5 +137,31 @@ class PaymentConfiguration {
       ObjectProvider<Clock> clock) {
     return new PaymentResolutionService(
         payments, wallets, catalog, transactionManager, clock.getIfAvailable(Clock::systemUTC));
+  }
+
+  @Bean
+  PaymentUnknownRetryService paymentUnknownRetryService(
+      PaymentStore payments,
+      CatalogPort catalog,
+      BillerPort billers,
+      PaymentResultPort results,
+      PaymentProperties properties,
+      ObjectProvider<Clock> clock) {
+    return new PaymentUnknownRetryService(
+        payments,
+        catalog,
+        billers,
+        results,
+        properties.unknownRetryOffsets(),
+        clock.getIfAvailable(Clock::systemUTC));
+  }
+
+  @Bean
+  @ConditionalOnProperty(
+      name = "paylink.payments.retry-worker-enabled",
+      havingValue = "true",
+      matchIfMissing = true)
+  PaymentUnknownRetryJob paymentUnknownRetryJob(PaymentUnknownRetryService retries) {
+    return new PaymentUnknownRetryJob(retries);
   }
 }

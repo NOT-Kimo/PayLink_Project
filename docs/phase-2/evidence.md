@@ -2648,3 +2648,86 @@ timeout was diagnosed and fixed by capping the Spring test context cache, and
 the full run now exits cleanly. K6 rollback evidence remains a separate task.
 The HC4 hardening, `spring.properties`, and evidence edits await separate
 commit and push approval; the PR has not yet been opened.
+Remaining E4 work not in this slice: `PaymentLookupPort.listForSettlement`,
+Support read endpoint, `PaymentOutcome.v1` after-commit publisher, and enabling
+callbacks/reconciliation by default. The timeout-to-`Unknown` / status-query
+retry worker is the next subsection.
+
+## E4 - Payment timeout to Unknown and status-query retry worker (HC2)
+
+On 2026-12-18, local branch `feat/payment-unknown-retry` from `bd894dc`
+(the PR #54 head, merged into `main` as `02a25a6` after the red commit;
+`git diff bd894dc..origin/main` was empty, so the merge tree is identical)
+implemented the E4 timeout/retry slice. No PR exists for this branch yet.
+
+Red commit `9aaf992` added `UnknownRetryTest` (5 real-PostgreSQL cases, a
+mutable clock starting `2026-12-18T10:00:00Z`, a fake `BillerPort` and the
+default 10s dispatch deadline): no timeout/query before the deadline and
+`Unknown` with the hold kept at it, queries at +1/+5/+15 minutes from
+`Unknown` then stop keeping the hold, final CONFIRMED capture plus
+commission once, final REFUSED Failed-then-Refunded once with the reason
+retained, and a callback after timeout preventing any status query. The
+first run failed on a fixture typo (phone prefix `014` rejected at
+registration); after changing it to `012`, the focused run was **5 tests:
+5 failures, 0 errors, 0 skipped**, `expected: <1> but was: <0>` at the
+timeout step (the stub was a no-op). Spotless passed.
+
+The green step:
+
+- `PaymentUnknownRetryService.runOnce()` first times out due
+  `SentToBiller` payments, then runs due Unknown status queries;
+- the timeout locks the payment, re-checks the deadline, sets `Unknown`,
+  `query_retry_count = 0` and `next_query_at = now + 1m` (first offset),
+  and writes a `PAYMENT_TIMEOUT` history row ("No final biller result
+  within the dispatch deadline"); the wallet hold is untouched;
+- each query is claimed under lock (`Unknown` status, due time, retries
+  remaining): the count increments, `next_query_at` clears and a STARTED
+  `STATUS_QUERY` attempt is recorded; `BillerPort.queryStatus` is then
+  called outside that transaction with the original payment reference and
+  the stored provider reference, and a thrown exception is recorded as a
+  non-final `PROVIDER_ERROR` result;
+- a non-final answer schedules the next query at
+  `unknownAt + offset[retryNumber]` measured from when the payment became
+  Unknown (+5m, then +15m by default); after the third non-final answer
+  `next_query_at` is `NULL` and the payment stays `Unknown` with the hold
+  kept for a later callback or settlement;
+- a final CONFIRMED/REFUSED answer goes through the existing
+  `PaymentResultPort.resolve` with source `STATUS_QUERY` and sourceKey
+  `status-query:{paymentId}:{retryNumber}`, so the resolver records the
+  RESOLUTION attempt and applies capture (+ optional commission) or
+  Failed-release-Refunded exactly once;
+- configuration: `paylink.payments.unknown-retry-offsets` (default
+  `1m,5m,15m`, env `PAYLINK_PAYMENT_UNKNOWN_RETRY_OFFSETS`, validated
+  positive and strictly ascending), `retry-worker-enabled` (default
+  `true`) and `retry-poll-interval` (default `30s`); the scheduled
+  `PaymentUnknownRetryJob` polls `runOnce()` and logs failures without
+  dying. No new migration.
+
+Two green-step mistakes were found by actually running the tests and are
+recorded here rather than hidden. First, the initial focused run failed
+to compile with 2 errors: `Duration.isGreaterThan(...)` does not exist in
+Java (in `PaymentUnknownRetryService` and `PaymentProperties`); replacing
+it with `offset.compareTo(previous) <= 0` keeps the intended
+strictly-ascending check unchanged. Second, the next focused run was
+17 run / 1 failure (`finalStatusQueryRefusesAndRefundsOnceWithReason`
+line 313: `expected: <1> but was: <2>`): all 5 tests share one database
+and reset the same start clock, and the worker by design scans every due
+payment, so a leftover Unknown payment from an earlier test was counted
+too. The same test passed 1/1 on its own. A test-only line in `setUp()`
+(`UPDATE payments SET next_query_at = NULL`) now clears earlier tests'
+retry times before each test; no production code or original assertion
+changed for this fix.
+
+Observed validation: Spotless BUILD SUCCESS; `UnknownRetryTest` **5/5**;
+focused `UnknownRetryTest,PaymentResolutionTest,PaymentDispatchApiTest,
+PaymentDispatchRecoveryTest` **17/17** (5 + 6 + 4 + 2); full
+`.\mvnw.cmd verify -B` passed **349 tests, 0 failures, 0 errors,
+0 skipped**, Spotless and coverage checks passed, `target/app.jar` built,
+BUILD SUCCESS (5m15s, exit 0).
+
+Not yet proven: HC2's literal end-to-end scenario (the ElectroCo mock
+taking 12s) is not run by this slice; these tests use a fake `BillerPort`
+and an adjustable clock, so HC2 is recorded as partial in the evidence
+index. Remaining E4 work: `PaymentLookupPort.listForSettlement`, the
+Support read endpoint, the `PaymentOutcome.v1` after-commit publisher,
+and enabling callbacks/reconciliation by default.

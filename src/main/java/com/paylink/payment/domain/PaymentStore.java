@@ -68,8 +68,33 @@ public interface PaymentStore {
   /** Stores the posted commission journal and credited time on the payment snapshot. */
   void recordCommissionPosted(UUID paymentId, UUID commissionJournalId, Instant occurredAt);
 
+  /** Returns SentToBiller payments whose dispatch deadline is due. */
+  List<UUID> findSentToBillerDue(Instant now);
+
+  /** Times out one due SentToBiller payment to Unknown and sets its first retry time. */
+  boolean timeoutSentToBiller(UUID paymentId, Instant now, Instant nextQueryAt);
+
+  /** Returns Unknown payments whose next status query is due and retries remain. */
+  List<UUID> findUnknownQueryDue(Instant now, int maxAttempts);
+
+  /** Locks an Unknown payment and claims its next status-query attempt. */
+  Optional<UnknownQueryClaim> claimUnknownQuery(UUID paymentId, Instant now, int maxAttempts);
+
+  /** Schedules the next retry (or clears it when exhausted) for an Unknown payment. */
+  boolean scheduleUnknownQuery(UUID paymentId, int retryNumber, Instant nextQueryAt, Instant now);
+
   /** Finds a payment by its public reference for status reads. */
   Optional<StoredPayment> findByReference(String reference);
+
+  record UnknownQueryClaim(
+      UUID paymentId,
+      String reference,
+      UUID serviceId,
+      String billerReference,
+      UUID attemptId,
+      int attemptNumber,
+      int retryNumber,
+      Instant unknownAt) {}
 
   record ResolutionPayment(
       UUID id,
