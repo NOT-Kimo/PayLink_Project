@@ -3409,6 +3409,162 @@ and a non-negative available balance. This slice does not add the agent-assisted
 payment endpoint (C/E3), payment outcome publisher (B4), remaining B5 end-to-end
 proofs or E5 outbox/relay/consumer work.
 
+## A6 - Final evidence pack, Must-story trace, outage run and release docs
+
+**Snapshot:** 2026-12-18. Branch `docs/a6-evidence-release` is fast-forwarded
+to `origin/main` at `bff7178`, the merge of PR #64 (`feat/e1-e2-gaps`, red
+`966b523`, green `1d8d63e`, synced with `56263e0` as `fb7c2ec`, docs
+`ac85ca4`), after PR #62 (`feat/notification-broker-consumer`), PR #59
+(`feat/demo-payment`), PR #63 (`feat/support-payment-view`), PR #61
+(A3 TopUpNet callback activation), PR #60 (`feat/demo-payment-flip`) and
+PR #58 (`feat/settlement-lookup`). This A6 slice updates documentation only:
+the Adapter pattern note, this evidence section, `evidence-index.md`, the
+release demo guide, the final PDF report and the prompt log. No production
+Java, migration, Compose or workflow file is changed by A6.
+
+### Validation actually run on `bff7178`
+
+| Command / run | Result |
+|---|---|
+| Local `.\mvnw.cmd verify -B` on `bff7178` (Java 21, Docker) | **380 tests, 0 failures, 0 errors, 0 skipped** across 67 Surefire XML reports; Spotless kept 301 files clean; JaCoCo unique LINE counters: domain **1,875 / 2,021 = 92.78%**, overall **5,175 / 5,938 = 87.15%**; all coverage checks met; `target/app.jar` built (71,304,779 bytes, SHA-256 prefix `6bc7a6a86113e54d`); **BUILD SUCCESS** in 5m20s. Note: the repository's CI shell step sums nested package counters and prints a higher raw domain total (7,512 / 8,106 = 92.67%); both calculations pass the strictly-greater-than-70% gate. |
+| PR #64 local validation (recorded in PR #64 evidence) | Red `966b523` focused 28 run: 9 failures, 2 errors (daily-limit proof 1/1 passed immediately); green focused 29/29; full **367/367** pre-merge and **380/380** on merged tree `fb7c2ec`; Spotless and coverage met; JAR built. Cross-checked by the fresh `bff7178` run above. |
+| Hosted PR #64 CI on head `ac85ca4` (tree `1b95e816b57c92a57b9416c6e4f00fd34e4a4716`, identical to merge `bff7178`'s tree) | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) (`pull_request`) and [50289584841](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289584841) (`push`): **PASS** (build, Spotless, tests, coverage gate, Compose config/build/up, health and OpenAPI checks); deploy skipped. |
+| Main push run [50290713169](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50290713169) on `bff7178` | **Pending/queued at snapshot preparation**; do not cite as passed until observed complete. Previous main run [50286783668](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50286783668) on `56263e0` completed as **cancelled**. Earlier main runs were cancelled/superseded. |
+| Prior tree `56263e0` history | PR #62 head `6ca69dd` passed hosted runs [50285808873](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50285808873) and [50285801050](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50285801050); local fresh verify passed 371/371. Retained as historical evidence, not the current snapshot. |
+
+### E1/E2 gap closure merged in PR #64
+
+- **Bill inquiry:** `POST /api/v1/bill-inquiries` returns `currency=EGP`;
+  customer inquiry is own-account only (`403` for another `customerId`);
+  agent inquiry requires a valid `customerId` (`400` missing; `404`/`403` for
+  unknown or blocked targets) and stores target customer plus agent initiator.
+- **Default real biller path:** `BillerPortInquiryAdapter` delegates to the
+  normalized integration `BillerPort` by default; only a `CONFIRMED` quote
+  with amount yields a quote, otherwise `503 BILLER_UNAVAILABLE` with nothing
+  persisted. The fixed fixture is explicit test opt-in
+  (`paylink.billers.inquiry.fixture-enabled=true`).
+- **Velocity audit and daily-limit race:** `AccountAccessService` appends one
+  `ACCOUNT_VELOCITY_BLOCKED` audit row in the same transaction only when a
+  velocity block is `APPLIED`; manual blocks, disabled accounts and invalid
+  targets append no velocity audit row. `DailyLimitConcurrencyAcceptanceTest`
+  proves two simultaneous same-wallet payments (`3000.00` + `2500.00` against
+  a `5000.00` BASIC limit) serialize to one `202 FundsHeld` and one persisted
+  `422 DAILY_LIMIT_EXCEEDED Rejected`, one hold and non-negative balance.
+- **Tooling notes:** PR #64 added or extended 14 test files and adjusted
+  fixture opt-in on existing payment tests. The test-isolation count for
+  "failure saves nothing" was corrected to compare before/after counts, and
+  `SupportPaymentApiTest` from main needed the fixture opt-in during merge.
+
+### Must-story trace (20 Must stories in `docs/requirements.md`)
+
+Counts are from the fresh `bff7178` run (67 XML reports, 380 tests, 0
+failures/errors/skipped). Every row shares the same whole-tree validation; the
+hosted CI URL is not repeated per row. **Partial** means the core acceptance
+path is automated but a named end-to-end or edge-case gap remains; those gaps
+are listed after the table.
+
+| Story | API / behaviour | Automated evidence (fresh `bff7178` run) | Result on `bff7178` | Hosted CI (tree-equal `ac85ca4`) |
+|---|---|---|---|---|
+| US #1 Customer Authentication | `POST /api/v1/auth/login`; JWT and live role/status enforcement on protected routes | `AccountApiTest` 15, `AccountBlockApiTest` 7, `VerificationApiTest` 6 | **Pass** | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #2 User Sign up | `POST /api/v1/auth/register`; customer + BASIC + wallet provisioning; duplicate/privileged-role rejection | `AccountApiTest` 15 | **Pass** | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #4 View Wallet Balance & History | `GET /api/v1/wallet`, `GET /api/v1/wallet/transactions`; ledger-derived available/held and newest-first history | `WalletTopUpApiTest` 11, `WalletLedgerLookupPortIntegrationTest` 4, `DemoUiTest` 1 | **Pass** | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #5 Top Up via Card or Agent | `POST /api/v1/wallet/topups/card`, `POST /api/v1/agent/customers/{customerId}/topups/cash`; simulated card success/decline and agent cash | `WalletTopUpApiTest` 11, `IdempotencyPortIntegrationTest` 2 | **Pass** | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #6 Ledger Immutability & Computed Balances | Append-only journals; `WalletPort` reserve/capture/release/ledgerByPayment; balances derived from entries | `WalletReservePortIntegrationTest` 8, `WalletCapturePortIntegrationTest` 7, `WalletReleasePortIntegrationTest` 7, `WalletCommissionPortIntegrationTest` 10, `WalletLedgerLookupPortIntegrationTest` 4, `AuditCompletenessIntegrationTest` 1, `WalletAuditRollbackIntegrationTest` 5 | **Pass** | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #7 Biller & Service Management | Admin `POST/PATCH /api/v1/admin/billers`, services and required fields; disable removes from active resolution; audited | `CatalogApiTest` 16, `CatalogAuditIntegrationTest` 2, `AdminAuditApiTest` 4 | **Pass** | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #8 Browse Billers & Required Fields | `GET /api/v1/billers`, `GET /api/v1/billers/{billerCode}/services` with min/max and required inputs | `CatalogApiTest` 16 | **Pass** | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #9 Bill Inquiry | `POST /api/v1/bill-inquiries`: EGP quote with bill/fee/total, expiry, invalid/unauthorized rejection, agent targeting, real biller inquiry default, 503 unavailable | `BillInquiryApiTest` 8, `BillInquiryUnavailableApiTest` 1, `BillerInquiryIntegrationTest` 3 | **Pass** (PR #64 wired real `BillerPort` inquiry by default; fixture is explicit test opt-in) | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #10 Wallet Bill Payment | Admission `POST /api/v1/payments`, dispatch, status `GET /api/v1/payments/{ref}`, resolution capture/refund | `PaymentAdmissionApiTest` 11, `PaymentDispatchApiTest` 4, `PaymentDispatchRecoveryTest` 2, `PaymentResolutionTest` 6, `Hc4ConcurrentPaymentAcceptanceTest` 1, `DemoUiTest` 1 | **Pass** (live outage run exercised Completed and Refunded paths) | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #11 Idempotent Payment Requests | `POST /api/v1/payments` with `Idempotency-Key`: claim/replay/conflict with same result | `PaymentReplayTest` 1, `PaymentAdmissionApiTest` 11, `IdempotencyPortIntegrationTest` 2 | **Partial (HC1)** - concurrent and saved-response replay proven; explicit replay after completion not covered | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #12 Payment Life Cycle Management | State machine allowed/illegal transitions and status history | `PaymentStateMachineTest` 4, `PaymentStatusApiTest` 6, `PaymentResolutionTest` 6, `UnknownRetryTest` 5 | **Pass** (final states resolved via callback or retry worker; see US #14 limitation) | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #13 Hold and Release Funds | Hold before biller contact; capture on confirm; release on refusal with zero negative balance | `WalletReservePortIntegrationTest` 8, `WalletReleasePortIntegrationTest` 7, `PaymentResolutionTest` 6 | **Pass** | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #14 Unknown Payment Handling | 10s deadline -> Unknown with hold kept; +1/+5/+15m status queries; stop after 3 non-final | `UnknownRetryTest` 5, `PaymentDispatchApiTest` 4, `PaymentDispatchRecoveryTest` 2 | **Partial (HC2)** - worker proven with fake biller/adjustable clock and outage run showed Unknown; literal ElectroCo 12s mock end-to-end case not run | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #15 Async TopUpNet Callback | `POST /api/v1/callbacks/topupnet`: token check, first success completes/captures, second returns DUPLICATE | `TopUpCallbackTest` 12, `TopUpCallbackEndToEndTest` 1, mock `TopUpNetContractTest` 6/6 | **Partial (HC6 Proven)** - callback/dedupe, failure/late paths and no double capture pass; customer notification leg is missing because production `PaymentOutcome.v1` publisher is absent | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #16 Multi-Biller Support | Normalized adapter/registry for ElectroCo v2, AquaCo SOAP/XML, TopUpNet async REST; real biller inquiry path | `BillerContractTest` 6, `ElectroCoV2ContractTest` 4, `TopUpCallbackEndToEndTest` 1, `BillerInquiryIntegrationTest` 3; mock contracts ElectroCo v1 3 / v2 6, TopUpNet 6; outage run all three mocks | **Partial (HC8)** - adapters and live inquiry pass; full new-biller onboarding acceptance test missing | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #17 Fee Calculation and Promotion | `FeeQuotePort` fixed, percentage with minimum, tiered and promo/admin rules with exact decimals | `FeeQuoteTest` 11, `FeeAdminApiTest` 12, `FeeRuleAuditIntegrationTest` 1 | **Pass** | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #19 Payment Limits | Single-payment min/max, daily limit, velocity limit and restricted-account chain; audited admin updates; concurrent daily-limit serialization | `FraudRuleChainTest` 12, `FraudAdmissionServiceIntegrationTest` 7, `LimitAdminApiTest` 9, `LimitPolicyLookupIntegrationTest` 3, `LimitPolicyMigrationTest` 4, `PaymentAdmissionApiTest` 11, `DailyLimitConcurrencyAcceptanceTest` 1 | **Pass** (PR #64 closes velocity audit gap and adds concurrent daily-limit proof) | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #21 Search Payments by Reference | `GET /api/v1/support/payments/{reference}` (SUPPORT only): state history, ledger journals, notification rows, 401/403/404 | `SupportPaymentApiTest` 5 | **Pass** | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #23 Completion/Failure Notifications | SMS/push templates, retry, UNDELIVERED, dedupe and after-commit/broker listener | `PaymentOutcomeNotifierTest` 5, `NotificationDeliveryTest` 9, `NotificationSchedulerTest` 2, `NotificationStoreIntegrationTest` 8, `PaymentOutcomeTemplatesTest` 8, `MockNotificationTransportTest` 5, `PaymentOutcomeListenerTest` 1, `PaymentOutcomeBrokerListenerTest` 6, `NotificationBrokerIntegrationTest` 2 | **Partial (HC3/HC5)** - delivery/broker prep passes, but production `PaymentOutcome.v1` publisher/V12 outbox is missing, so completion/failure does not yet emit automatic SMS/push end-to-end; broker consumer gated `false` | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+| US #26 Audit Log for Money Movements/Admin | Audit appended with money/admin audit rows, velocity-block audit row and admin search `GET /api/v1/admin/audit-events`; rollback leaves no audit | `WalletAuditRollbackIntegrationTest` 5, `AuditCompletenessIntegrationTest` 1, `AuditIntegrationTest` 1, `AuditPortIntegrationTest` 2, `AdminAuditApiTest` 4, `CatalogAuditIntegrationTest` 2, `FeeRuleAuditIntegrationTest` 1, `AccountAccessPortIntegrationTest` 9, `FraudAdmissionServiceIntegrationTest` 7 | **Pass** (PR #64 appends `ACCOUNT_VELOCITY_BLOCKED` only on applied velocity block; manual/disabled/invalid cases append none) | [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) |
+
+Must-story totals: **15 Pass, 5 Partial, 0 fail** on the automated coverage above.
+The 5 Partial rows are US #11 (HC1 after-completion replay), US #14 (HC2
+literal 12s end-to-end), US #15 (HC6 callback/dedupe Proven, customer
+notification leg missing), US #16 (HC8 full onboarding test) and US #23
+(HC3/HC5 publisher/SMS end-to-end). These gaps are not hidden or marked
+Proven.
+
+### Outage and multi-biller run on the original project
+
+On 2026-12-18, against `main` at `1920037` (before this documentation-only A6
+slice and before PR #62/SDK additions and PR #64), an isolated Compose project
+`paylink-a6-outage` was started from the original repository with all six
+services (`db`, `app`, `electroco`, `aquaco`, `topupnet`, `rabbitmq`) healthy.
+Image IDs observed: app `3c92b0b8c48c`, ElectroCo `349f60679777`, TopUpNet
+`f2b8c7bbb97a`, AquaCo `8252006895e8`, RabbitMQ `edcee80e7b2a`, PostgreSQL
+`f2f98726820d`.
+
+1. **ElectroCo stopped:** `docker stop` on the ElectroCo container exited
+   `143`, and `http://localhost:8081` became unreachable. ElectroCo remained
+   stopped for the next two flows.
+2. **AquaCo refusal while ElectroCo was down:** reference
+   `PL-0855065CC1F141BB9B9EFCFCC53B3D84`, quote `350.00 + 2.50 = 352.50`,
+   statuses observed `SentToBiller -> Unknown -> Refunded`, final wallet
+   `available=500.00 held=0.00` (hold released).
+3. **TopUpNet callback while ElectroCo was down:** reference
+   `PL-E796EC52A7F14A94A6AB2E11E66AE42F`, quote `50.00 + 1.00 = 51.00`,
+   statuses `SentToBiller -> Completed`, final wallet
+   `available=449.00 held=0.00`. This also re-observed the HC6 callback path
+   outside ElectroCo.
+4. **ElectroCo restarted:** health recovered within 3 seconds. Reference
+   `PL-C1D751B0BB9049EBB6FE43C2A2249DE0`, quote `350.00 + 2.50 = 352.50`,
+   statuses `SentToBiller -> Unknown -> Completed`, final wallet
+   `available=147.50 held=0.00`.
+
+Cleanup: `docker compose -p paylink-a6-outage down -v --remove-orphans`
+removed the isolated project/network/volume; the temporary `.env` was removed
+and the stack is not left running. No shared or unrelated containers were
+removed. This run demonstrates graceful degradation/recovery with real HTTP
+mock billers and PostgreSQL; it is not a load or latency benchmark.
+
+### A6 interpretation and remaining release actions
+
+- **Patterns:** `docs/patterns/adapter.md` completes the fifth pattern note
+  with problem, before code, real prompt/answer, critique, final code and the
+  full pattern-to-folder map. Existing notes for State, Strategy, Chain of
+  Responsibility and Observer are linked from `evidence-index.md`; the chain
+  note now records the applied velocity-block audit fix from PR #64.
+- **Five-pattern coverage:** Adapter delegates to normalized `BillerPort` on
+  the default inquiry path (PR #64); State uses `PaymentStateMachine` and
+  replay-safe resolver; Strategy uses `FeeStrategy`; Chain of Responsibility
+  uses `FraudRuleChain`; Observer uses after-commit listeners plus the gated
+  RabbitMQ consumer. Known limits remain those in the quality analysis and
+  hard-case gaps.
+- **ElectroCo v2:** the exact changed-file report and diff scope are in A5
+  above; `docs/release/final-report.pdf` repeats the file list and SHA range
+  `e9c6c50..057043e` (8 files: `ElectroCoAdapter.java`, `application.yml`,
+  `mock-billers/electroco/` controller/properties/tests,
+  `mock-billers/README.md`, `BillerContractTest.java`,
+  `ElectroCoV2ContractTest.java`; no Payment, Catalog, Fees or Wallet file).
+- **Outage/rollback:** local rollback rehearsal (K6) and the outage run above
+  are recorded; **hosted deployment has not executed** because no
+  self-hosted `paylink-local` runner exists. The deploy job and local runbook
+  are present, and the final report states this gap.
+- **Documentation/evidence drift found during A6:** `README.md` still has
+  duplicated merge paragraphs, `scripts/demo.sh` at `bff7178` still fails
+  `bash -n` (exit 2; `BLOCKED` heredoc at line 125 and later nested heredoc),
+  and `docs/design/quality-analysis.md` retains some older branch-scoped
+  wording (e.g. treats `feat/e1-e2-gaps` as unmerged and says live callbacks
+  are off although PR #61 enabled them). Those files were outside the approved
+  A6 six-file edit list and were left untouched; this evidence pack and the
+  final PDF use the merged facts above. The CI shell domain-coverage step also
+  sums nested package counters and prints a higher raw total than JaCoCo's
+  unique package-level lines; both ratios pass the >70% gate and neither is
+  changed here.
+- **Tag and course submission:** after this docs PR is approved, merged and
+  CI is green on the merge commit, create tag `final` on that commit, wait for
+  the tag CI run, upload `docs/release/final-report.pdf` to the course page
+  and record the tag SHA/CI URL/receipt. Those actions require separate user
+  approval and are not claimed as done in this evidence snapshot.
 ## K2 follow-up hardening (Karim lane)
 
 On 2026-12-18, on `feat/hc-payment-events` after syncing `origin/main` through PR #64 (`bff7178`), velocity-block audit and real biller inquiry are taken from PR #64 and were not duplicated. The remaining unique Karim follow-ups kept on this branch are:
