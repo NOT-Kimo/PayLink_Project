@@ -12,9 +12,10 @@
 
 PayLink is one Spring Boot modular monolith with one PostgreSQL database and
 eight business modules. The physical schema has 24 business tables plus the
-event-outbox work that follows later. Several tables reference rows owned by
-another module: for example, ledger journals and holds reference payments, and
-`ledger_accounts` references billers.
+V12 `outbox_events` infrastructure table owned by `com.paylink.events` (outside
+the 24-table design; see [ADR 0005](0005-broker-evolution.md)). Several tables
+reference rows owned by another module: for example, ledger journals and holds
+reference payments, and `ledger_accounts` references billers.
 
 Those references are needed for integrity and for one atomic money transaction.
 They also create a risk: a class in one module could query or update another

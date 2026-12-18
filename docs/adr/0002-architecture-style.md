@@ -28,11 +28,12 @@ Several constraints shape the choice:
 - Notifications and Reconciliation need durable, retryable delivery later, but
   the production payment-result ports they depend on are still being completed.
 
-The current repository has one Spring Boot application, one PostgreSQL
-database, module packages under `com.paylink.*`, and a Compose stack with `app`,
-`db`, `rabbitmq`, `electroco`, `aquaco` and `topupnet`. V1-V10 migrations run
-by default; V11 reconciliation is gated by configuration and remains off by
-default.
+The repository has one Spring Boot application, one PostgreSQL database, module
+packages under `com.paylink.*`, and a Compose stack with `app`, `db`,
+`rabbitmq`, `electroco`, `aquaco` and `topupnet`. At the time of this decision
+V1-V10 migrations ran by default and V11 reconciliation was gated off; V11 is
+now enabled by default (PR #58), and the V12 outbox migration and Stage B
+consumers are implemented on `feat/payment-event-outbox` (pending merge).
 
 ## Options considered
 
@@ -89,5 +90,8 @@ Choose option 3.
   [er-diagram-notes.md](../design/database/er-diagram-notes.md) remain design
   documentation, not a second communication channel.
 - Notifications and Reconciliation are not separate services. Their Stage B
-  broker cutover is still pending; see
-  [ADR 0005](0005-broker-evolution.md) for the exact gap.
+  outbox/relay and broker consumers are implemented on
+  `feat/payment-event-outbox` (pending merge); see
+  [ADR 0005](0005-broker-evolution.md) for the delivery path and its limits.
+  Outside Compose the broker flags stay off by default, so Stage A in-app
+  delivery remains the fallback.
