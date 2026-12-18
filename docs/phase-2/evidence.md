@@ -2847,10 +2847,70 @@ still pending (`SettlementReportTest` drives reconciliation through its
 `@Primary` fake lookup), so HC7 remains Partial in the evidence index.
 The production pieces are now in place for that run: a live
 `PaymentLookupPort`, V11 tables in the default Flyway scan and
-reconciliation persistence on by default. Remaining E4 work at that
-point: the Support read endpoint (the next E4 slice, below), the
-`PaymentOutcome.v1` after-commit publisher, and enabling live callbacks
-by default.
+reconciliation persistence on by default. Remaining E4 work: the
+Support read endpoint, the `PaymentOutcome.v1` after-commit publisher,
+and enabling callbacks/reconciliation by default.
+
+## Demo payment flow - web UI and CLI (2026-12-18)
+
+On branch `feat/demo-payment` from `origin/main` at `8220f38`, the customer
+Pay bill page was wired to the real bill inquiry, payment admission and status
+endpoints, and the guarded demo CLI payment path was updated and exercised
+against the disposable Compose/mock stack.
+
+### TDD and web UI
+
+- Red commit `5cb4b13` extended
+  [DemoUiTest](../../src/test/java/com/paylink/DemoUiTest.java) to require the
+  real pay-bill controls, API wiring, `sessionStorage`-only session handling
+  and safe text rendering, and to reject the placeholder and inline handlers.
+  Java 21 focused run: **1 test, 1 failure, 0 errors, 0 skipped** -
+  `Pay-bill page is missing id="pay-bill-form"`.
+- Green commit `8843688` replaced the `pay-bill.html` placeholder with biller
+  and service selectors, dynamic required fields, quote/pay/status panels and
+  no inline scripts or event handlers. `js/app.js` now loads
+  `/api/v1/billers` and `/api/v1/billers/{code}/services`, posts
+  `/api/v1/bill-inquiries`, pays through `/api/v1/payments` with an
+  `Idempotency-Key`, polls `/api/v1/payments/{reference}`, and renders real
+  PascalCase states and failure/refund reasons with `textContent`. Tokens stay
+  in `sessionStorage` only; the script does not use `localStorage` or
+  `innerHTML`. Small styles were added to `css/app.css`.
+- Validation: `node --check src/main/resources/static/js/app.js` passed; Java
+  21 `.\mvnw.cmd "-Dtest=DemoUiTest" test -B` passed **1/1** with 0 failures,
+  0 errors and 0 skipped. Live HTTP smoke returned `200` HTML for
+  `/pay-bill.html` and `200` JavaScript for `/js/app.js`.
+
+### Demo CLI
+
+- Commit `a802701` updated `scripts/demo.sh`: expected terminal states now use
+  the real API casing (`Completed` and `Refunded`), the disabled-mode message
+  reflects the default guard, and the synthetic email/phone suffix includes the
+  process ID so back-to-back runs do not collide. `README.md` demo instructions
+  now document the guarded run and the enabled `success`/`refund` commands.
+  `bash -n scripts/demo.sh` passed.
+- Disposable Compose project `paylink-demo-payment-smoke` (all six services
+  healthy; an initial combined `up` hit a RabbitMQ cookie EACCES, and restarting
+  the `rabbitmq` service brought it up healthy):
+  - Default guard run: register/login/top-up/wallet passed, printed the
+    `BLOCKED` message and exited `3`.
+  - `PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success`: inquiry
+    quoted `350.00 + 2.50 = 352.50`, payment was admitted, then the script
+    observed real statuses `SentToBiller` -> `Unknown` and exited `1` after
+    not reaching `Completed` within its 30-second poll window.
+  - `PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh refund`: inquiry and
+    admission passed, then real statuses `SentToBiller` -> `Unknown`; it exited
+    `1` after not reaching `Refunded` within the poll window.
+- Known blocker outside this lane: `PaymentDispatchService` records immediate
+  `CONFIRMED`/`REFUSED` biller results on `biller_attempts` but does not call
+  `PaymentResultPort.resolve`; callbacks and reconciliation are disabled by
+  default. Final live `Completed`/`Refunded` verification is therefore pending
+  the HC/events dispatch-resolution fix. No payment production code or
+  migrations were changed by this task.
+- Cleanup: `docker compose -p paylink-demo-payment-smoke down -v --remove-orphans`
+  removed the stack, network and volume; disposable test images and
+  Testcontainers containers/anonymous volume from this session were removed.
+  Existing unrelated old containers/volumes were left untouched.
+and enabling live callbacks by default.
 
 ## K6 - data ownership and rollback evidence
 
