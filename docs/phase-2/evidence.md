@@ -3317,13 +3317,81 @@ precedent as the Z4 timeout section).
 | The identical probe code extracted from `ci.yml` (not a copy) run against that stack | Quote asserted `bill=350.00 fee=2.50 total=352.50`; payment `PL-FBFF560B267A4EB19CF40D5C8A662628` observed `SentToBiller -> Unknown -> Completed`; final wallet assertion `147.50`/`0.00` passed; probe printed its success line with no token/`Bearer` material in the captured output |
 | `docker compose --project-name paylink-probe-test ... down --volumes --remove-orphans` | Disposable smoke project removed |
 
-Still blocked for hosted evidence, unchanged: no `[self-hosted, paylink-local]`
-runner is registered yet, the host `$HOME/paylink-local-deployment/.env`
-(including a valid `PAYLINK_LOGIN_JWT_SIGNING_KEY`, which the probe's
-register/login steps require) still has to be prepared by the operator, and
-the hosted rollback rehearsal still needs the paired Karim session. **No real
-deployment has executed**; this section records the implemented probe and its
-local validation only.
+At the time of that branch validation, hosted evidence was still blocked by
+runner registration, host `.env` preparation and the rollback rehearsal. Those
+items were completed on 2026-12-18; the real deployment and rollback evidence
+follow.
+
+## Z5 - First real deployment and rollback drill (2026-12-18)
+
+On 2026-12-18 the local deployment path ran for real on a self-hosted runner,
+and the rollback procedure was exercised on the `paylink-local` Compose
+project. Every result below was observed; no tokens or host secrets are
+recorded.
+
+### Host and runner
+
+- Host: Ubuntu 26.04 under WSL2 on the Windows laptop running Docker Desktop
+  4.102.0 with WSL integration enabled for Ubuntu.
+- Runner: GitHub Actions runner `2.339.1` at `/home/loq/actions-runner`,
+  registered as `paylink-local-wsl` with labels `self-hosted` and
+  `paylink-local`; systemd service
+  `actions.runner.NOT-Kimo-PayLink_Project.paylink-local-wsl.service` installed,
+  enabled and active under user `loq`.
+- Persistent host env: `/home/loq/paylink-local-deployment/.env` (outside the
+  runner workspace, mode `600`) with freshly generated local-only PostgreSQL
+  and RabbitMQ passwords and a valid 32-byte Base64
+  `PAYLINK_LOGIN_JWT_SIGNING_KEY`; values were not printed or committed.
+- The runner picked up the pending main deploy job. One older queued main run
+  at `4c8b73c` (run `50186466788`) was cancelled before it could deploy a
+  stale build; the current main job then ran.
+
+### Deployment (run 50313104454)
+
+| Item | Result |
+|---|---|
+| Run | [50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454), push to `main`, SHA `61dc73bb010204f6260dbb43cbb2bfed3dd577aa` |
+| Jobs | `build` success; `Deploy to local host` success (14:44:23Z-14:50:44Z) on `paylink-local-wsl` |
+| Deploy steps | Checkout, download deploy images, record previous release and load candidate images, deploy with no build, health/OpenAPI probe, ElectroCo v2 payment probe and record deployed manifest all succeeded |
+| Stack | Six healthy containers: app, PostgreSQL, RabbitMQ, ElectroCo, AquaCo, TopUpNet |
+| Health/OpenAPI | `/actuator/health` `UP`; `/v3/api-docs` OpenAPI `3.1.0` |
+| Probe | Quote `350.00` bill + `2.50` fee = `352.50`; payment `PL-1A2E07D5E9144409AB0B195885767308` reached `Completed`; wallet `147.50` available / `0.00` held |
+| Manifest | `/home/loq/paylink-local-deployment/manifest.txt` (`sha: 61dc73bb...`, `run-id: 50313104454`) |
+| Image IDs | `paylink-app` `a33b6e92f46c`, `paylink-electroco` `7e0dbf10b8b6`, `paylink-aquaco` `46578075020f`, `paylink-topupnet` `87a632cc18ef`, all tagged `61dc73b...`; previous manifest `(none recorded)` because this was the first deployment |
+
+### Rollback drill (same `paylink-local` project and volume)
+
+- Previous main release prepared for rollback:
+  `9c3abd63837490e059f0311a31946f30bdf53511` (artifact ID `17233605377`,
+  `deploy-images-9c3abd...tar`), downloaded to
+  `/home/loq/paylink-local-deployment/rollback/` and loaded with `docker load`.
+  Its schema level is identical (V11; no migrations changed between
+  `9c3abd6` and `61dc73b`).
+- Before rollback: wallet `147.50`/`0.00`, payment
+  `PL-1A2E07D5E9144409AB0B195885767308` `Completed`
+  (`350.00`/`2.50`/`352.50`), data counts
+  (accounts/wallets/ledger_transactions/ledger_entries/wallet_holds/payments/
+  payment_status_history/biller_attempts/audit_events):
+  `1/1/3/7/1/1/5/3/3`.
+- Rollback (15:00:45Z-15:01:47Z) switched `.release.env` to `9c3abd...` and
+  ran Compose `up -d --no-build --wait` on the same project: only app and the
+  three mocks were recreated; PostgreSQL and RabbitMQ stayed running and
+  volumes were never removed. All six services were healthy on `9c3abd...`
+  images; health `UP`, OpenAPI `3.1.0`, wallet `147.50`/`0.00`, payment still
+  `Completed`, data counts still `1/1/3/7/1/1/5/3/3`.
+- Roll forward (15:02:16Z-15:02:48Z) restored `.release.env` to `61dc73b...`
+  and ran the same Compose command: all six services healthy on `61dc73b...`
+  images; health `UP`, OpenAPI `3.1.0`, wallet and payment unchanged, data
+  counts still `1/1/3/7/1/1/5/3/3`. The manifest remains the `61dc73b`
+  deployment above.
+- Post-drill verification (2026-12-18): the live `paylink-local` stack was
+  checked again and still has all six containers healthy on the `61dc73b`
+  images, health `UP`, OpenAPI `3.1.0`, payment
+  `PL-1A2E07D5E9144409AB0B195885767308` `Completed` (`350.00`/`2.50`/`352.50`),
+  data counts `1/1/3/7/1/1/5/3/3`, and Flyway schema history at V11.
+- Completed by Mariam Azzam; the rollback artifact remains on the host at
+  `/home/loq/paylink-local-deployment/rollback/`.
+
 ## Z6 - Workload measurement at the plan rate (100/s x 60s, local disposable stack)
 
 On 2026-12-18, on `feat/demo-workload` from `b52732d` (PR #63), the Z6
@@ -3590,9 +3658,12 @@ mock billers and PostgreSQL; it is not a load or latency benchmark.
   `mock-billers/README.md`, `BillerContractTest.java`,
   `ElectroCoV2ContractTest.java`; no Payment, Catalog, Fees or Wallet file).
 - **Outage/rollback:** local rollback rehearsal (K6) and the outage run above
-  are recorded; **hosted deployment has not executed** because no
-  self-hosted `paylink-local` runner exists. The deploy job and local runbook
-  are present, and the final report states this gap.
+  are recorded. At the time of this A6 pack, hosted deployment had not
+  executed because no self-hosted `paylink-local` runner existed; that gap was
+  closed on 2026-12-18 by the real deployment run 50313104454 and rollback
+  drill on `paylink-local` recorded in the Z5 section above (completed by
+  Mariam Azzam). The final report PDF still predates that run and needs
+  refresh by its owner.
 - **Documentation/evidence drift found during A6:** `README.md` still has
   duplicated merge paragraphs, `scripts/demo.sh` at `bff7178` still fails
   `bash -n` (exit 2; `BLOCKED` heredoc at line 125 and later nested heredoc),

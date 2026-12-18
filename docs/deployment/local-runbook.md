@@ -5,11 +5,18 @@ back without losing data. The automated path is the `deploy` job in
 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml); this runbook is
 the operator procedure behind it and the manual rehearsal checklist.
 
-> **Status (2026-12-17):** job, override, and procedure are implemented and
-> locally validated (YAML/structure checks, Compose config with tag
-> interpolation, full-stack smoke). **No real deployment has run yet.** The
-> remaining blockers are listed at the end; do not record a deploy as done
-> until a hosted run actually executes it.
+> **Status (2026-12-18):** job, override and procedure are implemented and
+> have now executed for real. A self-hosted Linux runner `paylink-local-wsl`
+> (runner 2.339.1, labels `self-hosted` and `paylink-local`, systemd service
+> `actions.runner.NOT-Kimo-PayLink_Project.paylink-local-wsl.service`) runs on
+> the Ubuntu WSL2 Docker Desktop host, and the persistent host env exists at
+> `/home/loq/paylink-local-deployment/.env`. The first real deployment ran
+> green on `main` `61dc73b` (run
+> [50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454))
+> and the rollback drill passed on the same `paylink-local` project and
+> volume. See `docs/phase-2/evidence.md` (Z5) for the recorded evidence,
+> completed by Mariam Azzam; keep the runner host online for future `main`
+> pushes.
 
 ## How deployment works
 
@@ -98,15 +105,18 @@ Then run the deploy job's **Probe ElectroCo v2 payment** step against this
 stack (or the identical manual flow, `./scripts/demo.sh success`) and confirm
 the payment reaches `Completed` with wallet `147.50`/`0.00`.
 
-## Rollback drill (with Karim)
+## Rollback drill
 
 Rehearse on the dedicated `paylink-local` project with synthetic data before
-relying on it for a real release:
+relying on it for a real release. The drill was executed on 2026-12-18 on
+`paylink-local` against previous main `9c3abd6`, then rolled forward to
+`61dc73b`; see `docs/phase-2/evidence.md` (Z5) for the recorded checks.
 
 1. Record the current manifest and data checksums **before** deploying the
    candidate, e.g. wallet/ledger counts for the synthetic accounts:
-   `SELECT count(*) FROM ledger_journals;` (via `docker compose exec db psql`)
-   plus a `GET /wallet/transactions` for a funded synthetic customer.
+   `SELECT count(*) FROM ledger_transactions;` and `ledger_entries` (via
+   `docker compose exec db psql`) plus a `GET /wallet/transactions` for a
+   funded synthetic customer.
 2. Deploy the candidate (above) and re-run the health/OpenAPI probes.
 3. Roll back by selecting the **previous** SHA's images — the job stores them
    in `$HOME/paylink-local-deployment/previous-manifest.txt`:
@@ -146,14 +156,22 @@ Append to `docs/phase-2/evidence.md` (Z5 section) and keep the job URL:
   status, and the `147.50`/`0.00` wallet assertion),
 - rollback-drill date, participants, and before/after data-check results.
 
-## Blockers to a first real deployment
+## Host status and follow-ups (2026-12-18)
 
-1. **Runner registration (team decision):** no `self-hosted`/`paylink-local`
-   runner is registered yet; `deploy` jobs will queue until one is.
-2. **Rollback rehearsal sign-off (Karim + Mariam Azzam):** the drill above
-   needs a human pairing session with before/after wallet checks; it has not
-   been executed yet.
-3. **Host `.env` preparation (operator):** `$HOME/paylink-local-deployment/.env`
-   must exist on the host before the first run (the job fails with a clear
-   error if it is missing), including a valid `PAYLINK_LOGIN_JWT_SIGNING_KEY`
-   for the v2 payment probe's register/login steps.
+1. **Runner registration - done:** `paylink-local-wsl` is registered with
+   labels `self-hosted` and `paylink-local` on the Ubuntu WSL2 Docker Desktop
+   host; the systemd service
+   `actions.runner.NOT-Kimo-PayLink_Project.paylink-local-wsl.service` is
+   enabled and active under user `loq`.
+2. **Host `.env` - done:** `/home/loq/paylink-local-deployment/.env` exists
+   (mode `600`) with freshly generated local-only database/RabbitMQ
+   passwords and a valid 32-byte Base64 `PAYLINK_LOGIN_JWT_SIGNING_KEY`;
+   values are not committed or printed.
+3. **Rollback drill - complete (2026-12-18):** executed on `paylink-local`
+   against previous main `9c3abd6`, then rolled forward to `61dc73b` with the
+   same volumes and identical data counts (`1/1/3/7/1/1/5/3/3`), completed by
+   Mariam Azzam. The previous release artifact is kept at
+   `/home/loq/paylink-local-deployment/rollback/deploy-images-9c3abd63837490e059f0311a31946f30bdf53511.tar`.
+4. **Follow-up:** keep the WSL distro, Docker Desktop and the runner service
+   running so future `main` pushes deploy automatically, and never remove the
+   `paylink-local` volumes during deploy/rollback.
