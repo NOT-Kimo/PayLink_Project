@@ -2390,3 +2390,57 @@ Full `.\mvnw.cmd verify -B` on the working tree passed **338 tests, 0 failures,
 0 errors, 0 skipped**, Spotless and domain coverage checks passed and
 `target/app.jar` was built; the known end-of-suite Surefire shutdown warning
 still printed while Maven reported `BUILD SUCCESS` (exit 0, 4m43s).
+
+## E4 - Payment result resolution: capture/refund, replay and serialization
+
+On 2026-12-18, local stacked branch `feat/payment-resolution` from
+`feat/payment-dispatch` (`698f3c3`, PR #53 still open) implemented the first E4
+slice: the production `PaymentResultPort.resolve`.
+
+Red commit `fc01096` added `PaymentResolutionTest` (6 real-PostgreSQL cases)
+and a compiling `PaymentResolutionService` stub returning `NOT_FOUND`, plus
+temporary bean wiring. The first run failed on a fixture typo (synthetic phone
+prefix `014` rejected at registration); after changing it to `012`, focused
+`.\mvnw.cmd "-Dtest=PaymentResolutionTest" test -B` ran **6 tests: 6 failures,
+0 errors, 0 skipped**, with `expected: <APPLIED> but was: <NOT_FOUND>` and the
+expected missing-behaviour assertions.
+
+The green step:
+
+- runs resolution inside a `TransactionTemplate` transaction after locking the
+  payment row by reference (`SELECT ... FOR UPDATE`), serializing
+  callback/query/settlement races;
+- checks the biller code through `CatalogPort.findService(serviceId)`; an
+  unknown reference or wrong biller returns `NOT_FOUND`, while
+  `Initiated`/`FundsHeld`/`Rejected` returns `CONFLICT`;
+- checks prior `RESOLUTION` rows in V9 `biller_attempts` by source + sourceKey:
+  identical outcome returns `DUPLICATE`, different outcome returns `CONFLICT`;
+  final `Completed`/`Failed`/`Refunded` with matching outcome returns
+  `DUPLICATE`, otherwise `CONFLICT`; no new migration;
+- `CONFIRMED` from `SentToBiller` or `Unknown`: calls `WalletPort.capture` with
+  biller ID, bill, fee and an optional positive `AgentCommission` snapshot,
+  records `PAYMENT_COMPLETED` history and finalizes `Completed`; a posted
+  commission journal ID/time is stored on the payment snapshot;
+- `REFUSED` from `SentToBiller` or `Unknown`: records `Failed` +
+  `PAYMENT_FAILED` history with failure code/reason, calls `WalletPort.release`
+  with the failure message as audit reason, then records `Refunded` +
+  `PAYMENT_REFUNDED` history and finalizes; both paths set rollback-only and
+  return `CONFLICT` if wallet posting conflicts;
+- records the applied source/outcome in `biller_attempts`
+  (`operation=RESOLUTION`, `normalized_response` JSON carries source/sourceKey).
+
+A first full `verify -B` run after the green code failed with 28 context errors
+(`TopUpCallbackTest` 12 and `SettlementReportTest` 16) because those tests
+define their own `PaymentResultPort` fake beans and the new production bean
+made the type ambiguous. Marking both test fakes `@Primary` fixed the test
+contexts without changing production behaviour.
+
+Observed validation: focused `PaymentResolutionTest` **6/6**; full
+`.\mvnw.cmd verify -B` passed **344 tests, 0 failures, 0 errors, 0 skipped**,
+Spotless and domain coverage checks passed, `target/app.jar` built, BUILD
+SUCCESS (5m07s; known end-of-suite Surefire warning still printed).
+
+Remaining E4 work not in this slice: timeout-to-`Unknown` and status-query
+retry worker (+1/+5/+15 min), `PaymentLookupPort.listForSettlement`, Support
+read endpoint, `PaymentOutcome.v1` after-commit publisher, and enabling
+callbacks/reconciliation by default.

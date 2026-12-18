@@ -4,11 +4,13 @@ import com.paylink.biller.api.CatalogPort;
 import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fraud.domain.FraudAdmissionService;
 import com.paylink.integration.api.BillerPort;
+import com.paylink.payment.api.PaymentResultPort;
 import com.paylink.payment.domain.BillInquiryService;
 import com.paylink.payment.domain.BillInquiryStore;
 import com.paylink.payment.domain.BillerInquiryPort;
 import com.paylink.payment.domain.PaymentAdmissionService;
 import com.paylink.payment.domain.PaymentDispatchService;
+import com.paylink.payment.domain.PaymentResolutionService;
 import com.paylink.payment.domain.PaymentStatusService;
 import com.paylink.payment.domain.PaymentStore;
 import com.paylink.wallet.api.AccountAccessPort;
@@ -25,6 +27,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration(proxyBeanMethods = false)
@@ -122,5 +125,16 @@ class PaymentConfiguration {
       matchIfMissing = true)
   ApplicationRunner paymentDispatchRecoveryRunner(PaymentDispatchService dispatch) {
     return args -> dispatch.resumePending();
+  }
+
+  @Bean
+  PaymentResultPort paymentResultPort(
+      PaymentStore payments,
+      WalletPort wallets,
+      CatalogPort catalog,
+      PlatformTransactionManager transactionManager,
+      ObjectProvider<Clock> clock) {
+    return new PaymentResolutionService(
+        payments, wallets, catalog, transactionManager, clock.getIfAvailable(Clock::systemUTC));
   }
 }

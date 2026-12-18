@@ -40,8 +40,47 @@ public interface PaymentStore {
   /** Returns payments still in {@code FundsHeld}, for crash recovery before any dispatch claim. */
   List<UUID> findFundsHeldPaymentIds();
 
+  /** Locks one payment by reference for serialized result resolution. */
+  Optional<ResolutionPayment> lockByReference(String reference);
+
+  /** Returns the recorded outcome for an already-applied source key, if any. */
+  Optional<String> findResolutionOutcome(UUID paymentId, String source, String sourceKey);
+
+  /** Records one applied resolution source/outcome for replay and conflict detection. */
+  void recordResolution(
+      UUID paymentId,
+      String source,
+      String sourceKey,
+      String outcome,
+      String failureCode,
+      String failureMessage,
+      Instant occurredAt);
+
+  /** Moves a {@code SentToBiller} or {@code Unknown} payment to final {@code Completed}. */
+  void completePayment(UUID paymentId, Instant occurredAt);
+
+  /** Moves a {@code SentToBiller} or {@code Unknown} payment to {@code Failed} with its reason. */
+  void markFailed(UUID paymentId, String failureCode, String failureReason, Instant occurredAt);
+
+  /** Moves a {@code Failed} payment to final {@code Refunded}. */
+  void markRefunded(UUID paymentId, String failureReason, Instant occurredAt);
+
+  /** Stores the posted commission journal and credited time on the payment snapshot. */
+  void recordCommissionPosted(UUID paymentId, UUID commissionJournalId, Instant occurredAt);
+
   /** Finds a payment by its public reference for status reads. */
   Optional<StoredPayment> findByReference(String reference);
+
+  record ResolutionPayment(
+      UUID id,
+      String reference,
+      UUID serviceId,
+      PaymentState status,
+      BigDecimal billAmount,
+      BigDecimal feeAmount,
+      BigDecimal totalAmount,
+      UUID commissionAgentAccountId,
+      BigDecimal commissionAmount) {}
 
   record DispatchClaim(
       UUID paymentId,

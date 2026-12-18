@@ -6,7 +6,8 @@ for the modular monolith with public ports and selective event evolution
 [ADR 0003](../adr/0003-module-communication.md),
 [ADR 0005](../adr/0005-broker-evolution.md)). **Date:** 2026-12-18.
 **Baseline:** `origin/main` at `ead4a00` (PR #33 merged as `5f2c032`; PR #52
-E6 docs merged as `ead4a00`). Dispatch work is on `feat/payment-dispatch`.
+E6 docs merged as `ead4a00`). Dispatch work is on `feat/payment-dispatch`;
+result resolution is on local stacked `feat/payment-resolution`.
 
 ## Performance
 
@@ -50,7 +51,14 @@ quoting numbers in the final report.
   timeout-to-`Unknown` with money still held (HC2) and refusal-to-`Failed`/
   `Refunded` with receipt (HC3) are **not yet end-to-end proven**. Immediate
   provider outcomes are recorded on the attempt while the payment stays
-  `SentToBiller` until E4 resolves it.
+  `SentToBiller` until final resolution. On `feat/payment-resolution`, the
+  production resolver now captures a confirmed hold (with optional agent
+  commission) before `Completed` commits, and records `Failed` then releases
+  the hold and records `Refunded` on refusal with the failure reason retained;
+  replay/source-key and concurrent callback-vs-query tests pass. A production
+  timeout worker that marks `SentToBiller -> Unknown` at the deadline and
+  schedules +1/+5/+15 minute status queries still does not exist, so HC2 and
+  the end-to-end refusal-to-SMS part of HC3 remain **not yet proven**.
 - **Broker outage:** the Compose stack has a healthy RabbitMQ service
   (healthcheck, management endpoint, `rabbitmq-diagnostics -q ping`
   succeeded), and tests pass with no broker reachable because the connection
