@@ -84,9 +84,11 @@ destinations remain fixture-only until `AccountContact` carries a device token.
 - [Z2 evidence](../phase-2/evidence.md#z2---notification-delivery-fr-22-fr-23-hc5-domain-behaviour)
 - [E5 outbox and broker cutover evidence](../phase-2/evidence.md#e5--transactional-outbox-relay-and-broker-cutover)
 
-The original Z2 tree at `6eb4af4` passed `.\mvnw.cmd clean verify -B` with
-**96 tests**, no failures, errors or skips. All fixtures are synthetic. The
-earlier publisher blocker was closed by PR #67 (HC3/HC5 acceptance tests) and
-the V12/Stage B relay and consumers merged in PR #73 (`b77ea93`, 412 tests).
-Push-token destinations remain fixture-only because `AccountContact` has no
-device token.
+The tree at `6eb4af4` passed `.\mvnw.cmd clean verify -B` with **96 tests**, no
+failures, errors or skips. All fixtures are synthetic. The full HC5 payment and
+ledger proof is covered by `Hc5SmsOutageAcceptanceTest` (PR #67, merged
+`d529857`), and the Stage B V12 outbox/relay plus notification broker consumer
+are merged in PR #73 (`b77ea93`): Compose enables the relay and consumers by
+default, while non-Compose tests keep Stage A after-commit intake as the
+fallback. See [ADR 0005](../adr/0005-broker-evolution.md) and the
+[hard-case table](../phase-2/evidence-index.md#hard-cases-brief-section-27).

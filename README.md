@@ -71,12 +71,20 @@ and generates a JaCoCo coverage report in `target/site/jacoco/`.
 The startup tests check PostgreSQL connectivity, the baseline Flyway migration,
 the health endpoint and the OpenAPI document.
 
-## Phase 1 CI
+## CI and local deployment
 
-GitHub Actions runs on every branch push, tag push and pull request into `main`.
-It builds, lints, runs the tests, uploads coverage, builds the Docker image and
-smoke-tests the application plus PostgreSQL with Compose on the hosted runner.
-The temporary CI stack is removed afterwards; this is not Phase 2 deployment.
+GitHub Actions runs on every branch push, tag push and pull request into `main`:
+it builds, lints, runs the tests and coverage gate, builds the Docker images
+and smoke-tests the Compose stack, then removes the temporary CI stack. On
+pushes to `main`, the serialized `deploy` job also runs on the self-hosted
+`paylink-local-wsl` runner (labels `self-hosted`, `paylink-local`): it loads
+the tested images into the persistent `paylink-local` Compose project, probes
+health/OpenAPI and one real ElectroCo v2 payment, and records manifests for
+rollback. The runbook and rollback drill are documented in
+[docs/deployment/local-runbook.md](docs/deployment/local-runbook.md) and
+[Z5 evidence](docs/phase-2/evidence.md); the first real deployment and rollback
+drill ran on `main` `61dc73b` (run
+[50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454)).
 
 The [Phase 1 baseline](https://github.com/NOT-Kimo/PayLink_Project/tree/phase-1)
 is tagged `phase-1` at commit `8c5d1d3`. It includes the requirements and design

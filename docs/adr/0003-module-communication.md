@@ -83,10 +83,11 @@ adapter may call another module's public port, but never its repository.
   callback route (`paylink.integration.callbacks.enabled=true`) and V11
   reconciliation (`paylink.reconciliation.persistence-enabled=true`) are active
   by default. `TopUpCallbackEndToEndTest` proves the callback path with
-  production wiring and PostgreSQL. Support reads (PR #63) and the production
-  `PaymentOutcome.v1` publisher (PR #67) are merged; the Stage B outbox relay
-  and broker consumers are implemented on `feat/payment-event-outbox` (pending
-  merge; see [ADR 0005](0005-broker-evolution.md)).
+  production wiring and PostgreSQL. Support reads (PR #63), the production
+  `PaymentOutcome.v1` publisher (PR #67), and the Stage B V12 outbox relay and
+  broker consumers (PR #73) are merged; Compose enables the relay and
+  consumers, while Stage A remains the non-Compose fallback (see
+  [ADR 0005](0005-broker-evolution.md)).
 - Events are the asynchronous extension of this rule: consumers receive an
   immutable event envelope and call public ports for any effects. Stage B
   delivery is described in [ADR 0005](0005-broker-evolution.md).

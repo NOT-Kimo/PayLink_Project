@@ -32,8 +32,8 @@ The repository has one Spring Boot application, one PostgreSQL database, module
 packages under `com.paylink.*`, and a Compose stack with `app`, `db`,
 `rabbitmq`, `electroco`, `aquaco` and `topupnet`. At the time of this decision
 V1-V10 migrations ran by default and V11 reconciliation was gated off; V11 is
-now enabled by default (PR #58), and the V12 outbox migration and Stage B
-consumers are implemented on `feat/payment-event-outbox` (pending merge).
+now enabled by default (PR #58), and V12 outbox plus the Stage B relay and
+broker consumers are merged in PR #73 (`b77ea93`).
 
 ## Options considered
 
@@ -90,8 +90,7 @@ Choose option 3.
   [er-diagram-notes.md](../design/database/er-diagram-notes.md) remain design
   documentation, not a second communication channel.
 - Notifications and Reconciliation are not separate services. Their Stage B
-  outbox/relay and broker consumers are implemented on
-  `feat/payment-event-outbox` (pending merge); see
+  outbox/relay and broker consumers are merged (PR #73, V12); see
   [ADR 0005](0005-broker-evolution.md) for the delivery path and its limits.
   Outside Compose the broker flags stay off by default, so Stage A in-app
   delivery remains the fallback.

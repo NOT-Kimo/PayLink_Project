@@ -1,13 +1,13 @@
 # ADR 0005: Evolve Notifications and Reconciliation Through an Outbox and RabbitMQ
 
-- **Status:** Accepted; Stage B implemented on `feat/payment-event-outbox` (V12), pending merge
+- **Status:** Accepted and implemented; Stage B V12 outbox, relay and both broker consumers merged in PR #73 (`b77ea93`)
 - **Date:** 2026-12-18 (implementation update)
 - **Decision source:** Event decision in
   [contracts.md](../phase-2/contracts.md) ("Event transport") and the Phase 2
-  [brief](../brief.md) architecture requirement. Stage A is implemented on
-  `main` at `fb246f2` (merged as `d529857`, PR #67); V12, the relay and both
-  broker consumers are implemented on `feat/payment-event-outbox` after red
-  test `b5491df`.
+  [brief](../brief.md) architecture requirement. Stage A was implemented at
+  `fb246f2` (merged as `d529857`, PR #67); Stage B V12, the relay and both
+  broker consumers are merged via PR #73 as `b77ea93` (red `b5491df`, green
+  `ee6b189`, docs `6054289`, sync merges `5269f18` and `56c629f`).
 
 ## Context
 
@@ -103,7 +103,7 @@ Implemented delivery path:
 
 ## Before and after traces
 
-- **Before (Stage A today):** the payment or settlement transaction commits,
+- **Before (Stage A baseline):** the payment or settlement transaction commits,
   then an in-process `AFTER_COMMIT` listener calls the notification notifier or
   reconciliation handler. The Phase 1 sequence diagrams
   ([pay-a-bill.puml](../design/application/sequence-diagrams/pay-a-bill.puml)
@@ -113,8 +113,7 @@ Implemented delivery path:
   moves that call after commit. The observer note
   ([observer.md](../patterns/observer.md)) records the implemented retry and
   intake behaviour.
-- **After (Stage B implemented on `feat/payment-event-outbox`):** the same
-  transaction also stores an outbox row; after commit, the relay sends it to
+- **After (Stage B merged in PR #73, `b77ea93`):** the same transaction also stores an outbox row; after commit, the relay sends it to
   RabbitMQ with confirms; independent consumers deduplicate and apply effects,
   then acknowledge. A broker stop leaves the payment completed and the row
   pending (`published_at` null, `attempt_count >= 1`); restarting the broker
@@ -130,18 +129,26 @@ Implemented delivery path:
 - **Negative:** duplicate delivery must be expected, so consumer deduplication
   is mandatory; the relay needs safe claiming and retry scheduling; an extra
   table and broker configuration add operational work.
-- **Proven locally on the branch (not yet merged):** `OutboxDeliveryTest`
-  covers the V12 columns/unique key, rollback-leaves-no-row, broker
-  stop/restart recovery, notification replay deduplication, and settlement
-  replay without duplicate report rows. `SettlementFileReadyBrokerListenerTest`
-  (7 cases) and `ReconciliationBrokerConfigurationTest` (2 cases) cover the
-  reconciliation consumer validation and topology. A disposable Compose stack
-  with the new flags enabled came up healthy with one consumer on each queue,
-  both `paylink.events` bindings, and one live payment whose outbox row was
-  published and whose SMS row reached `SENT`. Results, commands and the trace
-  are in [evidence.md](../phase-2/evidence.md#e5--transactional-outbox-relay-and-broker-cutover).
+- **Proven (merged in PR #73, `b77ea93`; hosted PR CI passed):**
+  `OutboxDeliveryTest` covers the V12 columns/unique key,
+  rollback-leaves-no-row, broker stop/restart recovery, notification replay
+  deduplication, and settlement replay without duplicate report rows.
+  `SettlementFileReadyBrokerListenerTest` (7 cases) and
+  `ReconciliationBrokerConfigurationTest` (2 cases) cover the reconciliation
+  consumer validation and topology. Full local `verify -B` passed 412/412
+  tests on the merged tree `5269f18` and 412/412 after the PR #72 docs sync
+  (7m01s and 7m49s; Spotless 326 files clean; JaCoCo domain LINE 1,939 / 2,094
+  = 92.60%). A disposable Compose stack with the new flags enabled came up
+  healthy with one consumer on each queue, both `paylink.events` bindings, and
+  one live payment whose outbox row was published and whose SMS row reached
+  `SENT`. Results, commands and the trace are in
+  [evidence.md](../phase-2/evidence.md#e5--transactional-outbox-relay-and-broker-cutover).
 - **Remaining limits:** push-token destinations are still fixture-only because
   the frozen `AccountContact` has no push token; non-Compose tests keep the
   broker flags off by default and exercise Stage A fallback; the relay relies on
   the PostgreSQL outbox for durability (the RabbitMQ container has no named
-  data volume); hosted deployment remains a separate release check.
+  data volume). Hosted deployment/rollback executed on `main` `61dc73b`
+  (run 50313104454, Z5 evidence) and the V12 `main` push run 50337132652
+  (`b77ea93`) passed build and deploy with probe payment
+  `PL-612F68B4CE314A1BA5BDD6DDCE9FC5F1` `Completed`; hosted broker
+  load/capacity remains unmeasured.
