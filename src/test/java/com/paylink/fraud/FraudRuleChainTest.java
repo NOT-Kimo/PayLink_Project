@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
+import com.paylink.fraud.domain.FraudAdmissionService;
 import com.paylink.fraud.domain.FraudRuleChain;
 import com.paylink.fraud.domain.FraudRuleChain.Bill;
 import com.paylink.fraud.domain.FraudRuleChain.Customer;
@@ -29,12 +30,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.FilterType;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 
 @SpringJUnitConfig(FraudRuleChainTest.Fixture.class)
 class FraudRuleChainTest {
   @TestConfiguration(proxyBeanMethods = false)
-  @ComponentScan(basePackageClasses = FraudRuleChain.class)
+  @ComponentScan(
+      basePackageClasses = FraudRuleChain.class,
+      excludeFilters =
+          @ComponentScan.Filter(
+              type = FilterType.ASSIGNABLE_TYPE,
+              classes = FraudAdmissionService.class))
   static class Fixture {
     @Bean
     Clock clock() {
