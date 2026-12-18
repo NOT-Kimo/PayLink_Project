@@ -3317,13 +3317,81 @@ precedent as the Z4 timeout section).
 | The identical probe code extracted from `ci.yml` (not a copy) run against that stack | Quote asserted `bill=350.00 fee=2.50 total=352.50`; payment `PL-FBFF560B267A4EB19CF40D5C8A662628` observed `SentToBiller -> Unknown -> Completed`; final wallet assertion `147.50`/`0.00` passed; probe printed its success line with no token/`Bearer` material in the captured output |
 | `docker compose --project-name paylink-probe-test ... down --volumes --remove-orphans` | Disposable smoke project removed |
 
-Still blocked for hosted evidence, unchanged: no `[self-hosted, paylink-local]`
-runner is registered yet, the host `$HOME/paylink-local-deployment/.env`
-(including a valid `PAYLINK_LOGIN_JWT_SIGNING_KEY`, which the probe's
-register/login steps require) still has to be prepared by the operator, and
-the hosted rollback rehearsal still needs the paired Karim session. **No real
-deployment has executed**; this section records the implemented probe and its
-local validation only.
+At the time of that branch validation, hosted evidence was still blocked by
+runner registration, host `.env` preparation and the rollback rehearsal. Those
+items were completed on 2026-12-18; the real deployment and rollback evidence
+follow.
+
+## Z5 - First real deployment and rollback drill (2026-12-18)
+
+On 2026-12-18 the local deployment path ran for real on a self-hosted runner,
+and the rollback procedure was exercised on the `paylink-local` Compose
+project. Every result below was observed; no tokens or host secrets are
+recorded.
+
+### Host and runner
+
+- Host: Ubuntu 26.04 under WSL2 on the Windows laptop running Docker Desktop
+  4.102.0 with WSL integration enabled for Ubuntu.
+- Runner: GitHub Actions runner `2.339.1` at `/home/loq/actions-runner`,
+  registered as `paylink-local-wsl` with labels `self-hosted` and
+  `paylink-local`; systemd service
+  `actions.runner.NOT-Kimo-PayLink_Project.paylink-local-wsl.service` installed,
+  enabled and active under user `loq`.
+- Persistent host env: `/home/loq/paylink-local-deployment/.env` (outside the
+  runner workspace, mode `600`) with freshly generated local-only PostgreSQL
+  and RabbitMQ passwords and a valid 32-byte Base64
+  `PAYLINK_LOGIN_JWT_SIGNING_KEY`; values were not printed or committed.
+- The runner picked up the pending main deploy job. One older queued main run
+  at `4c8b73c` (run `50186466788`) was cancelled before it could deploy a
+  stale build; the current main job then ran.
+
+### Deployment (run 50313104454)
+
+| Item | Result |
+|---|---|
+| Run | [50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454), push to `main`, SHA `61dc73bb010204f6260dbb43cbb2bfed3dd577aa` |
+| Jobs | `build` success; `Deploy to local host` success (14:44:23Z-14:50:44Z) on `paylink-local-wsl` |
+| Deploy steps | Checkout, download deploy images, record previous release and load candidate images, deploy with no build, health/OpenAPI probe, ElectroCo v2 payment probe and record deployed manifest all succeeded |
+| Stack | Six healthy containers: app, PostgreSQL, RabbitMQ, ElectroCo, AquaCo, TopUpNet |
+| Health/OpenAPI | `/actuator/health` `UP`; `/v3/api-docs` OpenAPI `3.1.0` |
+| Probe | Quote `350.00` bill + `2.50` fee = `352.50`; payment `PL-1A2E07D5E9144409AB0B195885767308` reached `Completed`; wallet `147.50` available / `0.00` held |
+| Manifest | `/home/loq/paylink-local-deployment/manifest.txt` (`sha: 61dc73bb...`, `run-id: 50313104454`) |
+| Image IDs | `paylink-app` `a33b6e92f46c`, `paylink-electroco` `7e0dbf10b8b6`, `paylink-aquaco` `46578075020f`, `paylink-topupnet` `87a632cc18ef`, all tagged `61dc73b...`; previous manifest `(none recorded)` because this was the first deployment |
+
+### Rollback drill (same `paylink-local` project and volume)
+
+- Previous main release prepared for rollback:
+  `9c3abd63837490e059f0311a31946f30bdf53511` (artifact ID `17233605377`,
+  `deploy-images-9c3abd...tar`), downloaded to
+  `/home/loq/paylink-local-deployment/rollback/` and loaded with `docker load`.
+  Its schema level is identical (V11; no migrations changed between
+  `9c3abd6` and `61dc73b`).
+- Before rollback: wallet `147.50`/`0.00`, payment
+  `PL-1A2E07D5E9144409AB0B195885767308` `Completed`
+  (`350.00`/`2.50`/`352.50`), data counts
+  (accounts/wallets/ledger_transactions/ledger_entries/wallet_holds/payments/
+  payment_status_history/biller_attempts/audit_events):
+  `1/1/3/7/1/1/5/3/3`.
+- Rollback (15:00:45Z-15:01:47Z) switched `.release.env` to `9c3abd...` and
+  ran Compose `up -d --no-build --wait` on the same project: only app and the
+  three mocks were recreated; PostgreSQL and RabbitMQ stayed running and
+  volumes were never removed. All six services were healthy on `9c3abd...`
+  images; health `UP`, OpenAPI `3.1.0`, wallet `147.50`/`0.00`, payment still
+  `Completed`, data counts still `1/1/3/7/1/1/5/3/3`.
+- Roll forward (15:02:16Z-15:02:48Z) restored `.release.env` to `61dc73b...`
+  and ran the same Compose command: all six services healthy on `61dc73b...`
+  images; health `UP`, OpenAPI `3.1.0`, wallet and payment unchanged, data
+  counts still `1/1/3/7/1/1/5/3/3`. The manifest remains the `61dc73b`
+  deployment above.
+- Post-drill verification (2026-12-18): the live `paylink-local` stack was
+  checked again and still has all six containers healthy on the `61dc73b`
+  images, health `UP`, OpenAPI `3.1.0`, payment
+  `PL-1A2E07D5E9144409AB0B195885767308` `Completed` (`350.00`/`2.50`/`352.50`),
+  data counts `1/1/3/7/1/1/5/3/3`, and Flyway schema history at V11.
+- Completed by Mariam Azzam; the rollback artifact remains on the host at
+  `/home/loq/paylink-local-deployment/rollback/`.
+
 ## Z6 - Workload measurement at the plan rate (100/s x 60s, local disposable stack)
 
 On 2026-12-18, on `feat/demo-workload` from `b52732d` (PR #63), the Z6
@@ -3590,9 +3658,12 @@ mock billers and PostgreSQL; it is not a load or latency benchmark.
   `mock-billers/README.md`, `BillerContractTest.java`,
   `ElectroCoV2ContractTest.java`; no Payment, Catalog, Fees or Wallet file).
 - **Outage/rollback:** local rollback rehearsal (K6) and the outage run above
-  are recorded; **hosted deployment has not executed** because no
-  self-hosted `paylink-local` runner exists. The deploy job and local runbook
-  are present, and the final report states this gap.
+  are recorded. At the time of this A6 pack, hosted deployment had not
+  executed because no self-hosted `paylink-local` runner existed; that gap was
+  closed on 2026-12-18 by the real deployment run 50313104454 and rollback
+  drill on `paylink-local` recorded in the Z5 section above (completed by
+  Mariam Azzam). The final report PDF still predates that run and needs
+  refresh by its owner.
 - **Documentation/evidence drift found during A6:** `README.md` still has
   duplicated merge paragraphs, `scripts/demo.sh` at `bff7178` still fails
   `bash -n` (exit 2; `BLOCKED` heredoc at line 125 and later nested heredoc),
@@ -3734,3 +3805,168 @@ On 2026-12-18, branch `feat/k2-audit-indexes` from `origin/main` (`e7302b7`) add
 
 This slice adds the agent-assisted payment endpoint only: no V12 outbox/relay
 (E5) or notification broker activation is included.
+
+## E5 — Transactional outbox, relay and broker cutover
+
+**Snapshot:** 2026-12-18. Branch `feat/payment-event-outbox` (worktree
+`PayLink-e5-outbox`), red commit `b5491df` (based on `origin/main` `e7302b7`),
+green commit `ee6b189`, synced with `origin/main` `61dc73b` (PR #70 demo
+heredoc repair, PR #71 agent-assisted payment) as merge commit `5269f18`.
+Not yet merged; this section records the slice before PR approval. This slice
+changes no dependency versions and no consumer repositories: both consumers
+read through existing module ports.
+
+### TDD and implementation
+
+- **Red `b5491df`** (`test: add E5 outbox delivery acceptance test (OpenCode)`):
+  added `src/test/java/com/paylink/outbox/OutboxDeliveryTest.java` with five
+  PostgreSQL 16 + RabbitMQ 4 Testcontainers cases.
+  `.\mvnw.cmd "-Dtest=OutboxDeliveryTest" test -B` ran **5 tests: 5 failures,
+  0 errors, 0 skipped** — every case failed because `outbox_events` did not
+  exist yet (V12 missing).
+- **Green `ee6b189`** (`feat: add V12 transactional outbox, relay and Stage B broker consumers (OpenCode)`):
+  - `src/main/resources/db/migration/V12__outbox_events.sql` — `outbox_events`
+    with UUID primary key `id`, unique non-blank `event_key`, `type`,
+    `schema_version` (positive), `routing_key`, `occurred_at`,
+    `correlation_id`, JSONB `payload`, `attempt_count` (non-negative, default
+    0), `next_attempt_at`, `published_at`, `created_at`, plus partial pending
+    index `outbox_events_pending_idx (next_attempt_at, occurred_at, id)`.
+  - `com.paylink.events.api.OutboxEvent` / `OutboxPort` — immutable event record
+    and public `append(OutboxEvent)` port.
+  - `com.paylink.events.infrastructure.JdbcOutboxAdapter` — validates JSON
+    object payloads and inserts in the caller's transaction; claims ready rows
+    with `FOR UPDATE SKIP LOCKED`, increments `attempt_count`, sets a lease,
+    marks published only when `published_at IS NULL`, or schedules retry.
+  - `OutboxRelay`, `OutboxRelayJob`, `RabbitOutboxPublisher`,
+    `OutboxConfiguration`, `OutboxProperties` — scheduled relay gated by
+    `paylink.events.relay.enabled`; publishes the stable envelope to
+    `paylink.events` through `RabbitTemplate.invoke` and waits for correlated
+    publisher confirms before marking published; failures schedule
+    `next_attempt_at = now + retry-delay`. `EventBrokerConfiguration` owns the
+    shared durable `paylink.events` topic exchange so either consumer can be
+    enabled independently.
+  - `PaymentResolutionService` / `PaymentConfiguration` — appends
+    `PaymentOutcome` (type `PaymentOutcome`, routing key
+    `payment.outcome.v1`, logical key
+    `payment.outcome.v1:<paymentReference>`) in the resolution transaction
+    before commit; preserves the Stage A in-app event for fallback.
+  - `SettlementReconciliationService` / `ReconciliationConfiguration` /
+    `SettlementStore` / `JdbcSettlementStore` — appends `SettlementFileReady`
+    (type `SettlementFileReady`, routing key `settlement.file-ready.v1`,
+    logical key `settlement.file-ready.v1:<fileId>`) in the import transaction;
+    adds `findFileById` for consumer validation; preserves the Stage A event.
+  - `NotificationPersistenceConfiguration` / `NotificationBrokerConfiguration` —
+    Stage A listeners are conditional and disabled when
+    `paylink.notifications.broker-enabled=true`, leaving the RabbitMQ consumer
+    as the only notification intake path; shared exchange declaration moved to
+    the events module.
+  - `ReconciliationBrokerConfiguration` / `SettlementFileReadyBrokerListener` —
+    declares `paylink.reconciliation`, `paylink.reconciliation.dlq`, and the
+    `settlement.file-ready.v1` binding; validates envelope type/version,
+    required `eventId`/`occurredAt`/`correlationId`, payload fields, known
+    biller, and a matching stored `PROCESSED` file; malformed or mismatched
+    messages reject to the DLQ and replays add no report rows.
+  - `SettlementFileReadyBrokerListenerTest` (7 cases) and
+    `ReconciliationBrokerConfigurationTest` (2 cases) — added in the green
+    commit to cover listener validation/topology (9 tests).
+  - `application.yml`, `docker-compose.yml`, `.env.example` — relay and
+    consumer properties; Compose sets `PAYLINK_NOTIFICATIONS_BROKER_ENABLED`,
+    `PAYLINK_RECONCILIATION_BROKER_ENABLED` and `PAYLINK_EVENTS_RELAY_ENABLED`
+    to `true` by default, while tests keep them off.
+  - Five pinned migration tests (`FeeAdminApiTest`, `LimitPolicyMigrationTest`,
+    `NotificationStoreIntegrationTest`, `PaymentMigrationTest`,
+    `LedgerPaymentForeignKeyMigrationTest`) now expect V12 as the latest
+    migration. `docs/adr/0005-broker-evolution.md`,
+    `docs/design/database/er-diagram-notes.md`,
+    `docs/design/quality-analysis.md`, `docs/release/demo.md` and this
+    evidence/index/prompt-log set record the implementation.
+
+### Observed Stage B traces (`OutboxDeliveryTest`)
+
+- `v12OutboxTableHasRequiredColumnsAndUniqueLogicalEventKey`: the V12 table has
+  all eleven tested columns and exactly one UNIQUE constraint on `event_key`.
+- `rolledBackResolutionLeavesNoOutboxRowOrNotification`: resolving inside a
+  rolled-back `TransactionTemplate` leaves the payment `SentToBiller`, hold
+  `HELD`, one journal, `0` outbox rows and `0` notification rows.
+- `brokerOutageKeepsPaymentCompletedWithPendingOutboxRowAndDeliversAfterRestart`:
+  after `rabbitmqctl stop_app`, resolving a funded payment applies
+  `Completed`/`CAPTURED` with two journals and no notification; the outbox row
+  has `published_at` null and `attempt_count >= 1`. After `start_app`, the relay
+  publishes it (`published_at` not null) and exactly one notification row
+  appears.
+- `replayedPaymentOutcomeDoesNotDuplicateNotificationOrPosting`: after the
+  relayed outcome creates one notification, publishing the same envelope twice
+  directly to `paylink.events` / `payment.outcome.v1` keeps one notification
+  and two journals.
+- `settlementFileReadyIsStoredInOutboxAndReplayDoesNotDuplicateReportRows`:
+  importing a valid CSV stores one `PROCESSED` file and its outbox row; after
+  relay delivery, replaying the envelope twice on
+  `settlement.file-ready.v1` keeps one file, one record and one discrepancy.
+
+### Live Compose smoke (local, disposable)
+
+Built the green working tree into a disposable Compose project
+`paylink-e5-smoke` with overridden host ports (`SERVER_PORT=18080`, mock ports
+`18081`–`18083`, RabbitMQ `15673`/management `25672`) and the default Compose
+Stage B flags (`PAYLINK_NOTIFICATIONS_BROKER_ENABLED`,
+`PAYLINK_RECONCILIATION_BROKER_ENABLED`, `PAYLINK_EVENTS_RELAY_ENABLED=true`).
+`docker compose -p paylink-e5-smoke up -d --build --wait --wait-timeout 300`
+reported all six containers healthy (`app`, `db`, `rabbitmq`, `electroco`,
+`aquaco`, `topupnet`).
+
+- RabbitMQ topology observed with `rabbitmqctl list_queues` and `list_bindings`:
+  `paylink.notifications` (1 consumer), `paylink.reconciliation` (1 consumer),
+  both DLQs present, and `paylink.events` bound to
+  `payment.outcome.v1 -> paylink.notifications` and
+  `settlement.file-ready.v1 -> paylink.reconciliation`.
+- A synthetic customer registered, logged in, topped up `500.00`,
+  inquired ElectroCo (`350.00` + `2.50` = `352.50`) and paid a fast meter; the
+  payment reached `Completed` with wallet `147.50` available / `0.00` held.
+  Payment reference `PL-FED42CFC639E47C3A232E6DB8C906E90`.
+- PostgreSQL after the flow: one `outbox_events` row
+  (`PaymentOutcome`, routing key `payment.outcome.v1`, event key
+  `payment.outcome.v1:PL-FED42CFC639E47C3A232E6DB8C906E90`, `attempt_count = 1`,
+  `published_at` set) and one notification row
+  (`payment.outcome.v1:<generated event UUID>`, SMS, same payment reference,
+  status `SENT`).
+- Cleanup: `docker compose -p paylink-e5-smoke down -v --remove-orphans`
+  removed all containers, the disposable volume and network. No real or
+  personal data was used.
+
+### Stage A v1 baseline and handoff
+
+- **Stage A v1 SHA:** `fb246f2` (`feat: publish payment outcomes to notifications
+  and enable TopUpNet callbacks (OpenCode)`, merged as `d529857` in PR #67).
+  Its in-process after-commit `PaymentOutcomeEvent` publisher feeds
+  `PaymentOutcomeEventAdapter` -> `PaymentOutcomeNotifier`; HC3
+  (`Hc3RefusalSmsAcceptanceTest`) and HC5 (`Hc5SmsOutageAcceptanceTest`) pass
+  in the 412-test merged run below.
+- **Stage B wire examples:** the contract sample envelopes remain in
+  [contracts.md](contracts.md#events-and-fixtures); exchange `paylink.events`,
+  routing keys `payment.outcome.v1` and `settlement.file-ready.v1`; logical
+  outbox keys `payment.outcome.v1:<paymentReference>` and
+  `settlement.file-ready.v1:<fileId>`; event ID equals the outbox UUID and is
+  preserved across retries. Handoff for Azzam/Alaa: V12 red `b5491df`, green
+  `ee6b189`, sync merge `5269f18`; restart/replay proofs are the tests linked
+  above.
+- **Cutover:** when the notification broker flag is true the non-broker
+  `PaymentOutcomeEventAdapter`/`PaymentOutcomeListener` beans are not created;
+  Compose enables both consumers and the relay by default. Non-Compose tests
+  keep the broker flags off and continue to exercise the Stage A fallback.
+
+### Validation actually run
+
+| Validation | Result |
+|---|---|
+| `.\mvnw.cmd "-Dtest=OutboxDeliveryTest" test -B` (green tree) | **5 passed**, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS (Surefire printed a post-exit self-kill warning for lingering test/broker threads after all 5 tests passed) |
+| `.\mvnw.cmd "-Dtest=SettlementFileReadyBrokerListenerTest,ReconciliationBrokerConfigurationTest" test -B` | **9 passed** (7 listener + 2 topology), 0 failures, 0 errors, 0 skipped; BUILD SUCCESS |
+| Focused merged set on `5269f18`: `OutboxDeliveryTest,AgentPaymentApiTest,SettlementFileReadyBrokerListenerTest,ReconciliationBrokerConfigurationTest` | **19 passed** (5 + 5 + 2 + 7), 0 failures, 0 errors, 0 skipped; BUILD SUCCESS in 1m46s |
+| Full `.\mvnw.cmd verify -B` on merged tree `5269f18` (Java 25.0.2, Docker/Testcontainers) | **412 tests, 0 failures, 0 errors, 0 skipped** across 78 Surefire XML reports; Spotless 326 files clean; JaCoCo domain LINE **1,939 / 2,094 = 92.60%**; coverage gate met; `target/app.jar` built (71,337,559 bytes); BUILD SUCCESS in 7m01s (earlier green-tree run `ee6b189` before sync: 407 tests across 77 XML reports, 325 files clean, BUILD SUCCESS in 6m22s) |
+| `docker compose config --quiet` | Passed |
+| Disposable Compose smoke `docker compose -p paylink-e5-smoke up -d --build --wait --wait-timeout 300` + HTTP payment + DB/RabbitMQ checks | All six containers healthy; both queues have 1 consumer and both `paylink.events` bindings present; payment `PL-FED42CFC639E47C3A232E6DB8C906E90` `Completed` (wallet `147.50`/`0.00`); `outbox_events` row published (`attempt_count = 1`); SMS notification row `SENT`; stack removed with `down -v --remove-orphans` |
+
+### Remaining
+
+Push `feat/payment-event-outbox` and open the PR against `main`; hosted
+deployment remains a separate release action; push destinations stay
+fixture-only until `AccountContact` carries a device token.

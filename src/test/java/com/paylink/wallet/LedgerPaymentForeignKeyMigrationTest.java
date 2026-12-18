@@ -55,7 +55,7 @@ class LedgerPaymentForeignKeyMigrationTest {
             jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank",
                 String.class))
-        .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "13");
+        .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
   }
 
   @Test
@@ -98,7 +98,7 @@ class LedgerPaymentForeignKeyMigrationTest {
         assertThat(upgraded.migrate().migrations)
             .extracting(migration -> migration.version)
             .containsExactly(
-                IntStream.concat(IntStream.rangeClosed(version + 1, 11), IntStream.of(13))
+                IntStream.rangeClosed(version + 1, 13)
                     .mapToObj(Integer::toString)
                     .toArray(String[]::new));
         upgraded.validate();

@@ -48,6 +48,17 @@ final class JdbcSettlementStore implements SettlementStore, SettlementReportRead
   }
 
   @Override
+  public Optional<StoredFile> findFileById(UUID fileId) {
+    return jdbc
+        .query(
+            "SELECT " + FILE_COLUMNS + " FROM settlement_files WHERE id = ?",
+            (rs, row) -> storedFile(rs),
+            fileId)
+        .stream()
+        .findFirst();
+  }
+
+  @Override
   public boolean hasProcessedFileForDifferentHash(
       UUID billerId, LocalDate settlementDate, String contentHash) {
     Integer count =

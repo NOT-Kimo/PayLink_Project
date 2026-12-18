@@ -70,6 +70,9 @@ services:
       PAYLINK_RABBITMQ_USERNAME: ${RABBITMQ_USER:-paylink}
       PAYLINK_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-paylink}
       PAYLINK_RABBITMQ_VIRTUAL_HOST: ${PAYLINK_RABBITMQ_VIRTUAL_HOST:-/}
+      PAYLINK_NOTIFICATIONS_BROKER_ENABLED: ${PAYLINK_NOTIFICATIONS_BROKER_ENABLED:-true}
+      PAYLINK_RECONCILIATION_BROKER_ENABLED: ${PAYLINK_RECONCILIATION_BROKER_ENABLED:-true}
+      PAYLINK_EVENTS_RELAY_ENABLED: ${PAYLINK_EVENTS_RELAY_ENABLED:-true}
 
   electroco:
     build: ./mock-billers/electroco
@@ -116,7 +119,8 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-paylink}
     # No named data volume here: mounting a host/Windows Docker named volume at
     # /var/lib/rabbitmq causes an .erlang.cookie eacces failure on Docker Desktop.
-    # Stage B has no long-lived broker state yet; PostgreSQL keeps its own volume.
+    # Stage B event durability lives in the PostgreSQL V12 outbox, so the relay
+    # republishes pending rows after a broker restart.
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s

@@ -92,7 +92,7 @@ class AuditIndexMigrationTest {
             .load();
     assertThat(upgraded.migrate().migrations)
         .extracting(migration -> migration.version)
-        .contains("13");
+        .containsExactly("12", "13");
     upgraded.validate();
     assertThat(upgraded.migrate().migrationsExecuted).isZero();
     assertThat(

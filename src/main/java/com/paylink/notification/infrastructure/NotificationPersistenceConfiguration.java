@@ -9,11 +9,12 @@ import com.paylink.notification.domain.PaymentOutcomeTemplates;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-/** Persistence, scheduling, and Stage A intake for payment-outcome notifications (V10). */
+/** Persistence, scheduling, and conditional Stage A intake for payment-outcome notifications. */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 class NotificationPersistenceConfiguration {
@@ -44,11 +45,19 @@ class NotificationPersistenceConfiguration {
   }
 
   @Bean
+  @ConditionalOnProperty(
+      name = "paylink.notifications.broker-enabled",
+      havingValue = "false",
+      matchIfMissing = true)
   PaymentOutcomeListener paymentOutcomeListener(PaymentOutcomeNotifier notifier) {
     return new PaymentOutcomeListener(notifier);
   }
 
   @Bean
+  @ConditionalOnProperty(
+      name = "paylink.notifications.broker-enabled",
+      havingValue = "false",
+      matchIfMissing = true)
   PaymentOutcomeEventAdapter paymentOutcomeEventAdapter(PaymentOutcomeNotifier notifier) {
     return new PaymentOutcomeEventAdapter(notifier);
   }

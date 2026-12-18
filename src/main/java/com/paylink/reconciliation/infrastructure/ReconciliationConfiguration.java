@@ -1,6 +1,7 @@
 package com.paylink.reconciliation.infrastructure;
 
 import com.paylink.biller.api.CatalogPort;
+import com.paylink.events.api.OutboxPort;
 import com.paylink.payment.api.PaymentLookupPort;
 import com.paylink.payment.api.PaymentResultPort;
 import com.paylink.reconciliation.domain.SettlementFileReadyPublisher;
@@ -44,9 +45,18 @@ class ReconciliationConfiguration {
       PaymentResultPort results,
       SettlementStore store,
       SettlementFileReadyPublisher events,
+      OutboxPort outbox,
+      ObjectMapper json,
       ObjectProvider<Clock> clock) {
     return new SettlementReconciliationService(
-        catalog, payments, results, store, events, clock.getIfAvailable(Clock::systemUTC));
+        catalog,
+        payments,
+        results,
+        store,
+        events,
+        outbox,
+        json,
+        clock.getIfAvailable(Clock::systemUTC));
   }
 
   @Bean

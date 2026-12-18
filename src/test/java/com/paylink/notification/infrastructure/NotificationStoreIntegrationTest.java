@@ -258,7 +258,7 @@ class NotificationStoreIntegrationTest {
             .load();
     assertThat(upgraded.migrate().migrations)
         .extracting(migration -> migration.version)
-        .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "13");
+        .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
     upgraded.validate();
     assertEquals(0, upgraded.migrate().migrationsExecuted);
   }

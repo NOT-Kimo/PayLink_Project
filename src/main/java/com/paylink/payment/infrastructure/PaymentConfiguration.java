@@ -1,6 +1,7 @@
 package com.paylink.payment.infrastructure;
 
 import com.paylink.biller.api.CatalogPort;
+import com.paylink.events.api.OutboxPort;
 import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fraud.domain.FraudAdmissionService;
 import com.paylink.integration.api.BillerPort;
@@ -147,6 +148,8 @@ class PaymentConfiguration {
       WalletPort wallets,
       CatalogPort catalog,
       ApplicationEventPublisher events,
+      OutboxPort outbox,
+      ObjectMapper json,
       PlatformTransactionManager transactionManager,
       ObjectProvider<Clock> clock) {
     return new PaymentResolutionService(
@@ -154,6 +157,8 @@ class PaymentConfiguration {
         wallets,
         catalog,
         events,
+        outbox,
+        json,
         transactionManager,
         clock.getIfAvailable(Clock::systemUTC));
   }
