@@ -202,6 +202,9 @@ Business routes start at `/api/v1`. Payment and top-up POSTs require
 `Idempotency-Key`. The error body has `code` and `message`; recorded payment
 rejections also include `paymentReference`. An admitted payment that is still
 processing can return `202`; its status endpoint reports the current state.
+Support reads one payment with history, wallet journals and notification
+delivery state through `GET /api/v1/support/payments/{reference}` (SUPPORT
+role only; 401/403/404 as below).
 
 | HTTP | Error code | Meaning |
 |---|---|---|

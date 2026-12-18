@@ -1,6 +1,7 @@
 package com.paylink;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
@@ -48,6 +49,27 @@ class DemoUiTest {
     assertPage("/billers.html", "id=\"billers-list\"");
     assertPage("/pay-bill.html", "id=\"payments-panel\"");
 
+    HttpResponse<String> payBill = get("/pay-bill.html");
+    assertEquals(200, payBill.statusCode(), payBill.body());
+    for (String marker :
+        new String[] {
+          "id=\"pay-bill-form\"",
+          "id=\"biller-select\"",
+          "id=\"service-select\"",
+          "id=\"service-fields\"",
+          "id=\"quote-panel\"",
+          "id=\"pay-submit\"",
+          "id=\"payment-panel\"",
+          "id=\"payment-status-badge\""
+        }) {
+      assertTrue(payBill.body().contains(marker), "Pay-bill page is missing " + marker);
+    }
+    assertFalse(
+        payBill.body().toLowerCase().contains("coming soon"),
+        "Pay-bill page still contains the placeholder text");
+    assertFalse(
+        payBill.body().contains("onclick="), "Pay-bill page must not use inline event handlers");
+
     HttpResponse<String> css = get("/css/app.css");
     assertEquals(200, css.statusCode(), css.body());
     assertTrue(css.body().contains(":root"), "Shared stylesheet is missing");
@@ -67,10 +89,22 @@ class DemoUiTest {
           "/api/v1/me/verification",
           "/api/v1/wallet/topups/card",
           "/api/v1/wallet",
-          "/api/v1/billers"
+          "/api/v1/billers",
+          "/api/v1/billers/",
+          "/api/v1/bill-inquiries",
+          "/api/v1/payments",
+          "/api/v1/payments/",
+          "Idempotency-Key"
         }) {
       assertTrue(script.body().contains(path), "App script is not wired to " + path);
     }
+    assertTrue(
+        script.body().contains("sessionStorage"),
+        "App script must keep session data in sessionStorage");
+    assertFalse(
+        script.body().contains("localStorage"),
+        "App script must not persist sessions in localStorage");
+    assertFalse(script.body().contains("innerHTML"), "App script must render text safely");
   }
 
   private void assertPage(String path, String... markers) throws Exception {
