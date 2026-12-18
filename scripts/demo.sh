@@ -13,12 +13,12 @@
 # Each run creates one fresh synthetic customer (unique email/phone), tops up
 # 500.00 EGP with the demo card token, and never prints tokens or passwords.
 #
-# Current limitation (honest): the inquiry/payment/status endpoints are not
-# on main yet (they exist only on ElSayed's feat/payment-lifecycle branch,
-# inquiry via a fixture biller, with no GET /payments/{reference} and no
-# outcome publisher). The payment half below is therefore guarded by
-# PAYLINK_DEMO_PAYMENT_ENABLED=true and exits 3 (blocked) until that branch
-# merges; the register/login/top-up/wallet half is fully exercised today.
+# The payments flow merged to main (inquiry, admission/dispatch, resolution,
+# status read). Inquiry still uses the fixture biller adapter (350.00 EGP by
+# default configuration), while submit/status go to the live mock adapters.
+# No production PaymentOutcome publisher exists yet, so this script asserts
+# payment status and wallet balances only — not SMS/push receipts.
+# Set PAYLINK_DEMO_PAYMENT_ENABLED=false to run only the first half (exit 3).
 
 set -euo pipefail
 
@@ -29,7 +29,7 @@ if [ "$MODE" != "success" ] && [ "$MODE" != "refund" ]; then
 fi
 
 BASE_URL="${PAYLINK_DEMO_BASE_URL:-http://localhost:${SERVER_PORT:-8080}}"
-PAYMENT_ENABLED="${PAYLINK_DEMO_PAYMENT_ENABLED:-false}"
+PAYMENT_ENABLED="${PAYLINK_DEMO_PAYMENT_ENABLED:-true}"
 
 suffix="$(date +%s)"
 email="demo${suffix}@example.test"
@@ -115,27 +115,22 @@ if [ "$available" != "500.00" ] || [ "$held" != "0.00" ]; then
   exit 1
 fi
 
-# --- payment half (guarded until the payments flow merges) -----------------
+# --- payment half (on by default; opt out with PAYLINK_DEMO_PAYMENT_ENABLED=false)
 
 if [ "$PAYMENT_ENABLED" != "true" ]; then
-  cat <<'BLOCKED'
-BLOCKED (expected for now): inquiry/payment steps are not on main yet.
-  Missing on main: POST /api/v1/bill-inquiries, POST /api/v1/payments,
-  GET /api/v1/payments/{reference}, and a PaymentOutcome publisher.
-  They exist only on feat/payment-lifecycle (fixture inquiry, admission
-  only, no status endpoint/publisher yet). Re-run with
-  PAYLINK_DEMO_PAYMENT_ENABLED=true after that branch merges and is verified.
+  cat <<'SKIPPED'
+SKIPPED: payment steps disabled by PAYLINK_DEMO_PAYMENT_ENABLED=false.
 Demo partially exercised: register/login/top-up/wallet above passed.
-BLOCKED
+SKIPPED
   exit 3
 fi
 
 if [ "$MODE" = "success" ]; then
   inquiry_body='{"billerCode":"ELECTROCO","serviceCode":"ELECTRICITY","inputs":{"meter_number":"1000000001"}}'
-  terminal_status="COMPLETED"
+  terminal_status="Completed"
 else
   inquiry_body='{"billerCode":"AQUACO","serviceCode":"WATER","inputs":{"customer_number":"2000000009"}}'
-  terminal_status="REFUNDED"
+  terminal_status="Refunded"
 fi
 
 code="$(http POST /api/v1/bill-inquiries \
@@ -164,8 +159,11 @@ esac
 reference="$(json_field reference)"
 echo "Payment admitted, reference=${reference}"
 
+# Poll generously: a payment can go SentToBiller -> Unknown at the 10s
+# dispatch deadline and only resolve on the first scheduled retry (+1m),
+# observed live against the merged dispatch/resolution flow.
 attempt=0
-while [ "$attempt" -lt 15 ]; do
+while [ "$attempt" -lt 60 ]; do
   code="$(http GET "/api/v1/payments/${reference}" -H "${auth_header}")"
   expect_status "$code" "200" "payment status poll"
   status="$(json_field status)"
@@ -174,9 +172,18 @@ while [ "$attempt" -lt 15 ]; do
     break
   fi
   case "$status" in
-    COMPLETED | FAILED | REFUNDED | REJECTED)
+    Completed | Refunded | Rejected)
       echo "FAIL: payment ended at ${status}, expected ${terminal_status}" >&2
       exit 1
+      ;;
+    Failed)
+      # Lifecycle: Failed -> Refunded after the wallet release. In refund
+      # mode FAILED is intermediate — keep polling for REFUNDED.
+      if [ "$MODE" = "success" ]; then
+        echo "FAIL: payment ended at FAILED, expected ${terminal_status}" >&2
+        exit 1
+      fi
+      echo "Payment failed; waiting for refund release..."
       ;;
   esac
   attempt=$((attempt + 1))
