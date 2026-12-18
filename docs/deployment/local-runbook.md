@@ -16,8 +16,12 @@ the operator procedure behind it and the manual rehearsal checklist.
 > and the rollback drill passed on the same `paylink-local` project and
 > volume. Later main pushes auto-deployed `39ead82` (run 50328439706) and
 > `b77ea93` (run
-> [50337132652](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50337132652)),
-> followed by `d8ede56` (PR #77 V13 audit indexes and RabbitMQ tmpfs fix). See
+> [50337132652](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50337132652)).
+> The `d8ede56` deploy (run 50352763523) failed on a legacy RabbitMQ
+> anonymous volume over tmpfs; the `--renew-anon-volumes` fix was then
+> verified by the green `def405d` (PR #78 merge) main push run
+> [50361309436](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50361309436),
+> whose `build` and `Deploy to local host` jobs both succeeded. See
 > `docs/phase-2/evidence.md` (Z5) for the recorded evidence, completed by
 > Mariam Azzam; keep the runner host online for future `main` pushes.
 
@@ -180,13 +184,22 @@ Append to `docs/phase-2/evidence.md` (Z5 section) and keep the job URL:
    `paylink-local` volumes during deploy/rollback.
 5. **Recent main deployments:** after the first deployment, `39ead82` (run
    50328439706) and `b77ea93` (run 50337132652) deployed automatically on
-   `paylink-local-wsl`. The current manifest is `b77ea93` with V12/Stage B
-   broker flags enabled by Compose. The `d8ede56` deploy run 50352763523
-   failed at "Deploy candidate images" because Compose preserved the old
-   RabbitMQ anonymous volume over the new tmpfs mount, so RabbitMQ could not
-   read `.erlang.cookie` (`eacces`). The deploy/runbook commands now pass
-   `--renew-anon-volumes` to drop that legacy ephemeral volume (the PostgreSQL
-   named volume `pgdata` is untouched); the next green `main` deploy will
-   verify the fix. If a manual stack is already in that failed state, run the
-   same `up -d --no-build --wait --wait-timeout 300 --renew-anon-volumes`
-   command.
+   `paylink-local-wsl`. The manifest before the deploy-fix verification was
+   `b77ea93` with V12/Stage B broker flags enabled by Compose. The `d8ede56`
+   deploy run 50352763523 failed at "Deploy candidate images" because Compose
+   preserved the old RabbitMQ anonymous volume over the new tmpfs mount, so
+   RabbitMQ could not read `.erlang.cookie` (`eacces`). The deploy/runbook
+   commands now pass `--renew-anon-volumes` to drop that legacy ephemeral
+   volume (the PostgreSQL named volume `pgdata` is untouched); main push run
+   50361309436 on `def405d` (PR #78 merge) then passed `build` and
+   `Deploy to local host` on `paylink-local-wsl`, confirming the fix. If a
+   manual stack is already in that failed state, run the same
+   `up -d --no-build --wait --wait-timeout 300 --renew-anon-volumes` command.
+6. **A4 settlement input:** base Compose mounts the named volume
+   `settlement-files` at `/app/settlement-files` and sets
+   `PAYLINK_SETTLEMENT_DIR=/app/settlement-files`; the scan cron is
+   `PAYLINK_RECONCILIATION_CRON` (default nightly `0 0 1 * * *`, Africa/Cairo).
+   Copy a settlement CSV into the running app container with
+   `docker compose --project-name paylink-local ... cp <file> app:/app/settlement-files/`;
+   the named volume keeps the input across app-only redeploys and rollback.
+   See `docs/release/demo.md` for the optional A4 demo.

@@ -1,13 +1,18 @@
 # PayLink final demo guide (8 minutes)
 
-**Prepared:** 2026-12-18. **Evidence snapshot:** current `main` baseline
-`d8ede56` (PR #77: V13 audit indexes and RabbitMQ tmpfs fix, after PR #73 V12
-outbox/relay/consumers and PR #75/#76 evidence/docs refreshes) plus the final
-push-token slice (V14 `accounts.push_token` and `PUT /api/v1/me/push-token`).
-Earlier main pushes `39ead82` and `b77ea93` auto-deployed on
-`paylink-local-wsl` (run [50337132652](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50337132652)
-for `b77ea93`). This guide is the recording script for the 8-minute demo; the
-video recording is excluded from the current release checklist.
+**Prepared:** 2026-12-18. **Evidence snapshot:** `origin/main` `def405d`
+(PR #78 merge: V14 `accounts.push_token` and `PUT /api/v1/me/push-token` plus
+the `--renew-anon-volumes` deploy fix, after PR #77 V13 audit indexes/RabbitMQ
+tmpfs, PR #73 V12 outbox/relay/consumers and PR #75/#76 evidence/docs
+refreshes). The local `feat/a4-stage-b-finish` branch adds the optional A4
+settlement steps below. Earlier main pushes `39ead82` and `b77ea93`
+auto-deployed on `paylink-local-wsl` (run
+[50337132652](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50337132652)
+for `b77ea93`), and `def405d` run
+[50361309436](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50361309436)
+passed `build` and `Deploy to local host`. This guide is the recording script
+for the 8-minute demo; the video recording is excluded from the current release
+checklist.
 
 > **Important:** `scripts/demo.sh` is repaired (`fix/demo-skipped-heredoc`):
 > `bash -n` is clean, and both full flows were re-run live on a disposable
@@ -124,7 +129,7 @@ video recording is excluded from the current release checklist.
 ### 5. Show the pipeline and tests
 
 - From the terminal, show the latest recorded full validation from
-  `docs/phase-2/evidence.md` (final tree: `main` `d8ede56` plus the V14
+  `docs/phase-2/evidence.md` (final tree: `origin/main` `def405d` plus V14
   push-token and deploy-fix slice): `.\mvnw.cmd verify -B` passed
   **423 tests, 0 failures, 0 errors, 0 skipped** across 81 Surefire XML
   reports in 8m05s; Spotless kept **335 files clean**; domain line coverage
@@ -148,6 +153,44 @@ video recording is excluded from the current release checklist.
   Compose enables `PAYLINK_EVENTS_RELAY_ENABLED`,
   `PAYLINK_NOTIFICATIONS_BROKER_ENABLED` and
   `PAYLINK_RECONCILIATION_BROKER_ENABLED=true` by default.
+
+#### Optional: show A4 settlement import and Support report
+
+Compose mounts a named volume at `/app/settlement-files` and sets
+`PAYLINK_SETTLEMENT_DIR=/app/settlement-files`; the scan uses
+`PAYLINK_RECONCILIATION_CRON` (default `0 0 1 * * *`, Africa/Cairo). Copy the
+synthetic sample, or a CSV built from a real payment reference from this demo
+session, into the app container:
+
+```bash
+docker compose cp docs/release/ELECTROCO-2026-12-14.csv.example \
+  app:/app/settlement-files/ELECTROCO-2026-12-14.csv
+```
+
+For a short demo, override the cron before `docker compose up` (for example
+`PAYLINK_RECONCILIATION_CRON='*/10 * * * * *'`), wait for the log line
+`Settlement file ELECTROCO-2026-12-14.csv imported`, then show:
+
+- `settlement_files` / `settlement_records` / `reconciliation_discrepancies`
+  rows in PostgreSQL: the sample reference is not a local payment, so the
+  report shows one `MISSING_LOCAL_PAYMENT` discrepancy; replace the sample
+  reference with a real `PL-...` payment reference from the session to show a
+  matched row instead;
+- one `outbox_events` row with type `SettlementFileReady`, routing key
+  `settlement.file-ready.v1`, and `published_at` set after the relay publishes
+  it;
+- `rabbitmqctl list_queues name consumers messages` shows
+  `paylink.reconciliation` has one consumer and no ready/unacked messages (the
+  idempotent broker consumer validated and acknowledged the envelope; the DLQ
+  stays empty);
+- with a SUPPORT bearer token,
+  `GET /api/v1/support/reconciliation/reports?billerCode=ELECTROCO&settlementDate=2026-12-14`
+  returns the file status `PROCESSED`, counts and discrepancies.
+
+Explain that the broker consumer validates the already-committed `PROCESSED`
+file idempotently: replaying the same file or envelope creates no duplicate
+report rows.
+
 - Explain the rollback drill: on 2026-12-18 the same `paylink-local` project
   was rolled back from `61dc73b` to previous main `9c3abd6` using the retained
   tested image artifact, then rolled forward to `61dc73b`; PostgreSQL and
