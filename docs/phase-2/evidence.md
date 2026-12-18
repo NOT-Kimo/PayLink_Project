@@ -1052,6 +1052,69 @@ The double-callback run exercises the provider side of HC6. PayLink's single
 completion, duplicate-callback logging and wallet hold require the Payments
 integration.
 
+## E3 — Two simultaneous payment requests (HC1, first red)
+
+On 2026-12-10, [PaymentReplayTest](../../src/test/java/com/paylink/payment/PaymentReplayTest.java)
+ran locally on `feat/payment-lifecycle`, based on `b38bee2`. From the project root with Docker running:
+
+```powershell
+.\mvnw.cmd "-Dtest=PaymentReplayTest" test -B -l target/payment-replay-red.log
+```
+
+PostgreSQL 16 started, Flyway applied V1–V3, and signup returned `201`.
+Two concurrent Spring MVC requests used the same customer principal, request body and
+`Idempotency-Key: demo-pay-01`. Excerpt from the actual first run:
+
+```text
+Two same-key POST /api/v1/payments requests ==> expected: <[202, 202]> but was: <[404, 404]>
+500.00 EGP card top-up fixture ==> expected: <201> but was: <404>
+ElectroCo quote fixture ==> expected: <200> but was: <404>
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+```
+
+Because the inquiry route was missing, the two requests used a synthetic quote ID to probe
+the payment route. A passing run requires a funded wallet and a real quote returned by the
+inquiry route. The identical-response, single-payment and single `352.50` EGP hold checks
+were **not reached**; this is the red checkpoint, not proof of duplicate-charge protection.
+
+## E3 — V7 payments, inquiries and status history migration
+
+On 2026-12-17, the V7 schema slice added the three Payment Processing tables from the
+approved ER model test-first. The red commit `6f9e51e` added
+[PaymentMigrationTest](../../src/test/java/com/paylink/payment/PaymentMigrationTest.java).
+Run `.\mvnw.cmd "-Dtest=PaymentMigrationTest" test -B` compiled and ran 6 tests:
+2 failed and 4 errors, 0 skipped. The fresh database was still at migration 6, the V6→V7
+upgrade returned no V7 migration, and inserts failed because `bill_inquiries`, `payments`
+and `payment_status_history` did not exist.
+
+The green step added `V7__payments.sql` with the three tables, amount/status/commission/
+history checks, indexes and the append-only history trigger. Existing upgrade expectations
+in `FeeAdminApiTest`, `LimitPolicyMigrationTest` and `NotificationStoreIntegrationTest` now
+include migration 7. The focused run passed 6/6. Full `.\mvnw.cmd verify -B` ran 196 tests:
+**195 passed, 1 failed, 0 errors, 0 skipped**; Flyway applied V1–V7. The only failure was
+the intentional red `PaymentReplayTest` (`404` on the inquiry/payment routes), so Maven
+stopped before packaging. E1 inquiry and E3 admission remain unimplemented.
+
+## E1 — Bill inquiry endpoint with fixture biller and validated quote (FR-8)
+
+On 2026-12-17, the bill-inquiry route was added test-first. Red commit `7a2054f` added
+`BillInquiryApiTest` and `BillInquiryUnavailableApiTest`. Focused
+`.\mvnw.cmd "-Dtest=BillInquiryApiTest,BillInquiryUnavailableApiTest" test -B` compiled and
+ran 5 tests: 4 failed and 1 error, 0 skipped, because `POST /api/v1/bill-inquiries` returned
+`404`.
+
+The green step added `BillInquiryController`, `BillInquiryService`, `BillInquiryStore` /
+`JpaBillInquiryStore`, and `BillerInquiryPort` with the temporary
+`FixtureBillerInquiryAdapter`. The fixture returns the configured `350.00` bill amount (and
+synthetic biller reference) for the seeded billers; it is disabled with
+`paylink.billers.inquiry.fixture-enabled=false`, and a missing adapter returns
+`503 BILLER_UNAVAILABLE` without persisting a row. The route uses the real `CatalogPort` and
+`FeeQuotePort`, applies configurable `paylink.payments.quote-validity` (default `5m`), and
+persists a `QUOTED` row in V7 `bill_inquiries`. The focused run passed 5/5. Full
+`.\mvnw.cmd verify -B` ran 201 tests: **200 passed, 1 failed, 0 errors, 0 skipped**. The
+only failure is the intentional red `PaymentReplayTest`: its funding and inquiry fixtures
+now pass, and it fails only because `POST /api/v1/payments` is still `404`. Maven stopped
+before packaging. The real biller adapter remains pending Alaa's integration port.
 ## A3 — Normalized biller adapters (FR-15, HC8)
 
 On 2026-12-17, branch `feat/biller-adapters` (from `main` at `fa8d92f`)
@@ -1137,6 +1200,105 @@ Implementation files:
 | 2026-12-17 | `69104bafa451ffb1e229b4a5bc78493763c10a0d` (red) | `.\mvnw.cmd "-Dtest=WalletReservePortIntegrationTest" test -B` | 8 run, 3 failures and 5 errors, all "no qualifying bean of type `WalletPort`"; 0 skipped. |
 | 2026-12-17 | `a1db5321def46c7913ee885084168136093f3993` (green) | `.\mvnw.cmd "-Dtest=WalletReservePortIntegrationTest" test -B` | 8 passed, no failures, errors, or skips. |
 | 2026-12-17 | `a1db5321def46c7913ee885084168136093f3993` (green) | `.\mvnw.cmd verify -B` | 197 passed (189 existing + 8 new), no failures, errors, or skips; BUILD SUCCESS. |
+
+## E2 - Fraud admission service: lock, usage and velocity block (Slice C)
+
+On 2026-12-17, `FraudAdmissionService.check(customerId, bill, auditContext)` was added
+test-first for payment admission (E3 will call it later). It runs inside one transaction:
+it locks the customer row through `CustomerLookup.lockById` (wallet
+`AccountAccessPort.lockCustomer`), rejects inactive or restricted customers as
+`ACCOUNT_RESTRICTED` without calling the usage port, loads the effective DB limit policy
+for the customer's verification level (a missing policy fails fast), asks the new
+payment-side `PaymentUsagePort` for prior principal on the original Cairo day (explicit
+`Africa/Cairo` zone) and prior distinct attempts in the configured velocity window, then
+runs `FraudRuleChain`. On `VELOCITY_LIMIT_EXCEEDED` it applies the velocity block through
+`AccountAccessPort.applyVelocityBlock` in the same transaction, so the block commits or
+rolls back with the caller's work.
+
+Red commit `4908bbe` (`test: cover fraud admission checks with locked customer usage and
+velocity block (OpenCode)`) added `PaymentUsagePort` / `UsageSnapshot`,
+`CustomerLookup.lockById`, the `FraudAdmissionService` red stub, and the integration and
+lookup tests. Focused
+`.\mvnw.cmd "-Dtest=FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B`
+ran 19 tests: 8 failed, 0 errors, 0 skipped, because the stub returned empty and the
+lookup stub never called `lockCustomer`.
+
+The green step implemented `lockById` and `FraudAdmissionService`. The first full run
+after the green implementation failed with 12 context errors in `FraudRuleChainTest`:
+its slice context scans the `com.paylink.fraud.domain` package and therefore tried to
+create the new orchestrator without wallet beans. Its `Fixture` now excludes
+`FraudAdmissionService` with an assignable-type component-scan filter; production
+wiring is unchanged.
+
+| Date | Tested state | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `4908bbe` (red) | `.\mvnw.cmd "-Dtest=FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B` | 19 run, 8 failed, 0 errors, 0 skipped (intentional stubs). |
+| 2026-12-17 | green working tree | `.\mvnw.cmd "-Dtest=FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B` | 19 passed (7 admission integration cases + 12 lookup cases), 0 failures/errors/skips. |
+| 2026-12-17 | green working tree | `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B` | 12 passed after the fixture exclusion; 0 failures/errors/skips. |
+| 2026-12-17 | green working tree | `.\mvnw.cmd verify -B` | 224 run: 223 passed, 1 failed, 0 errors, 0 skipped. The only failure is the intentional red `PaymentReplayTest` (`POST /api/v1/payments` returns 404 until E3 is implemented); Maven stops before packaging. |
+
+What is proven: real PostgreSQL accounts are locked and mapped; inactive or restricted
+customers are rejected before usage is consulted; daily and velocity limits use the
+`PaymentUsagePort` snapshot with the explicit Cairo day and velocity window; a velocity
+breach sets `is_blocked`, `block_source = 'VELOCITY'`, `block_reason_code =
+'VELOCITY_LIMIT'`, `blocked_until` and the audit reason on the account row while
+preserving manual blocks and disabled accounts.
+
+What remains: a real `PaymentUsagePort` adapter over V7 `payments` (active holds plus
+completed payments per Cairo day and recent distinct attempts, excluding replays with no
+payment row) and wiring `FraudAdmissionService` into E3 `POST /api/v1/payments`, where
+idempotency claims happen before usage is read.
+
+Implementation files:
+
+- `src/main/java/com/paylink/fraud/domain/FraudAdmissionService.java`
+- `src/main/java/com/paylink/fraud/domain/CustomerLookup.java`
+- `src/main/java/com/paylink/fraud/infrastructure/AccountAccessCustomerLookup.java`
+- `src/main/java/com/paylink/payment/api/PaymentUsagePort.java`
+- `src/test/java/com/paylink/fraud/FraudAdmissionServiceIntegrationTest.java`
+- `src/test/java/com/paylink/fraud/infrastructure/AccountCustomerLookupTest.java`
+- `src/test/java/com/paylink/fraud/FraudRuleChainTest.java`
+
+## E2 - Real payment usage adapter over V7 payments (Slice C)
+
+`JdbcPaymentUsagePort` implements `PaymentUsagePort` over the V7 `payments` table. For a
+customer and Cairo day, `usedBillPrincipal` is the sum of `bill_amount` (fees excluded)
+for payments created inside that `Africa/Cairo` day (`[day start, next day start)`) with
+status `FundsHeld`, `SentToBiller`, `Unknown` or `Completed`; `Initiated`, `Failed`,
+`Rejected` and `Refunded` are excluded. `recentDistinctAttempts` counts that customer's
+payment rows with `created_at` inside the inclusive `[windowStart, windowEnd]` window
+regardless of status; each row is one attempt, other customers are excluded, and E3
+idempotency means same-key replays create no additional row. Amounts are returned with
+scale 2 (`HALF_UP`); no payments returns `0.00` and `0`.
+
+Red commit `ec05b22` (`test: cover payment usage port daily principal and velocity
+attempts (OpenCode)`) added `PaymentUsagePortIntegrationTest` with real seeded accounts,
+wallets and payments. Focused
+`.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest" test -B` ran 5 tests: 5 failed,
+0 errors, 0 skipped, all on the missing `PaymentUsagePort` bean.
+
+The green step added `JdbcPaymentUsagePort`. `FraudAdmissionServiceIntegrationTest` now
+marks its recording usage bean `@Primary` so its full-context test still selects the
+fake alongside the new real adapter bean. Focused
+`.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest,FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B`
+passed 24/24.
+
+| Date | Tested state | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `ec05b22` (red) | `.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest" test -B` | 5 run, 5 failed, 0 errors, 0 skipped (no `PaymentUsagePort` bean). |
+| 2026-12-17 | green working tree | `.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest,FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B` | 24 passed (5 usage + 7 admission + 12 lookup), 0 failures/errors/skips. |
+| 2026-12-17 | green working tree | `.\mvnw.cmd verify -B` | 229 run: 228 passed, 1 failed, 0 errors, 0 skipped. The only failure is the intentional red `PaymentReplayTest` (`POST /api/v1/payments` returns 404 until E3 is implemented); Maven stops before packaging. |
+
+What remains for E3: wiring `FraudAdmissionService` and `PaymentUsagePort` into
+`POST /api/v1/payments` with idempotency claim before the usage read, quote
+validation/reprice, wallet reserve, payment + history persistence, and the read/agent
+routes.
+
+Implementation files:
+
+- `src/main/java/com/paylink/payment/infrastructure/JdbcPaymentUsagePort.java`
+- `src/test/java/com/paylink/payment/PaymentUsagePortIntegrationTest.java`
+- `src/test/java/com/paylink/fraud/FraudAdmissionServiceIntegrationTest.java`
 
 ## A4 - Settlement load and reconciliation report (FR-24, FR-25, HC7)
 
@@ -1340,6 +1502,40 @@ now include migration 7. The focused run passed 30/30 (12 + 4 + 8 + 6). Full
 domain coverage check passed and Maven built `target/app.jar`. V7 is intended to
 merge before the rest of PR #33 (E1/E2/E3 admission remain on
 `feat/payment-lifecycle`).
+
+## E3 - Customer payment admission: replay-safe POST /api/v1/payments (HC1, FR-9, FR-10, FR-17)
+
+On 2026-12-17, the red commit `3646a36` added `PaymentAdmissionApiTest` with 11
+real-JWT/PostgreSQL cases covering successful admission, same-key replay,
+same-key different-quote conflict, validation, unknown/foreign quote, expired
+quote, changed price, insufficient funds, daily limit, velocity block, and
+role/authentication checks. Focused `.\mvnw.cmd "-Dtest=PaymentAdmissionApiTest"
+test -B` compiled and ran 11 tests: 11 failed, 0 errors, 0 skipped; every case
+failed on the missing `POST /api/v1/payments` route (`404`) while the register,
+500.00 card top-up and 350.00 + 2.50 inquiry fixtures succeeded.
+
+The green step added `PaymentController` (`POST /api/v1/payments`, customer-only,
+required `Idempotency-Key`), `PaymentAdmissionService`, `PaymentStore` /
+`JdbcPaymentStore`, request/response DTOs, and `BillInquiryStore.findQuoted`.
+Admission claims the idempotency key before reading the quote, revalidates quote
+ownership/expiry and re-prices the service through `CatalogPort`/`FeeQuotePort`,
+runs `FraudAdmissionService` (locking the customer), records `Initiated` then
+`FundsHeld` (or `Rejected`) in `payments` plus two `payment_status_history` rows,
+and reserves the total through `WalletPort.reserve` in the same transaction.
+Per the build guide, insufficient funds and amount-limit rejections save `422`
+with `paymentReference` and a `Rejected` payment; a velocity block saves `403`
+`ACCOUNT_BLOCKED` with `paymentReference` and applies the 10-minute block; the
+saved response is replayed for the same key, while a different quote with the
+same key returns `409 IDEMPOTENCY_CONFLICT`. Expired or re-priced quotes return
+`409 REQUOTE_REQUIRED` and persist nothing.
+
+Focused `.\mvnw.cmd "-Dtest=PaymentAdmissionApiTest,PaymentReplayTest" test -B`
+passed 12/12 (11 new cases + the previously red HC1 concurrent replay test),
+0 failures, 0 errors, 0 skipped. Full `.\mvnw.cmd verify -B` passed 256/256 with
+0 failures, 0 errors, 0 skipped; Spotless, the JaCoCo domain coverage check
+("All coverage checks have been met.") and `target/app.jar` packaging succeeded.
+Still pending for E3: state-transition unit test, `GET /api/v1/payments/{reference}`,
+agent-assisted admission, and dispatch after commit.
 
 ## K4 — V8 deferred foreign keys: test step
 
@@ -1642,6 +1838,52 @@ excluded.
 
 Next: finish the K4 wallet slice and hand off for review. K5/K6 and payment
 admission remain outside this work.
+
+## E3 - Payment state machine: legal transitions and illegal-transition rejection (section 2.5)
+
+On 2026-12-17, the red commit `75bb0d3` added `PaymentStateMachineTest` with four
+cases (the nine legal transition pairs, all 55 other pairs rejected, final states
+have no outgoing transition, enum and stored database name mapping) plus a
+compiling `PaymentStateMachine` stub. Focused `.\mvnw.cmd
+"-Dtest=PaymentStateMachineTest" test -B` ran 4 tests: 3 failed, 0 errors,
+0 skipped. The stub allowed all 55 illegal pairs (`expected: 55`, including
+`INITIATED -> INITIATED`), did not throw for final states, and returned
+`COMPLETED` instead of `Completed`.
+
+The green step implemented the exact nine allowed pairs
+(`Initiated -> FundsHeld|Rejected`, `FundsHeld -> SentToBiller`,
+`SentToBiller -> Completed|Failed|Unknown`, `Unknown -> Completed|Failed`,
+`Failed -> Refunded`) and the stored-name mapping in `PaymentStateMachine`, and
+wired `JdbcPaymentStore` so `Initiated -> FundsHeld` and `Initiated -> Rejected`
+pass through `PaymentStateMachine.transition` and store state names through
+`storedName`. Focused `PaymentStateMachineTest`, `PaymentAdmissionApiTest` and
+`PaymentReplayTest` passed 16/16; full `.\mvnw.cmd verify -B` passed 304/304 with
+0 failures, 0 errors, 0 skipped, Spotless and the domain coverage check passed,
+and `target/app.jar` was built.
+
+## E3 - Payment status read: GET /api/v1/payments/{reference} (authorized participant)
+
+On 2026-12-18, the red commit `493e21b` added `PaymentStatusApiTest` with six
+real-JWT/PostgreSQL cases: the owner reads a `FundsHeld` payment's status and
+amounts, the owner reads a `Rejected` payment's failure code and reason, an
+unknown reference returns `404 NOT_FOUND`, another customer receives `403
+FORBIDDEN`, an unauthenticated request receives `401 UNAUTHENTICATED`, and an
+agent who did not initiate the payment receives `403 FORBIDDEN`. Focused
+`.\mvnw.cmd "-Dtest=PaymentStatusApiTest" test -B` ran 6 tests: 5 failed,
+1 passed, 0 errors, 0 skipped. The owner and forbidden cases received `404`
+instead of `200`/`403`, the unknown-reference case received Spring's default
+`404` body without a `code` field, and the unauthenticated `401` case passed
+through the existing security filter.
+
+The green step added `PaymentStatusResponse`, `PaymentStatusService`,
+`PaymentStore.findByReference` with its read-only `JdbcPaymentStore` query
+(stored status parsed through `PaymentStateMachine.fromStored`), and
+`GET /api/v1/payments/{reference}` in `PaymentController` with `404 NOT_FOUND`
+and `403 FORBIDDEN` mapping. Only the payment's customer or the account that
+initiated it may read it. Focused `PaymentStatusApiTest`,
+`PaymentAdmissionApiTest` and `PaymentReplayTest` passed 18/18; full
+`.\mvnw.cmd verify -B` passed 310/310 with 0 failures, 0 errors, 0 skipped,
+Spotless and the domain coverage check passed, and `target/app.jar` was built.
 
 ## K5 - audit-insert failure rollback: initial regression proof
 
