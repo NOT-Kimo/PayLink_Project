@@ -1,0 +1,112 @@
+# Quality Analysis — Architecture Choice
+
+**Scope:** one-page assessment of performance, availability and modifiability
+for the modular monolith with public ports and selective event evolution
+([ADR 0002](../adr/0002-architecture-style.md),
+[ADR 0003](../adr/0003-module-communication.md),
+[ADR 0005](../adr/0005-broker-evolution.md)). **Date:** 2026-12-18.
+**Baseline:** `origin/main` at `ead4a00` (PR #33 merged as `5f2c032`; PR #52
+E6 docs merged as `ead4a00`). Dispatch work is on `feat/payment-dispatch`;
+result resolution is on local stacked `feat/payment-resolution`.
+
+## Performance
+
+**No request-latency or throughput benchmark has been measured for this
+repository, so none is claimed here.** In particular, test counts and test-run
+times are build facts, not service performance measurements.
+
+Facts that do exist:
+
+- PR #33 merged tree `7874c85`: full `verify -B` ran **332 tests** in 4m44s
+  locally; hosted CI `build` passed in 3m42s (run `50190877296`). These include
+  Testcontainers startup, all tests, packaging and Compose smoke, so they are
+  not payment latency.
+- Compose smoke evidence records all six services healthy; the later CI
+  evidence describes the same stack as locally healthy in about 30 seconds.
+  That is startup time for a local development stack, not a load result.
+- The architecture keeps admission and money posting in one PostgreSQL
+  transaction and avoids network calls inside money locks; the biller deadline
+  is configured as `10s` in `application.yml`. Neither fact is a measured
+  latency figure.
+
+**Missing measurement:** a funded load test of admission through
+`POST /api/v1/payments`, hold/capture and concurrent requests. The full HC4
+concurrency proof and load fixtures are still follow-ups; after E4 result
+resolution lands, measure request latency, throughput and contention before
+quoting numbers in the final report.
+
+## Availability
+
+- **Biller outage:** `BillerContractTest` (6 cases on `main`) exercises the
+  normalized ElectroCo, AquaCo and TopUpNet adapters against a local HTTP stub,
+  including refusal mapping and timeouts. The bill-inquiry fixture (merged via
+  PR #33) returns `503 BILLER_UNAVAILABLE` when disabled or unavailable, and
+  admission rejects fraud/insufficient-funds cases before any biller call. On
+  `feat/payment-dispatch`, admission claims `SentToBiller` with a configured
+  deadline and a started `SUBMIT` attempt before calling the biller outside the
+  transaction; an ambiguous submit (`NO_FINAL_RESULT` or thrown exception)
+  makes one status query using the original payment reference and never a
+  second submit, and `resumePending()` recovers a crash before claim. However,
+  no production result resolver or timeout worker exists yet, so
+  timeout-to-`Unknown` with money still held (HC2) and refusal-to-`Failed`/
+  `Refunded` with receipt (HC3) are **not yet end-to-end proven**. Immediate
+  provider outcomes are recorded on the attempt while the payment stays
+  `SentToBiller` until final resolution. On `feat/payment-resolution`, the
+  production resolver now captures a confirmed hold (with optional agent
+  commission) before `Completed` commits, and records `Failed` then releases
+  the hold and records `Refunded` on refusal with the failure reason retained;
+  replay/source-key and concurrent callback-vs-query tests pass. A production
+  timeout worker that marks `SentToBiller -> Unknown` at the deadline and
+  schedules +1/+5/+15 minute status queries still does not exist, so HC2 and
+  the end-to-end refusal-to-SMS part of HC3 remain **not yet proven**.
+- **Broker outage:** the Compose stack has a healthy RabbitMQ service
+  (healthcheck, management endpoint, `rabbitmq-diagnostics -q ping`
+  succeeded), and tests pass with no broker reachable because the connection
+  factory is lazy. This is infrastructure readiness only: there is no V12
+  outbox, relay, producer or consumer yet, so "payment still completes while
+  the broker is down and resumes after restart" is **not yet proven**.
+  [ADR 0005](../adr/0005-broker-evolution.md) keeps this gap explicit.
+- **Notification outage:** simulated transport failures are converted to
+  `TRANSPORT_ERROR`; configured retries end in `UNDELIVERED` and cannot roll
+  back a committed payment. The Stage A after-commit listener logs intake
+  failure rather than escaping to the caller. Full HC5 with a real completed
+  payment still awaits the production `PaymentOutcome.v1` publisher.
+- **Money consistency:** `WalletAuditRollbackIntegrationTest` (5/5 on `main`)
+  injects audit-insert failures and proves that reserve, top-up and release
+  attempts roll back completely and can be retried safely. This is direct
+  evidence that an audit failure cannot leave an unaudited money posting.
+- **Disabled integrations:** callback processing and V11 reconciliation are off
+  by default because their production payment ports do not exist yet. A
+  consumer test with fakes is not counted as production availability.
+
+## Modifiability
+
+- **Evidence from the ElectroCo v2 change:** commit `057043e` moved ElectroCo
+  to the signed v2 API with integer piaster amounts and HMAC-SHA256 signatures.
+  Its diff touched only `ElectroCoAdapter`, `application.yml`, the ElectroCo
+  mock (controller, properties, tests, README) and the existing ElectroCo
+  contract test; no Payment, Catalog, Fees or Wallet files changed. Baseline
+  tests were 6/6 (adapter) and 3/3 (mock v1); after the change, targeted tests
+  passed 10/10 (app) and 9/9 (mock), and full `verify -B` passed 290/290 at
+  `057043e`. The exact file list and traces are in the A5 section of
+  [evidence.md](../phase-2/evidence.md).
+- **Boundaries:** adapters are selected by configured biller code in
+  `BillerAdapterRegistry`; an unknown code returns a normalized
+  `NO_FINAL_RESULT` / `BILLER_NOT_CONFIGURED` rather than leaking provider
+  types. Modules communicate through public ports, so a wire or provider change
+  stops at its adapter. A complete "add a brand-new biller" acceptance test is
+  still missing; the ElectroCo v2 change proves protocol-change isolation, not
+  every step of onboarding a new biller.
+- **Trade-off:** one deployable and one shared database make changes fast now
+  but require migration coordination and boundary discipline. The public ports
+  documented in [contracts.md](../phase-2/contracts.md) keep a later module
+  extraction possible without rewriting callers.
+
+## Summary
+
+| Quality | Status | Evidence |
+|---|---|---|
+| Performance | Not measured | No latency/throughput benchmark; build and startup timings only |
+| Availability — money consistency | Proven in integration tests | K5 audit rollback 5/5; wallet reserve/capture/release tests |
+| Availability — biller/broker end-to-end | Partial / pending | Dispatch with deadline, ambiguous query and resume tests; adapter/fixture tests and Compose broker health; E4/E5 flows missing |
+| Modifiability | Demonstrated for ElectroCo v2 | `057043e` touched only integration, config, mock, docs and tests |

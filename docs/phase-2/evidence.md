@@ -1052,6 +1052,69 @@ The double-callback run exercises the provider side of HC6. PayLink's single
 completion, duplicate-callback logging and wallet hold require the Payments
 integration.
 
+## E3 — Two simultaneous payment requests (HC1, first red)
+
+On 2026-12-10, [PaymentReplayTest](../../src/test/java/com/paylink/payment/PaymentReplayTest.java)
+ran locally on `feat/payment-lifecycle`, based on `b38bee2`. From the project root with Docker running:
+
+```powershell
+.\mvnw.cmd "-Dtest=PaymentReplayTest" test -B -l target/payment-replay-red.log
+```
+
+PostgreSQL 16 started, Flyway applied V1–V3, and signup returned `201`.
+Two concurrent Spring MVC requests used the same customer principal, request body and
+`Idempotency-Key: demo-pay-01`. Excerpt from the actual first run:
+
+```text
+Two same-key POST /api/v1/payments requests ==> expected: <[202, 202]> but was: <[404, 404]>
+500.00 EGP card top-up fixture ==> expected: <201> but was: <404>
+ElectroCo quote fixture ==> expected: <200> but was: <404>
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+```
+
+Because the inquiry route was missing, the two requests used a synthetic quote ID to probe
+the payment route. A passing run requires a funded wallet and a real quote returned by the
+inquiry route. The identical-response, single-payment and single `352.50` EGP hold checks
+were **not reached**; this is the red checkpoint, not proof of duplicate-charge protection.
+
+## E3 — V7 payments, inquiries and status history migration
+
+On 2026-12-17, the V7 schema slice added the three Payment Processing tables from the
+approved ER model test-first. The red commit `6f9e51e` added
+[PaymentMigrationTest](../../src/test/java/com/paylink/payment/PaymentMigrationTest.java).
+Run `.\mvnw.cmd "-Dtest=PaymentMigrationTest" test -B` compiled and ran 6 tests:
+2 failed and 4 errors, 0 skipped. The fresh database was still at migration 6, the V6→V7
+upgrade returned no V7 migration, and inserts failed because `bill_inquiries`, `payments`
+and `payment_status_history` did not exist.
+
+The green step added `V7__payments.sql` with the three tables, amount/status/commission/
+history checks, indexes and the append-only history trigger. Existing upgrade expectations
+in `FeeAdminApiTest`, `LimitPolicyMigrationTest` and `NotificationStoreIntegrationTest` now
+include migration 7. The focused run passed 6/6. Full `.\mvnw.cmd verify -B` ran 196 tests:
+**195 passed, 1 failed, 0 errors, 0 skipped**; Flyway applied V1–V7. The only failure was
+the intentional red `PaymentReplayTest` (`404` on the inquiry/payment routes), so Maven
+stopped before packaging. E1 inquiry and E3 admission remain unimplemented.
+
+## E1 — Bill inquiry endpoint with fixture biller and validated quote (FR-8)
+
+On 2026-12-17, the bill-inquiry route was added test-first. Red commit `7a2054f` added
+`BillInquiryApiTest` and `BillInquiryUnavailableApiTest`. Focused
+`.\mvnw.cmd "-Dtest=BillInquiryApiTest,BillInquiryUnavailableApiTest" test -B` compiled and
+ran 5 tests: 4 failed and 1 error, 0 skipped, because `POST /api/v1/bill-inquiries` returned
+`404`.
+
+The green step added `BillInquiryController`, `BillInquiryService`, `BillInquiryStore` /
+`JpaBillInquiryStore`, and `BillerInquiryPort` with the temporary
+`FixtureBillerInquiryAdapter`. The fixture returns the configured `350.00` bill amount (and
+synthetic biller reference) for the seeded billers; it is disabled with
+`paylink.billers.inquiry.fixture-enabled=false`, and a missing adapter returns
+`503 BILLER_UNAVAILABLE` without persisting a row. The route uses the real `CatalogPort` and
+`FeeQuotePort`, applies configurable `paylink.payments.quote-validity` (default `5m`), and
+persists a `QUOTED` row in V7 `bill_inquiries`. The focused run passed 5/5. Full
+`.\mvnw.cmd verify -B` ran 201 tests: **200 passed, 1 failed, 0 errors, 0 skipped**. The
+only failure is the intentional red `PaymentReplayTest`: its funding and inquiry fixtures
+now pass, and it fails only because `POST /api/v1/payments` is still `404`. Maven stopped
+before packaging. The real biller adapter remains pending Alaa's integration port.
 ## A3 — Normalized biller adapters (FR-15, HC8)
 
 On 2026-12-17, branch `feat/biller-adapters` (from `main` at `fa8d92f`)
@@ -1137,6 +1200,105 @@ Implementation files:
 | 2026-12-17 | `69104bafa451ffb1e229b4a5bc78493763c10a0d` (red) | `.\mvnw.cmd "-Dtest=WalletReservePortIntegrationTest" test -B` | 8 run, 3 failures and 5 errors, all "no qualifying bean of type `WalletPort`"; 0 skipped. |
 | 2026-12-17 | `a1db5321def46c7913ee885084168136093f3993` (green) | `.\mvnw.cmd "-Dtest=WalletReservePortIntegrationTest" test -B` | 8 passed, no failures, errors, or skips. |
 | 2026-12-17 | `a1db5321def46c7913ee885084168136093f3993` (green) | `.\mvnw.cmd verify -B` | 197 passed (189 existing + 8 new), no failures, errors, or skips; BUILD SUCCESS. |
+
+## E2 - Fraud admission service: lock, usage and velocity block (Slice C)
+
+On 2026-12-17, `FraudAdmissionService.check(customerId, bill, auditContext)` was added
+test-first for payment admission (E3 will call it later). It runs inside one transaction:
+it locks the customer row through `CustomerLookup.lockById` (wallet
+`AccountAccessPort.lockCustomer`), rejects inactive or restricted customers as
+`ACCOUNT_RESTRICTED` without calling the usage port, loads the effective DB limit policy
+for the customer's verification level (a missing policy fails fast), asks the new
+payment-side `PaymentUsagePort` for prior principal on the original Cairo day (explicit
+`Africa/Cairo` zone) and prior distinct attempts in the configured velocity window, then
+runs `FraudRuleChain`. On `VELOCITY_LIMIT_EXCEEDED` it applies the velocity block through
+`AccountAccessPort.applyVelocityBlock` in the same transaction, so the block commits or
+rolls back with the caller's work.
+
+Red commit `4908bbe` (`test: cover fraud admission checks with locked customer usage and
+velocity block (OpenCode)`) added `PaymentUsagePort` / `UsageSnapshot`,
+`CustomerLookup.lockById`, the `FraudAdmissionService` red stub, and the integration and
+lookup tests. Focused
+`.\mvnw.cmd "-Dtest=FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B`
+ran 19 tests: 8 failed, 0 errors, 0 skipped, because the stub returned empty and the
+lookup stub never called `lockCustomer`.
+
+The green step implemented `lockById` and `FraudAdmissionService`. The first full run
+after the green implementation failed with 12 context errors in `FraudRuleChainTest`:
+its slice context scans the `com.paylink.fraud.domain` package and therefore tried to
+create the new orchestrator without wallet beans. Its `Fixture` now excludes
+`FraudAdmissionService` with an assignable-type component-scan filter; production
+wiring is unchanged.
+
+| Date | Tested state | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `4908bbe` (red) | `.\mvnw.cmd "-Dtest=FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B` | 19 run, 8 failed, 0 errors, 0 skipped (intentional stubs). |
+| 2026-12-17 | green working tree | `.\mvnw.cmd "-Dtest=FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B` | 19 passed (7 admission integration cases + 12 lookup cases), 0 failures/errors/skips. |
+| 2026-12-17 | green working tree | `.\mvnw.cmd "-Dtest=FraudRuleChainTest" test -B` | 12 passed after the fixture exclusion; 0 failures/errors/skips. |
+| 2026-12-17 | green working tree | `.\mvnw.cmd verify -B` | 224 run: 223 passed, 1 failed, 0 errors, 0 skipped. The only failure is the intentional red `PaymentReplayTest` (`POST /api/v1/payments` returns 404 until E3 is implemented); Maven stops before packaging. |
+
+What is proven: real PostgreSQL accounts are locked and mapped; inactive or restricted
+customers are rejected before usage is consulted; daily and velocity limits use the
+`PaymentUsagePort` snapshot with the explicit Cairo day and velocity window; a velocity
+breach sets `is_blocked`, `block_source = 'VELOCITY'`, `block_reason_code =
+'VELOCITY_LIMIT'`, `blocked_until` and the audit reason on the account row while
+preserving manual blocks and disabled accounts.
+
+What remains: a real `PaymentUsagePort` adapter over V7 `payments` (active holds plus
+completed payments per Cairo day and recent distinct attempts, excluding replays with no
+payment row) and wiring `FraudAdmissionService` into E3 `POST /api/v1/payments`, where
+idempotency claims happen before usage is read.
+
+Implementation files:
+
+- `src/main/java/com/paylink/fraud/domain/FraudAdmissionService.java`
+- `src/main/java/com/paylink/fraud/domain/CustomerLookup.java`
+- `src/main/java/com/paylink/fraud/infrastructure/AccountAccessCustomerLookup.java`
+- `src/main/java/com/paylink/payment/api/PaymentUsagePort.java`
+- `src/test/java/com/paylink/fraud/FraudAdmissionServiceIntegrationTest.java`
+- `src/test/java/com/paylink/fraud/infrastructure/AccountCustomerLookupTest.java`
+- `src/test/java/com/paylink/fraud/FraudRuleChainTest.java`
+
+## E2 - Real payment usage adapter over V7 payments (Slice C)
+
+`JdbcPaymentUsagePort` implements `PaymentUsagePort` over the V7 `payments` table. For a
+customer and Cairo day, `usedBillPrincipal` is the sum of `bill_amount` (fees excluded)
+for payments created inside that `Africa/Cairo` day (`[day start, next day start)`) with
+status `FundsHeld`, `SentToBiller`, `Unknown` or `Completed`; `Initiated`, `Failed`,
+`Rejected` and `Refunded` are excluded. `recentDistinctAttempts` counts that customer's
+payment rows with `created_at` inside the inclusive `[windowStart, windowEnd]` window
+regardless of status; each row is one attempt, other customers are excluded, and E3
+idempotency means same-key replays create no additional row. Amounts are returned with
+scale 2 (`HALF_UP`); no payments returns `0.00` and `0`.
+
+Red commit `ec05b22` (`test: cover payment usage port daily principal and velocity
+attempts (OpenCode)`) added `PaymentUsagePortIntegrationTest` with real seeded accounts,
+wallets and payments. Focused
+`.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest" test -B` ran 5 tests: 5 failed,
+0 errors, 0 skipped, all on the missing `PaymentUsagePort` bean.
+
+The green step added `JdbcPaymentUsagePort`. `FraudAdmissionServiceIntegrationTest` now
+marks its recording usage bean `@Primary` so its full-context test still selects the
+fake alongside the new real adapter bean. Focused
+`.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest,FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B`
+passed 24/24.
+
+| Date | Tested state | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `ec05b22` (red) | `.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest" test -B` | 5 run, 5 failed, 0 errors, 0 skipped (no `PaymentUsagePort` bean). |
+| 2026-12-17 | green working tree | `.\mvnw.cmd "-Dtest=PaymentUsagePortIntegrationTest,FraudAdmissionServiceIntegrationTest,AccountCustomerLookupTest" test -B` | 24 passed (5 usage + 7 admission + 12 lookup), 0 failures/errors/skips. |
+| 2026-12-17 | green working tree | `.\mvnw.cmd verify -B` | 229 run: 228 passed, 1 failed, 0 errors, 0 skipped. The only failure is the intentional red `PaymentReplayTest` (`POST /api/v1/payments` returns 404 until E3 is implemented); Maven stops before packaging. |
+
+What remains for E3: wiring `FraudAdmissionService` and `PaymentUsagePort` into
+`POST /api/v1/payments` with idempotency claim before the usage read, quote
+validation/reprice, wallet reserve, payment + history persistence, and the read/agent
+routes.
+
+Implementation files:
+
+- `src/main/java/com/paylink/payment/infrastructure/JdbcPaymentUsagePort.java`
+- `src/test/java/com/paylink/payment/PaymentUsagePortIntegrationTest.java`
+- `src/test/java/com/paylink/fraud/FraudAdmissionServiceIntegrationTest.java`
 
 ## A4 - Settlement load and reconciliation report (FR-24, FR-25, HC7)
 
@@ -1281,6 +1443,46 @@ execution and the TopUpNet callback route are not on main yet, so no payment or
 receipt flow was exercised. Stage B (RabbitMQ, V12 outbox and the two consumers)
 remains blocked on the publisher and broker work.
 
+## Z3 - Broker service in the Compose stack (Stage B prep)
+
+On 2026-12-17 the stacked `feat/compose-broker` branch (based on
+`feat/compose-mocks` `72700ac`, so its PR opens only after that branch merges)
+adds the Stage B broker infrastructure from the Z3 ticket without any event
+producer or consumer behavior:
+
+- `docker-compose.yml` gains a `rabbitmq` service
+  (`rabbitmq:4-management-alpine`, AMQP 5672 and management 15672 on
+  configurable host ports, `rabbitmq-data` volume, `rabbitmq-diagnostics -q
+  ping` healthcheck). The app now also waits for `rabbitmq: service_healthy`
+  and receives `PAYLINK_RABBITMQ_HOST/PORT/USERNAME/PASSWORD/VIRTUAL_HOST`.
+- `pom.xml` gains `spring-boot-starter-amqp`; `application.yml` gains the
+  matching `spring.rabbitmq` block (host default `rabbitmq` for Compose).
+  No `@RabbitListener`, publisher, exchange or queue declaration exists yet:
+  the connection factory is lazy, so tests still start without a broker.
+- `.env.example` documents the local-demo broker defaults
+  (`RABBITMQ_USER=paylink`, `RABBITMQ_PASSWORD=changeme`); no real secret.
+
+Validation:
+
+- `docker compose --env-file .env.example config --quiet` passed.
+- `.\mvnw.cmd verify -B` passed 219 tests, 0 failures/errors/skipped, with the
+  AMQP starter on the classpath and no broker reachable from the test JVM.
+- `docker compose --env-file .env.example up -d --build --wait --wait-timeout 600`
+  reported all six services healthy (db, app, three mocks, rabbitmq).
+- `rabbitmq-diagnostics -q ping` inside the broker printed "Ping succeeded";
+  the management healthcheck returned `{"status":"ok"}` both from the host
+  (`paylink:changeme` from `.env.example`) and from inside the app container
+  against `http://rabbitmq:15672/...`, proving service-name reachability.
+- `/actuator/health` returned UP. The smoke stack was removed with
+  `down --volumes --remove-orphans` (smoke cleanup only; normal runs keep the
+  `rabbitmq-data` volume).
+
+Still blocked, unchanged: ElSayed's V12 outbox publisher is the producer these
+consumers will bind to (`paylink.events` exchange, `payment.outcome.v1` and
+`settlement.file-ready.v1` routing keys per `docs/phase-2/contracts.md`), and
+the in-app Stage A listeners stay enabled until the broker bindings pass.
+This branch also predates the Z4 coverage/OpenAPI gates, so it must be
+rebased onto `main` after both prerequisite PRs merge and revalidated there.
 ## E3 - V7 payments migration (payments schema prerequisite)
 
 On 2026-12-17, the V7 schema from PR #33 was extracted onto a small branch from
@@ -1300,6 +1502,40 @@ now include migration 7. The focused run passed 30/30 (12 + 4 + 8 + 6). Full
 domain coverage check passed and Maven built `target/app.jar`. V7 is intended to
 merge before the rest of PR #33 (E1/E2/E3 admission remain on
 `feat/payment-lifecycle`).
+
+## E3 - Customer payment admission: replay-safe POST /api/v1/payments (HC1, FR-9, FR-10, FR-17)
+
+On 2026-12-17, the red commit `3646a36` added `PaymentAdmissionApiTest` with 11
+real-JWT/PostgreSQL cases covering successful admission, same-key replay,
+same-key different-quote conflict, validation, unknown/foreign quote, expired
+quote, changed price, insufficient funds, daily limit, velocity block, and
+role/authentication checks. Focused `.\mvnw.cmd "-Dtest=PaymentAdmissionApiTest"
+test -B` compiled and ran 11 tests: 11 failed, 0 errors, 0 skipped; every case
+failed on the missing `POST /api/v1/payments` route (`404`) while the register,
+500.00 card top-up and 350.00 + 2.50 inquiry fixtures succeeded.
+
+The green step added `PaymentController` (`POST /api/v1/payments`, customer-only,
+required `Idempotency-Key`), `PaymentAdmissionService`, `PaymentStore` /
+`JdbcPaymentStore`, request/response DTOs, and `BillInquiryStore.findQuoted`.
+Admission claims the idempotency key before reading the quote, revalidates quote
+ownership/expiry and re-prices the service through `CatalogPort`/`FeeQuotePort`,
+runs `FraudAdmissionService` (locking the customer), records `Initiated` then
+`FundsHeld` (or `Rejected`) in `payments` plus two `payment_status_history` rows,
+and reserves the total through `WalletPort.reserve` in the same transaction.
+Per the build guide, insufficient funds and amount-limit rejections save `422`
+with `paymentReference` and a `Rejected` payment; a velocity block saves `403`
+`ACCOUNT_BLOCKED` with `paymentReference` and applies the 10-minute block; the
+saved response is replayed for the same key, while a different quote with the
+same key returns `409 IDEMPOTENCY_CONFLICT`. Expired or re-priced quotes return
+`409 REQUOTE_REQUIRED` and persist nothing.
+
+Focused `.\mvnw.cmd "-Dtest=PaymentAdmissionApiTest,PaymentReplayTest" test -B`
+passed 12/12 (11 new cases + the previously red HC1 concurrent replay test),
+0 failures, 0 errors, 0 skipped. Full `.\mvnw.cmd verify -B` passed 256/256 with
+0 failures, 0 errors, 0 skipped; Spotless, the JaCoCo domain coverage check
+("All coverage checks have been met.") and `target/app.jar` packaging succeeded.
+Still pending for E3: state-transition unit test, `GET /api/v1/payments/{reference}`,
+agent-assisted admission, and dispatch after commit.
 
 ## K4 — V8 deferred foreign keys: test step
 
@@ -1603,6 +1839,52 @@ excluded.
 Next: finish the K4 wallet slice and hand off for review. K5/K6 and payment
 admission remain outside this work.
 
+## E3 - Payment state machine: legal transitions and illegal-transition rejection (section 2.5)
+
+On 2026-12-17, the red commit `75bb0d3` added `PaymentStateMachineTest` with four
+cases (the nine legal transition pairs, all 55 other pairs rejected, final states
+have no outgoing transition, enum and stored database name mapping) plus a
+compiling `PaymentStateMachine` stub. Focused `.\mvnw.cmd
+"-Dtest=PaymentStateMachineTest" test -B` ran 4 tests: 3 failed, 0 errors,
+0 skipped. The stub allowed all 55 illegal pairs (`expected: 55`, including
+`INITIATED -> INITIATED`), did not throw for final states, and returned
+`COMPLETED` instead of `Completed`.
+
+The green step implemented the exact nine allowed pairs
+(`Initiated -> FundsHeld|Rejected`, `FundsHeld -> SentToBiller`,
+`SentToBiller -> Completed|Failed|Unknown`, `Unknown -> Completed|Failed`,
+`Failed -> Refunded`) and the stored-name mapping in `PaymentStateMachine`, and
+wired `JdbcPaymentStore` so `Initiated -> FundsHeld` and `Initiated -> Rejected`
+pass through `PaymentStateMachine.transition` and store state names through
+`storedName`. Focused `PaymentStateMachineTest`, `PaymentAdmissionApiTest` and
+`PaymentReplayTest` passed 16/16; full `.\mvnw.cmd verify -B` passed 304/304 with
+0 failures, 0 errors, 0 skipped, Spotless and the domain coverage check passed,
+and `target/app.jar` was built.
+
+## E3 - Payment status read: GET /api/v1/payments/{reference} (authorized participant)
+
+On 2026-12-18, the red commit `493e21b` added `PaymentStatusApiTest` with six
+real-JWT/PostgreSQL cases: the owner reads a `FundsHeld` payment's status and
+amounts, the owner reads a `Rejected` payment's failure code and reason, an
+unknown reference returns `404 NOT_FOUND`, another customer receives `403
+FORBIDDEN`, an unauthenticated request receives `401 UNAUTHENTICATED`, and an
+agent who did not initiate the payment receives `403 FORBIDDEN`. Focused
+`.\mvnw.cmd "-Dtest=PaymentStatusApiTest" test -B` ran 6 tests: 5 failed,
+1 passed, 0 errors, 0 skipped. The owner and forbidden cases received `404`
+instead of `200`/`403`, the unknown-reference case received Spring's default
+`404` body without a `code` field, and the unauthenticated `401` case passed
+through the existing security filter.
+
+The green step added `PaymentStatusResponse`, `PaymentStatusService`,
+`PaymentStore.findByReference` with its read-only `JdbcPaymentStore` query
+(stored status parsed through `PaymentStateMachine.fromStored`), and
+`GET /api/v1/payments/{reference}` in `PaymentController` with `404 NOT_FOUND`
+and `403 FORBIDDEN` mapping. Only the payment's customer or the account that
+initiated it may read it. Focused `PaymentStatusApiTest`,
+`PaymentAdmissionApiTest` and `PaymentReplayTest` passed 18/18; full
+`.\mvnw.cmd verify -B` passed 310/310 with 0 failures, 0 errors, 0 skipped,
+Spotless and the domain coverage check passed, and `target/app.jar` was built.
+
 ## K5 - audit-insert failure rollback: initial regression proof
 
 [WalletAuditRollbackIntegrationTest](../../src/test/java/com/paylink/wallet/WalletAuditRollbackIntegrationTest.java)
@@ -1754,6 +2036,415 @@ The synchronization logs are in `C:\Users\PC\AppData\Local\Temp\opencode\` as
 `k5-audit-sync-main-cc43c53-topupnet-verify-java21.log`. Merge edits and the exact
 merge commit still require separate approval; no push or PR has been made.
 
+## Z5 - Deploy from main and prove rollback (draft, execution blocked)
+
+On 2026-12-17 the `feat/local-deployment` branch, based on `9d04d00`, implements
+the Z5 deploy path as a draft. **No deployment has executed**: there is no
+registered self-hosted runner yet, so this section records design and local
+validation only — hosted deploy/rollback evidence remains to be captured after
+the blockers below clear.
+
+- `.github/workflows/ci.yml`: the existing `build` job (the required check,
+  unchanged) gains a main-push-only packaging step that builds the app and
+  three mock images tagged by commit SHA via the new
+  `docker-compose.deploy.yml` override, saves them to a 7-day artifact
+  (`deploy-images-<sha>.tar`), and prints their image IDs. A new `deploy` job
+  `needs: build` and runs only on `push` to `main` (branch/PR/tag pushes and
+  failed builds can never deploy), on `[self-hosted, paylink-local]`,
+  serialized with `cancel-in-progress: false`. It snapshots the previous
+  manifest, loads the exact tested images (`docker load`, no rebuild), brings
+  up Compose project `paylink-local` with the persistent host env
+  (`$HOME/paylink-local-deployment/.env`) plus a generated `.release.env`
+  selecting the candidate SHA tag, probes health/OpenAPI, and records the new
+  manifest (SHA, run URL, image IDs). The ElectroCo v2 payment probe step is
+  gated off (`PAYLINK_DEPLOY_PROBE_V2_PAYMENT=false`) and fails loudly if
+  enabled before the v2 adapter and payments flow exist.
+- `docker-compose.deploy.yml`: deploy-only override pinning
+  `paylink-app/electroco/aquaco/topupnet:${PAYLINK_IMAGE_TAG:-local}`.
+  Normal local development still uses `docker-compose.yml` alone.
+- `docs/deployment/local-runbook.md`: host prerequisites (runner labels,
+  persistent host `.env`, ports), the manual rehearsal commands mirroring the
+  job, the rollback drill (redeploy previous SHA tag on the same
+  project/volume, repeat probes and wallet/ledger data checks, never
+  `down -v`), the backward-compatible-migrations rule, and the evidence each
+  real deployment must capture.
+
+Local validation on this branch:
+
+- `ci.yml` parsed as YAML in a throwaway container and structurally asserted:
+  jobs are exactly `build` + `deploy`; `deploy.needs == build`; deploy and
+  packaging steps carry `github.event_name == 'push' && github.ref ==
+  'refs/heads/main'`; `runs-on == [self-hosted, paylink-local]`;
+  `cancel-in-progress == false`; required `build` job unchanged/hosted.
+- `docker compose --env-file .env.example -f docker-compose.yml
+  -f docker-compose.deploy.yml config` resolved image tags
+  `paylink-*:local` by default and `paylink-*:deadbeefcafe` with
+  `PAYLINK_IMAGE_TAG=deadbeefcafe` (app/electroco/aquaco/topupnet), with
+  postgres/rabbitmq keeping their pinned upstream tags.
+- Full smoke with the override (`up -d --build --wait`): all six services
+  healthy using `paylink-*:local` images, `/actuator/health` UP; stack
+  removed with `down --volumes --remove-orphans` (disposable smoke project
+  only — the deploy project `paylink-local` and its volumes are never
+  recreated by these checks).
+
+Blocked before any real deploy evidence: (1) no `self-hosted`/`paylink-local`
+runner is registered on the team host yet — deploy jobs queue by design until
+one is; (2) the ElectroCo v2 payment probe needs Alaa's v2 adapter/mock and
+ElSayed's merged payments flow, neither of which exists on `main`; (3) the
+rollback drill needs its paired rehearsal with Karim (before/after
+wallet/ledger checks on synthetic data); (4) the host
+`$HOME/paylink-local-deployment/.env` must be prepared by the operator. The
+runbook lists these as preconditions rather than claiming a deployment.
+## Z2 - V10 activation in the default Flyway path
+
+On 2026-12-17 the `feat/notifications-v10-activation` branch, based on `9d04d00`
+(PR #44), removes the temporary Z2 persistence gate now that V9 has landed
+(PR #42). The switch existed only while V10 stayed outside Flyway's default
+scan; the Z2 section above required removing it once V9 and V10 were part of
+the default path:
+
+- `V10__notifications.sql` moved unchanged from `db/notification` to
+  `db/migration`, so a fresh database now applies V1-V10 in order.
+- `@ConditionalOnProperty(...persistence-enabled...)` removed from
+  `NotificationPersistenceConfiguration`, and the
+  `paylink.notifications.persistence-enabled` property removed from
+  `application.yml`. The store, scheduler, poller, notifier, and after-commit
+  listener are now always registered at default startup. V11 reconciliation
+  keeps its own gate (Alaa to activate with her module).
+- Tests updated to the through-V10 default: migration-version expectations in
+  `FeeAdminApiTest`, `LimitPolicyMigrationTest`, `PaymentMigrationTest`, and
+  `LedgerPaymentForeignKeyMigrationTest` (lists and current versions 9 -> 10);
+  `NotificationStoreIntegrationTest` no longer sets the property or a custom
+  Flyway location; `PaylinkApplicationTests` now asserts V10 applied and the
+  notification beans present at default startup instead of absent.
+
+Red/green evidence: with only the production move/switch removal applied, the
+targeted run (`FeeAdminApiTest, LimitPolicyMigrationTest, PaymentMigrationTest,
+LedgerPaymentForeignKeyMigrationTest, NotificationStoreIntegrationTest`) failed
+as expected — 46 run, 7 failures, all migration-expectation mismatches
+(`expected "9" but was "10"` / unexpected element "10"). After the test
+updates the same targeted run passed 46/46. A first full run then exposed one
+more obsolete expectation (`defaultStartupLeavesNotificationPersistenceDisabledBeforeV9`,
+286 run, 1 failure), which the flipped startup test above resolves.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | working tree (red, production only) | `.\mvnw.cmd "-Dtest=FeeAdminApiTest,LimitPolicyMigrationTest,PaymentMigrationTest,LedgerPaymentForeignKeyMigrationTest,NotificationStoreIntegrationTest" test -B` | 46 run, 7 failures, 0 errors/skipped — migration lists/current version expected through V9, Flyway now at V10. |
+| 2026-12-17 | working tree (green targeted) | same command | 46 passed, 0 failures/errors/skipped; BUILD SUCCESS (after `spotless:apply` for one formatting fix). |
+| 2026-12-17 | working tree (full) | `.\mvnw.cmd verify -B` | 286 passed, 0 failures, 0 errors, 0 skipped; JaCoCo domain-coverage check met; BUILD SUCCESS. |
+| 2026-12-17 | working tree (Compose smoke) | `docker compose --env-file .env.example up -d --build --wait` | All six services healthy; `/actuator/health` UP; fresh database `flyway_schema_history` ends at version 10; stack removed with `down --volumes --remove-orphans`. |
+
+Still blocked, unchanged: end-to-end HC5 against a production
+`PaymentOutcome` publisher (ElSayed's payment flow is unmerged and publishes
+no outcome event yet) and the broker switch of the same handler (V12 outbox).
+Push-device destinations still have no `AccountContact` push-token field, so
+push remains fixture-only in the real-port test.
+
+## A5 - ElectroCo v2 isolated change (change request, section 4.2)
+
+On `feat/electroco-v2` from green `main` at `e9c6c50` (saved v1 baseline),
+`ElectroCoAdapter` and the ElectroCo mock moved to the signed v2 wire while
+every other module stayed untouched:
+
+- v1 baseline at `e9c6c50`: `BillerContractTest` 6/6 and
+  `ElectroCoV1ContractTest` 3/3 passed. Baseline v1 trace: inquiry
+  `POST /v1/inquiries {"meterNumber":"1000000001"}` returned
+  `{"amountEgp":"350.00","invoiceRef":"EL-INV-1000000001"}` (normalized
+  `CONFIRMED`), payment
+  `POST /v1/payments {"reference":"PL-001","meterNumber":"1000000001","amountEgp":"350.00"}`
+  returned `{"status":"CONFIRMED","providerRef":"EL-PL-001"}`, and
+  `GET /v1/payments/PL-001` returned the same receipt.
+- v2 wire: `POST /v2/inquiries {meterId}` returns `{amountPiasters, invoiceRef}`;
+  `POST /v2/payments {requestRef, meterId, amountPiasters}` returns
+  `{status, receiptRef}`; `GET /v2/payments/{requestRef}` is a signed empty-body
+  query. `350.00` EGP round trips to `35000` piasters; non-integer wire amounts
+  are rejected. `X-ElectroCo-Signature` carries lowercase hex HMAC-SHA256 over
+  UTF-8 `METHOD` + newline + raw path + newline + raw body; the mock rejects
+  missing, wrong or tampered signatures with `401` before handling.
+- `paylink.integration.adapters.electroco.signing-secret`
+  (`PAYLINK_ELECTROCO_SIGNING_SECRET`) and `electroco.signing-secret`
+  (`ELECTROCO_SIGNING_SECRET`) share the local synthetic default
+  `paylink-local-electroco-secret`.
+- TDD: `711ff4f` added failing `ElectroCoV2ContractTest` in the app and the
+  mock (mock 6/6 failed on missing `/v2/...` routes; app compilation failed
+  because the adapter had no signing-secret constructor). `057043e` added the
+  signed v2 adapter, the v2 mock routes and signature validation, updated the
+  existing ElectroCo stubs to v2 with unchanged normalized assertions, and
+  documented the wire in `mock-billers/README.md`.
+
+Diff scope for `e9c6c50..057043e`: only `ElectroCoAdapter`,
+`application.yml`, `mock-billers/electroco/`, `mock-billers/README.md` and the
+ElectroCo tests - no Payment, Catalog, Fees or Wallet edits.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-18 | `e9c6c50` (v1 baseline) | `.\mvnw.cmd "-Dtest=BillerContractTest" test -B`; `.\mvnw.cmd -f mock-billers\electroco\pom.xml test -B` | 6/6 and 3/3 passed; BUILD SUCCESS. |
+| 2026-12-18 | `711ff4f` (red) | `.\mvnw.cmd -f mock-billers\electroco\pom.xml "-Dtest=ElectroCoV2ContractTest" test -B`; `.\mvnw.cmd "-Dtest=ElectroCoV2ContractTest" test -B` | Mock 6 run, 6 failures (404 on `/v2` routes); app build failed on the missing adapter signing-secret constructor. |
+| 2026-12-18 | `057043e` (green targeted) | `.\mvnw.cmd "-Dtest=ElectroCoV2ContractTest,BillerContractTest" test -B`; `.\mvnw.cmd -f mock-billers\electroco\pom.xml test -B` | 10/10 and 9/9 passed (V1 3, V2 6); BUILD SUCCESS. |
+| 2026-12-18 | `057043e` (full) | `.\mvnw.cmd verify -B` | 290 passed, 0 failures, 0 errors, 0 skipped; Spotless, domain coverage and `target/app.jar` passed; BUILD SUCCESS. |
+
+## Z4 - CI Compose wait timeout raised to 300s
+
+On 2026-12-18 the `chore/ci-wait-timeout` branch, based on `9f8c8eb`, raises
+the hosted `build` job's Compose smoke `--wait-timeout` from 120s to 300s.
+Since PR #44 the stack has six first-boot services (db, app, three mock
+billers, RabbitMQ); 120s was sized for the old two-service Phase 1 stack and
+risks a flaky hosted timeout even though the same stack is locally healthy in
+~30s. The `deploy` job already used 300s. No other workflow behavior changes:
+triggers, the required `build` check name, coverage/OpenAPI gates, and the
+main-push-only packaging/deploy conditions are untouched.
+
+Validation: `ci.yml` re-parsed as YAML in a throwaway container with the Z5
+structural assertions still passing (jobs, needs, conditions, runner labels,
+concurrency); `docker compose --env-file .env.example config --quiet`
+passed. No Java/build inputs changed, so no Maven run was needed.
+
+## Z6 - Demo CLI first half, README, and deployment comparison
+
+On 2026-12-17 the `feat/demo-cli` branch, based on `e9c6c50` (PR #45), starts
+Z6 with everything that is honestly exercisable today. The payment half of
+the demo, the workload measurement, and the video remain blocked and are
+guarded/documented rather than claimed:
+
+- `scripts/demo.sh` (`success`/`refund`): health preflight, register a fresh
+  synthetic customer (unique email/phone per run), login (access token
+  captured by `sed` extraction, never printed), card top-up of `500.00` EGP
+  with `demo-approved` + a unique `Idempotency-Key`, then `GET /wallet`
+  asserting `available=500.00 held=0.00`. The inquiry → pay → poll half
+  (ElectroCo `meter_number=1000000001` for success expecting `COMPLETED` and
+  `147.50/0.00`; AquaCo `customer_number=2000000009` refusal for refund
+  expecting `REFUNDED` and `500.00/0.00`) is implemented against the
+  `feat/payment-lifecycle` shapes (`BillInquiryRequest/Response`,
+  `PaymentAdmissionRequest{quoteId}`) but guarded by
+  `PAYLINK_DEMO_PAYMENT_ENABLED=true`; by default the script prints the exact
+  missing pieces and exits 3 (blocked).
+- `README.md`: two-command run (`docker compose up --build --wait`, then
+  `./scripts/demo.sh success`, Git Bash on Windows), the
+  `PAYLINK_LOGIN_JWT_SIGNING_KEY` prerequisite for login/demo, and the
+  guarded-payment limitation stated plainly.
+- `docs/deployment/comparison.md`: local Docker host vs cloud VM vs managed
+  containers (cost assumptions, scaling, operations, reproducibility,
+  data safety, demo access) with a recommendation for the assessed demo.
+
+Live validation (Git Bash on this machine, stack started with
+`PAYLINK_LOGIN_JWT_SIGNING_KEY` set, `--env-file .env.example`):
+
+| Run | Result |
+|---|---|
+| `bash -n scripts/demo.sh` | syntax OK (shellcheck not installed on this machine) |
+| `./scripts/demo.sh success` (1st live run) | FAIL at register: generated phone had 12 digits — fixed to `010` + 8 digits (11 total) |
+| `./scripts/demo.sh success` (2nd run) | FAIL at top-up: expected HTTP 200, actual **201** — fixed to accept 200/201 |
+| `./scripts/demo.sh success` and `./scripts/demo.sh refund` (final) | Register/login/top-up/wallet passed (`available=500.00 held=0.00`), then the documented BLOCKED message, exit 3, in both modes |
+| `PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success` | Clean FAIL: `POST /api/v1/bill-inquiries` returned 404 as expected pre-merge (exit 1, no hang) |
+| token-leak grep over all captured outputs | 0 matches for `eyJ`/`Bearer` — tokens never printed |
+
+No Java or configuration changed, so no Maven run was needed; the Compose
+stack stayed healthy throughout and was removed with
+`down --volumes --remove-orphans` after the checks.
+
+Still blocked for Z6 completion: the payment half end-to-end (needs
+ElSayed's payments flow merged — inquiry is fixture-only on her branch and
+there is no `GET /payments/{reference}` or outcome publisher yet), the
+100 payments/s × 60s workload (needs Karim's funded synthetic accounts plus
+that same payments flow; no numbers are quoted), and the 8-minute video
+(segments need ElectroCo v2 (Alaa) and a real Z5 deployment).
+
+## Phase 2 UI - simple customer web app and Compose startup fix
+
+Added a simple multi-page customer web app on `feat/demo-ui` (worktree
+`D:\coding\PayLink_Project_DemoUI`) without new Maven dependencies:
+
+- Static pages under `src/main/resources/static/`: `index.html` (landing),
+  `login.html`, `register.html`, `dashboard.html` (account/verification,
+  wallet balances, recent transactions), `topup.html` (card top-up with hidden
+  automatic idempotency key), `billers.html` (active billers and required
+  fields), and `pay-bill.html` (normal page stating payment/refund controls are
+  pending the payment API; no fake payments). Shared `css/app.css` and
+  `js/app.js`; the token is kept only in `sessionStorage` and never rendered.
+- TDD history: red commits `4c9a15e` and `a9298e9` added/revised
+  `DemoUiTest`; both runs failed genuinely (initial single-page test 404;
+  revised multi-page test failed on missing page links/assets). Green commit
+  `82df64b` added the pages/assets; focused Java 21 `DemoUiTest` passed 1/1
+  with 0 failures/errors/skips, `node --check` passed, and live browser smoke
+  covered register -> login -> verify -> 2000.00 top-up -> dashboard wallet
+  (`2000.00 EGP` available) -> billers (AquaCo/ElectroCo/TopUpNet; ElectroCo
+  service and required `meter_number`) -> pay-bill pending page.
+- Compose fix commit `6a5e677`: removed the RabbitMQ named volume from
+  `docker-compose.yml` (mounting it caused `.erlang.cookie: eacces` on this
+  Windows Docker setup and blocked app startup) and added local-demo defaults
+  including `PAYLINK_LOGIN_JWT_SIGNING_KEY` to `.env.example`; README now
+  documents copying `.env.example` to `.env` and running
+  `docker compose up --build --wait`. Fresh validation: all six Compose
+  services (`app`, `db`, `rabbitmq`, `electroco`, `aquaco`, `topupnet`) were
+  healthy, `http://localhost:8080/` loaded, and register/login through the
+  Compose app returned `BASIC`/`ACTIVE` with a token. Stack was stopped after
+  the check.
+- Synced with `origin/main` at `0297d57`; merge commit `84f05f6` preserved the
+  README conflict by keeping both the UI/env/Compose instructions and main's
+  `scripts/demo.sh` second command note. Full Java 21
+  `.\mvnw.cmd verify -B` on the merged tree passed **287 tests, 0 failures, 0
+  errors, 0 skipped**; Spotless, domain coverage and `target/app.jar` passed.
+  The known Surefire 30-second shutdown timeout reproduced despite
+  `BUILD SUCCESS` and exit code 0. Logs:
+  `demo-ui-pages-red-java21.log`, `demo-ui-pages-green-java21.log`,
+  `demo-ui-compose-up.log`, `demo-ui-merge-0297d57-verify-java21.log` in
+  `C:\Users\PC\AppData\Local\Temp\opencode\`.
+
+The web app satisfies the simple-UI requirement for current account, wallet,
+top-up and biller-catalog features only. Bill inquiry/payment/refund UI and
+the demo video's pay/refund segments remain blocked on the payment flow; no
+payment behavior was fabricated.
+
+## E6 - architecture, quality analysis, pattern notes and evidence index
+
+On 2026-12-18, branch `docs/phase-2-architecture` from `origin/main` added the
+E6 documentation package. PR #33 (`feat/payment-lifecycle`) merged to `main`
+as `5f2c032` (head `7874c85`, same tree `ccc32ba`) while the docs were being
+drafted:
+
+- `docs/adr/0002-architecture-style.md` compares a service split from the
+  start, an in-process-only modular monolith and the chosen modular monolith
+  with selective event-driven evolution.
+- `docs/adr/0003-module-communication.md` compares public ports and immutable
+  DTOs with shared repositories/direct table access and in-monolith RPC, using
+  real repository examples and the remaining production port gaps.
+- `docs/adr/0005-broker-evolution.md` compares in-app events, direct publish
+  and a transactional outbox with a relay and RabbitMQ consumers/planned V12,
+  and records the existing Compose broker proof and before/after traces.
+- `docs/patterns/state.md` records the payment state machine problem, red
+  commit `75bb0d3`, actual prompt/answer, critique and green commit `8b9a9b1`
+  (PR #33, not yet on `main`).
+- `docs/patterns/chain-of-responsibility.md` records the fraud chain's red and
+  green commits, boundary outcomes, critique and final code/tests on `main`.
+- `docs/design/quality-analysis.md` covers performance, availability and
+  modifiability using only existing measured data; it states explicitly that
+  no latency or throughput benchmark exists and marks E4/E5 end-to-end gaps.
+- `docs/phase-2/evidence-index.md` indexes tested SHAs, HC1-HC8 status,
+  red/green commit links, architecture/pattern notes and known gaps.
+
+No Java, configuration or migration files changed on this branch. References
+to PR #33 files use immutable GitHub commit/blob links; the same files are now
+on `main` at `5f2c032`.
+
+Validation on the working tree before commit:
+
+- Markdown link check across the seven new docs: **82 links checked, 0 broken**
+  (relative repository files plus GitHub commit and commit-file links; commit
+  SHAs and blob paths verified through `git cat-file`).
+- Commit SHAs, test counts and HC statuses were cross-checked against
+  `docs/phase-2/evidence.md`, `docs/prompt-log.md` and git history. Where
+  evidence was absent (HC2, HC3, full HC4, end-to-end HC5, E4, E5, latency/
+  throughput), the documents say so rather than inferring results.
+- Whitespace/trailing-space check on new and edited docs: clean.
+- Documentation-only task: no Java tests were invented or claimed; hosted CI
+  will run on the PR as usual.
+
+## E3 - Dispatch after hold commit, ambiguous send and crash resume
+
+On 2026-12-18, branch `feat/payment-dispatch` from `origin/main` at `ead4a00`
+added dispatch after the admission transaction commits, without changing the
+V7/V9 schema or adding a migration.
+
+The red commit `c1c00c0` added `PaymentDispatchApiTest` (four cases) and
+`PaymentDispatchRecoveryTest` (two cases) with a compiling no-op
+`PaymentDispatchService` stub and temporary bean wiring. Focused
+`.\mvnw.cmd "-Dtest=PaymentDispatchApiTest,PaymentDispatchRecoveryTest" test -B`
+ran **6 tests: 4 failures, 1 error, 0 skipped**. The success case errored
+because no deadline was stored (`next_query_at` was null); the ambiguous and
+throwing cases failed because the biller was never called; the recovery cases
+failed because `resumePending()` returned `0`; the rejected-admission case
+passed because nothing should be dispatched for a rejection.
+
+The green step:
+
+- publishes `PaymentAdmittedEvent` inside the admission transaction after the
+  `FundsHeld` response is saved; `PaymentAdmittedListener` catches the event
+  only in `AFTER_COMMIT` phase, so rejected or rolled-back work never dispatches;
+- claims a `FundsHeld` payment in a short transaction: locks the row, moves it
+  to `SentToBiller` through `PaymentStateMachine`, stores the configured
+  deadline in `payments.next_query_at`, appends history row 3
+  (`FundsHeld -> SentToBiller`, event `SENT_TO_BILLER`, system actor), and
+  inserts a started `biller_attempts` row (`operation=SUBMIT`);
+- calls `BillerPort.submit` outside any database transaction using the stable
+  `payments.reference`, records the normalized outcome, provider reference and
+  response JSON on the attempt, and copies a returned provider reference to
+  `payments.biller_reference`;
+- on `NO_FINAL_RESULT` or a thrown provider exception, records the submit
+  attempt and makes one `queryStatus` call (`operation=STATUS_QUERY`) with the
+  original payment reference; it never submits that send a second time;
+- leaves the payment in `SentToBiller` after recording immediate
+  `CONFIRMED`/`REFUSED`/`ACCEPTED` outcomes; E4's resolver, timeout-to-`Unknown`
+  and capture/release/commission remain separate work;
+- exposes `resumePending()` scanning only `FundsHeld` payments for a crash
+  before any dispatch claim, and wires a startup `ApplicationRunner` to call it
+  when dispatch is enabled; concurrent resume claims the row once;
+- adds `paylink.payments.dispatch-deadline` (default `10s`) and
+  `paylink.payments.dispatch-enabled` (default `true`) configuration. Existing
+  admission, status-read and replay tests set `dispatch-enabled=false` so they
+  keep testing admission in isolation without real HTTP calls.
+
+Focused green run:
+`.\mvnw.cmd "-Dtest=PaymentDispatchApiTest,PaymentDispatchRecoveryTest,PaymentAdmissionApiTest,PaymentStatusApiTest,PaymentReplayTest" test -B`
+passed **24/24** (dispatch API 4, recovery 2, admission 11, replay 1, status 6).
+Full `.\mvnw.cmd verify -B` on the working tree passed **338 tests, 0 failures,
+0 errors, 0 skipped**, Spotless and domain coverage checks passed and
+`target/app.jar` was built; the known end-of-suite Surefire shutdown warning
+still printed while Maven reported `BUILD SUCCESS` (exit 0, 4m43s).
+
+## E4 - Payment result resolution: capture/refund, replay and serialization
+
+On 2026-12-18, local stacked branch `feat/payment-resolution` from
+`feat/payment-dispatch` (`698f3c3`, PR #53 still open) implemented the first E4
+slice: the production `PaymentResultPort.resolve`.
+
+Red commit `fc01096` added `PaymentResolutionTest` (6 real-PostgreSQL cases)
+and a compiling `PaymentResolutionService` stub returning `NOT_FOUND`, plus
+temporary bean wiring. The first run failed on a fixture typo (synthetic phone
+prefix `014` rejected at registration); after changing it to `012`, focused
+`.\mvnw.cmd "-Dtest=PaymentResolutionTest" test -B` ran **6 tests: 6 failures,
+0 errors, 0 skipped**, with `expected: <APPLIED> but was: <NOT_FOUND>` and the
+expected missing-behaviour assertions.
+
+The green step:
+
+- runs resolution inside a `TransactionTemplate` transaction after locking the
+  payment row by reference (`SELECT ... FOR UPDATE`), serializing
+  callback/query/settlement races;
+- checks the biller code through `CatalogPort.findService(serviceId)`; an
+  unknown reference or wrong biller returns `NOT_FOUND`, while
+  `Initiated`/`FundsHeld`/`Rejected` returns `CONFLICT`;
+- checks prior `RESOLUTION` rows in V9 `biller_attempts` by source + sourceKey:
+  identical outcome returns `DUPLICATE`, different outcome returns `CONFLICT`;
+  final `Completed`/`Failed`/`Refunded` with matching outcome returns
+  `DUPLICATE`, otherwise `CONFLICT`; no new migration;
+- `CONFIRMED` from `SentToBiller` or `Unknown`: calls `WalletPort.capture` with
+  biller ID, bill, fee and an optional positive `AgentCommission` snapshot,
+  records `PAYMENT_COMPLETED` history and finalizes `Completed`; a posted
+  commission journal ID/time is stored on the payment snapshot;
+- `REFUSED` from `SentToBiller` or `Unknown`: records `Failed` +
+  `PAYMENT_FAILED` history with failure code/reason, calls `WalletPort.release`
+  with the failure message as audit reason, then records `Refunded` +
+  `PAYMENT_REFUNDED` history and finalizes; both paths set rollback-only and
+  return `CONFLICT` if wallet posting conflicts;
+- records the applied source/outcome in `biller_attempts`
+  (`operation=RESOLUTION`, `normalized_response` JSON carries source/sourceKey).
+
+A first full `verify -B` run after the green code failed with 28 context errors
+(`TopUpCallbackTest` 12 and `SettlementReportTest` 16) because those tests
+define their own `PaymentResultPort` fake beans and the new production bean
+made the type ambiguous. Marking both test fakes `@Primary` fixed the test
+contexts without changing production behaviour.
+
+Observed validation: focused `PaymentResolutionTest` **6/6**; full
+`.\mvnw.cmd verify -B` passed **344 tests, 0 failures, 0 errors, 0 skipped**,
+Spotless and domain coverage checks passed, `target/app.jar` built, BUILD
+SUCCESS (5m07s; known end-of-suite Surefire warning still printed).
+
+Remaining E4 work not in this slice: timeout-to-`Unknown` and status-query
+retry worker (+1/+5/+15 min), `PaymentLookupPort.listForSettlement`, Support
+read endpoint, `PaymentOutcome.v1` after-commit publisher, and enabling
+callbacks/reconciliation by default.
+
 ## K5 - combined completion: measured audit completeness and funded load fixture
 
 PR #43 was merged into `main` as
@@ -1850,13 +2541,26 @@ application on Java 21.0.13.1:
 | Date | Tested tree | Command (Windows) | Result |
 |---|---|---|---|
 | 2026-12-17 | `3886622` plus `07799d0`, `a6ba212`, `3a3f342` | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **289 tests, 0 failures, 0 errors, 0 skipped** across 45 Surefire XML reports. Spotless passed, domain coverage passed (**1289/1380 domain lines, 93.41%**), and `target/app.jar` built. The known suite-wide Surefire 30-second shutdown timeout reproduced despite `BUILD SUCCESS` and exit code 0. Log: `k5-completion-clean-verify-java21.log`. |
+| 2026-12-18 | `bb10590` merged with `origin/main` (`02a25a6`, PR #54) — uncommitted merge | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **347 tests, 0 failures, 0 errors, 0 skipped** across 58 Surefire XML reports. Spotless passed (284 Java files clean), domain coverage passed (**1746/1879 domain lines, 92.92%**), and `target/app.jar` built. The known suite-wide Surefire 30-second shutdown timeout reproduced despite `BUILD SUCCESS` and exit code 0. Log: `k5-sync-02a25a6-verify-java21.log`. |
 
-Full HC4 is still **not complete**. It requires the real payment-admission flow
-and winner completion through a controllable biller, which current `main` does
-not contain. PR #33 was last checked open, draft and conflicting at
-`8b9a9b1369dfbebb4b759f72a566f6a98dfdb193`, with remote head unchanged during
-this session; it and the payment-admission code were not modified, and no
-admission implementation was fabricated to claim HC4. K6 rollback evidence and
-the separate Surefire shutdown lifecycle issue remain outside this task. The
-funded load fixture and bounded audit measurement are complete; K5 overall is
-not claimed complete until HC4 is genuinely available and verified.
+### Sync with `origin/main` (`02a25a6`)
+
+On 2026-12-18, `feat/k5-completion` (`bb10590`) was synchronized with
+`origin/main` at `02a25a6` (merged PR #54 payment resolution; includes PR #33
+payment admission, PR #53 dispatch, PR #50 ElectroCo v2, PR #49 demo UI and
+PR #52 architecture docs). Only two files conflicted: `docs/phase-2/evidence.md`
+and `docs/prompt-log.md`. Both were resolved by preserving every incoming main
+entry and every K5 entry; no source, test, configuration or migration conflict
+occurred. The resolved merge and this evidence update are local and await
+separate edit/commit/push approval.
+
+Full HC4 is still **not complete**. Payment admission, dispatch and result
+resolution are now present on `main` after this sync, so the earlier PR #33
+blocker has cleared; however, the full HC4 acceptance test (funded `500.00`,
+two simultaneous `352.50` payments, one hold plus one persisted `Rejected`,
+`147.50` available / `352.50` held while pending, single winner capture and no
+negative balance or duplicate journal) has not yet been added or verified.
+K6 rollback evidence and the separate Surefire shutdown lifecycle issue remain
+outside this task. The funded load fixture and bounded audit measurement are
+complete; K5 overall is not claimed complete until full HC4 is implemented and
+verified.

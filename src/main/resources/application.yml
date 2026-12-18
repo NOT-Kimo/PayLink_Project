@@ -22,9 +22,27 @@ spring:
       feeWaterServiceId: "${PAYLINK_FEE_WATER_SERVICE_ID:00000000-0000-0000-0000-000000000002}"
       feeMobileServiceId: "${PAYLINK_FEE_MOBILE_SERVICE_ID:00000000-0000-0000-0000-000000000003}"
 
+  # Stage B broker connection. No producer or consumer uses it yet; the V12
+  # outbox publisher (ElSayed) and the consumer bindings (Z3) come next.
+  rabbitmq:
+    host: ${PAYLINK_RABBITMQ_HOST:rabbitmq}
+    port: ${PAYLINK_RABBITMQ_PORT:5672}
+    username: ${PAYLINK_RABBITMQ_USERNAME:paylink}
+    password: ${PAYLINK_RABBITMQ_PASSWORD:paylink}
+    virtual-host: ${PAYLINK_RABBITMQ_VIRTUAL_HOST:/}
+
 paylink:
   fees:
     commission-rate: "0.40"
+  payments:
+    quote-validity: ${PAYLINK_PAYMENT_QUOTE_VALIDITY:5m}
+    dispatch-deadline: ${PAYLINK_PAYMENT_DISPATCH_DEADLINE:10s}
+    dispatch-enabled: ${PAYLINK_PAYMENT_DISPATCH_ENABLED:true}
+  billers:
+    inquiry:
+      fixture-enabled: ${PAYLINK_BILLER_INQUIRY_FIXTURE_ENABLED:true}
+    fixture:
+      bill-amount: ${PAYLINK_BILLER_FIXTURE_BILL_AMOUNT:350.00}
   registration:
     minimum-password-length: 8
   provisioning:
@@ -39,8 +57,6 @@ paylink:
     retry-count: ${PAYLINK_NOTIFICATIONS_RETRY_COUNT:3}
     retry-delay: ${PAYLINK_NOTIFICATIONS_RETRY_DELAY:1m}
     poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
-    # V10 stays outside the default Flyway scan until V9 lands.
-    persistence-enabled: ${PAYLINK_NOTIFICATIONS_PERSISTENCE_ENABLED:false}
   reconciliation:
     # V11 stays outside the default Flyway scan until V7-V10 land.
     persistence-enabled: ${PAYLINK_RECONCILIATION_PERSISTENCE_ENABLED:false}
@@ -57,6 +73,7 @@ paylink:
       electroco:
         biller-code: ${PAYLINK_ELECTROCO_BILLER_CODE:ELECTROCO}
         base-url: ${PAYLINK_ELECTROCO_BASE_URL:http://localhost:8081}
+        signing-secret: ${PAYLINK_ELECTROCO_SIGNING_SECRET:paylink-local-electroco-secret}
       aquaco:
         biller-code: ${PAYLINK_AQUACO_BILLER_CODE:AQUACO}
         base-url: ${PAYLINK_AQUACO_BASE_URL:http://localhost:8082}

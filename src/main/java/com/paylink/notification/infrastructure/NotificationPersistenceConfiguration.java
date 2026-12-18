@@ -9,17 +9,13 @@ import com.paylink.notification.domain.PaymentOutcomeTemplates;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-/**
- * Temporary persistence activation while V10 remains outside Flyway's default scan until V9 lands.
- */
+/** Persistence, scheduling, and Stage A intake for payment-outcome notifications (V10). */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
-@ConditionalOnProperty(name = "paylink.notifications.persistence-enabled", havingValue = "true")
 class NotificationPersistenceConfiguration {
 
   @Bean
