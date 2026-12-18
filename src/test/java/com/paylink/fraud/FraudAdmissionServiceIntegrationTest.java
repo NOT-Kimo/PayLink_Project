@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -130,6 +131,17 @@ class FraudAdmissionServiceIntegrationTest {
     Optional<Decision> result = service.check(customerId, bill("100.00"), audit);
 
     Map<String, Object> row = blockColumns(customerId);
+    List<Map<String, Object>> audits =
+        jdbc.queryForList(
+            """
+            SELECT actor_type, actor_account_id, subject_type, subject_id, reason,
+                   correlation_id, metadata->>'source' AS source,
+                   metadata->>'reasonCode' AS reason_code,
+                   metadata->>'blockedUntil' AS blocked_until
+            FROM audit_events
+            WHERE action = 'ACCOUNT_VELOCITY_BLOCKED' AND subject_id = ?
+            """,
+            customerId);
     assertAll(
         () -> assertThat(result).isPresent(),
         () -> assertThat(result.orElseThrow().outcome()).isEqualTo(Outcome.VELOCITY_LIMIT_EXCEEDED),
@@ -143,6 +155,20 @@ class FraudAdmissionServiceIntegrationTest {
         () ->
             assertThat(((Timestamp) row.get("blocked_until")).toInstant())
                 .isEqualTo(expectedBlockedUntil));
+    assertThat(audits).hasSize(1);
+    Map<String, Object> blockedAudit = audits.getFirst();
+    assertAll(
+        () -> assertThat(blockedAudit.get("actor_type")).isEqualTo("CUSTOMER"),
+        () -> assertThat(blockedAudit.get("actor_account_id")).isEqualTo(customerId),
+        () -> assertThat(blockedAudit.get("subject_type")).isEqualTo("ACCOUNT"),
+        () -> assertThat(blockedAudit.get("subject_id")).isEqualTo(customerId),
+        () -> assertThat(blockedAudit.get("reason")).isEqualTo(audit.reason().orElseThrow()),
+        () -> assertThat(blockedAudit.get("correlation_id")).isEqualTo("fraud-admission-test"),
+        () -> assertThat(blockedAudit.get("source")).isEqualTo("VELOCITY"),
+        () -> assertThat(blockedAudit.get("reason_code")).isEqualTo("VELOCITY_LIMIT"),
+        () ->
+            assertThat(blockedAudit.get("blocked_until"))
+                .isEqualTo(expectedBlockedUntil.toString()));
   }
 
   @Test

@@ -31,7 +31,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest(properties = "paylink.payments.dispatch-enabled=false")
+@SpringBootTest(
+    properties = {
+      "paylink.payments.dispatch-enabled=false",
+      "paylink.billers.inquiry.fixture-enabled=true"
+    })
 @Testcontainers
 class PaymentStatusApiTest {
 
