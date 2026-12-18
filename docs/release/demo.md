@@ -1,16 +1,19 @@
 # PayLink final demo guide (8 minutes)
 
 **Prepared:** 2026-12-18. **Evidence snapshot:** code `bff7178` (merge of
-PR #64; tree-equal to tested PR head `ac85ca4`). This guide is the recording
-script for the 8-minute demo; the video itself has not been recorded yet.
+PR #64; tree-equal to tested PR head `ac85ca4`), plus the PR #65–#69 fixes
+(`7a7e24c`, `e7302b7`) that repaired the demo CLI and refreshed the evidence
+index. This guide is the recording script for the 8-minute demo; the video
+itself has not been recorded yet.
 
-> **Important:** `scripts/demo.sh` was repaired after `bff7178` (the
-> `fix/demo-skipped-heredoc` follow-up makes `bash -n` clean and restores the
-> `PAYLINK_DEMO_PAYMENT_ENABLED=false` opted-out path); the default payment
-> flow is the one live-verified in PR #60. The web UI and direct HTTP steps
-> below remain an equivalent recording path. No secret or real personal data
-> is used; every customer, phone, meter and reference below is a local
-> synthetic fixture.
+> **Important:** `scripts/demo.sh` is repaired (`fix/demo-skipped-heredoc`):
+> `bash -n` is clean, and both full flows were re-run live on a disposable
+> current-main stack — `success` reached `Completed` with wallet
+> `147.50`/`0.00`, and `refund` reached `Refunded` with wallet
+> `500.00`/`0.00`; the resulting `COMPLETED.SMS` and `FAILED.SMS` notification
+> rows were observed `SENT`. The web UI and direct HTTP steps below remain an
+> equivalent recording path. No secret or real personal data is used; every
+> customer, phone, meter and reference below is a local synthetic fixture.
 
 ## Before recording (do these off-camera)
 
