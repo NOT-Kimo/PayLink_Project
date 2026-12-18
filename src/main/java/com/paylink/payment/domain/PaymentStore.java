@@ -144,6 +144,9 @@ public interface PaymentStore {
       BigDecimal billAmount,
       BigDecimal feeAmount,
       BigDecimal totalAmount,
+      UUID commissionAgentAccountId,
+      BigDecimal commissionRate,
+      BigDecimal commissionAmount,
       Instant createdAt) {}
 
   record StoredPayment(

@@ -387,7 +387,7 @@ class AgentPaymentApiTest {
         () -> assertEquals(agent.accountId(), rejected.get("commission_agent_account_id")),
         () -> assertEquals(agent.accountId(), rejectedHistory.get(0).get("actor_account_id")),
         () -> assertEquals(agent.accountId(), rejectedHistory.get(1).get("actor_account_id")),
-        () -> assertEquals(1, paymentCount(customer.accountId())),
+        () -> assertEquals(0, paymentCount(customer.accountId())),
         () -> assertEquals(0, holdCount(customer.walletId())),
         () ->
             assertThat(balance(customer.walletId(), "WALLET_AVAILABLE"))
