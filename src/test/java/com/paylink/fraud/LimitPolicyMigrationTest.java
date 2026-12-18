@@ -76,7 +76,7 @@ class LimitPolicyMigrationTest {
             .load();
     assertThat(upgraded.migrate().migrations)
         .extracting(migration -> migration.version)
-        .containsExactly("6", "7", "8", "9", "10");
+        .containsExactly("6", "7", "8", "9", "10", "11");
     upgraded.validate();
     assertThat(countInSchema(config.getDataSource(), schema)).isEqualTo(2);
   }

@@ -2770,9 +2770,86 @@ BUILD SUCCESS (5m15s, exit 0).
 Not yet proven: HC2's literal end-to-end scenario (the ElectroCo mock
 taking 12s) is not run by this slice; these tests use a fake `BillerPort`
 and an adjustable clock, so HC2 is recorded as partial in the evidence
-index. Remaining E4 work: `PaymentLookupPort.listForSettlement`, the
+index. Remaining E4 work at that point: `PaymentLookupPort.listForSettlement`,
+the Support read endpoint, the `PaymentOutcome.v1` after-commit publisher,
+and enabling callbacks/reconciliation by default. The settlement lookup is
+the next subsection.
+
+## E4 - Settlement lookup and V11 reconciliation enabled (HC7)
+
+On 2026-12-18, local branch `feat/settlement-lookup` from `f64ad9d`
+(PR #55 merge) implemented the production settlement lookup and enabled
+V11 reconciliation by default.
+
+Red commit `d22db76` added `SettlementLookupTest` (4 real-PostgreSQL
+cases over directly inserted payment rows for the seeded ELECTROCO/AQUACO
+services): a payment finalized on the settlement date returns its id,
+reference, biller reference, bill principal excluding fee, currency `EGP`
+and mapped state; another biller/date is excluded; an `Unknown` payment
+created on the date is included; the date rule is
+`COALESCE(finalized_at, created_at)` on that UTC day (created Dec 13 /
+finalized Dec 14 lists on Dec 14, created Dec 14 / finalized Dec 15 lists
+on Dec 15); biller codes match case-insensitively and an unknown biller
+returns empty; stored states map (`SentToBiller`, `Refunded`) and a null
+biller reference is preserved. Focused run: **4 tests, 0 failures,
+4 errors, 0 skipped** — every test errored with
+`NoSuchBeanDefinitionException` for `PaymentLookupPort`, because no
+production bean existed yet (unlike earlier slices there was no stub, so
+the red failure is at wiring rather than assertions). Spotless passed.
+
+The green step:
+
+- new `JdbcPaymentLookup` (payment infrastructure) implements
+  `PaymentLookupPort` read-only: it joins `payments` to
+  `biller_services` to `billers`, matches the normalized (stripped,
+  upper-case) biller code, and selects payments whose
+  `COALESCE(finalized_at, created_at)` falls in the half-open UTC day
+  `[settlementDate 00:00, next day 00:00)`, ordered by that timestamp then
+  reference; `bill_amount` is the principal excluding fee, currency is
+  the constant `EGP` (team decision 9 fixes settlement currency and the
+  payments table has no currency column), and status text is mapped with
+  `PaymentStateMachine.fromStored`;
+- `PaymentConfiguration` registers it as the `PaymentLookupPort` bean
+  (always present; read-only when reconciliation is off);
+- `application.yml` puts `classpath:db/reconciliation` in the default
+  Flyway locations (so V11 tables are created by default) and flips
+  `paylink.reconciliation.persistence-enabled` to default `true` (env
+  override unchanged); the stale "temporary activation" comments in
+  `application.yml` and `ReconciliationConfiguration` are updated;
+- `SettlementReportTest`'s fake lookup is marked `@Primary` (same pattern
+  as the PR #54 fakes) so that test keeps using its fake;
+- five migration tests that pinned the latest version at V10
+  (`PaymentMigrationTest`, `FeeAdminApiTest`, `LimitPolicyMigrationTest`,
+  `NotificationStoreIntegrationTest`,
+  `LedgerPaymentForeignKeyMigrationTest`) now expect V11.
+
+That last group was found by running, not guessed: focused
+`SettlementLookupTest,SettlementReportTest` passed **20/20** (4 + 16),
+but the first full `verify -B` failed with **353 run, 8 failures,
+0 errors** — every failure was a migration test expecting the version
+list to end at `"10"` while the actual list ended `…, "10", "11"]`,
+because a fresh database now legitimately ends at V11. Updating those
+pinned expectations (lists, ranges, latest-version assertions and
+method names) is the required maintenance for enabling V11 by default,
+the same change the earlier V10 activation needed; keeping V11 out of
+the default scan while defaulting persistence on was rejected because
+reconciliation would then fail at runtime on missing tables. After the
+test-only fix the affected classes passed **46/46**.
+
+Observed validation: Spotless BUILD SUCCESS; focused lookup + report
+**20/20**; full `.\mvnw.cmd verify -B` passed **353 tests, 0 failures,
+0 errors, 0 skipped**, coverage checks passed, `target/app.jar` built,
+BUILD SUCCESS (4m07s, exit 0).
+
+Not yet proven: HC7's end-to-end proof — a real settlement file compared
+against real payment rows flagging the discrepancy for support — is
+still pending (`SettlementReportTest` drives reconciliation through its
+`@Primary` fake lookup), so HC7 remains Partial in the evidence index.
+The production pieces are now in place for that run: a live
+`PaymentLookupPort`, V11 tables in the default Flyway scan and
+reconciliation persistence on by default. Remaining E4 work: the
 Support read endpoint, the `PaymentOutcome.v1` after-commit publisher,
-and enabling callbacks/reconciliation by default.
+and enabling live callbacks by default.
 
 ## K6 - data ownership and rollback evidence
 
