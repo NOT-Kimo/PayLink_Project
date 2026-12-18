@@ -3049,3 +3049,62 @@ AI session did not claim a live human pairing session):
   human practice with ElSayed/Alaa remains to be signed off separately.
 - No payment/demo/notification code, CI workflow, shared Compose/YAML hotspot,
   README or Flyway migration was edited.
+
+## A3 - TopUpNet callback activation and HC6 end-to-end proof
+
+**Baseline:** `6c303eb` on `feat/a3-callback-activation` (fast-forward synced
+with `origin/main`, including PR #58 settlement lookup/V11 and PR #60 demo
+payment flows before commits).
+
+**Approved edits**
+
+- `src/test/java/com/paylink/integration/TopUpCallbackEndToEndTest.java`:
+  real Spring Boot/PostgreSQL/Testcontainers test using the default
+  configuration, a TopUpNet HTTP stub, the production callback controller and
+  the real `PaymentResolutionService`.
+- `src/main/resources/application.yml`: enable callbacks by default
+  (`paylink.integration.callbacks.enabled=true`) and give the local-demo token
+  a matching default (`local-topupnet-callback-token`; override with
+  `PAYLINK_TOPUPNET_CALLBACK_TOKEN`).
+- `docker-compose.yml`: pass the same token env var to the app and TopUpNet
+  mock (`PAYLINK_TOPUPNET_CALLBACK_TOKEN`).
+- `.env.example`: document the local-demo shared token.
+
+**Red/green TDD cycle**
+
+- Red commit `6b3d6f2`: before enabling callbacks, the new end-to-end test
+  failed with `Status expected:<401> but was:<404>` because the callback route
+  was disabled by default.
+- Green commit `0d59b97`: after enabling the callback configuration and
+  sharing the local-demo token in Compose, the test passes.
+
+**Observed behavior (HC6)**
+
+1. A synthetic customer tops up `500.00`, gets a TopUpNet quote, and submits a
+   payment. The real TopUpNet adapter posts `amountEgp: "50.00"` to the stub's
+   `/v1/topups`; the payment becomes `SentToBiller` with a hold.
+2. A callback with a wrong `X-Mock-Callback-Token` returns `401` and stores no
+   callback event.
+3. A valid `SUCCESS` callback with the default token returns `200`
+   `PROCESSED`/`CONFIRMED`: the payment becomes `Completed`, the hold becomes
+   `CAPTURED`, exactly one capture journal and one `RESOLUTION` attempt exist,
+   and the wallet reflects one debit.
+4. Replaying the same callback returns `200` `DUPLICATE` with `duplicate_count`
+   1, the same `first_received_at`, and no second capture, resolution attempt,
+   journal, or balance change.
+5. `TopUpCallbackTest` (12/12) covers validation, dedupe, conflict and
+   concurrent/duplicate behavior; `TopUpNetContractTest` (6/6) covers the
+   mock's double-callback contract.
+
+**Validation actually run on the synced working tree**
+
+| Command | Result |
+|---|---|
+| `.\mvnw.cmd "-Dtest=TopUpCallbackEndToEndTest,TopUpCallbackTest,SettlementLookupTest" test -B` | 17/17 passed (1 + 12 + 4) |
+| `.\mvnw.cmd -f mock-billers\topupnet\pom.xml test -B` | 6/6 passed |
+| `docker compose config --quiet` | exit 0 |
+| `.\mvnw.cmd verify -B` | **358 tests, 0 failures, 0 errors, 0 skipped**; Spotless and coverage passed; `target/app.jar` built; BUILD SUCCESS |
+
+No push or PR was created in this slice. HC6 is marked **Proven**; the rest of
+Phase 2's pending HC/notification gaps remain as recorded in
+`evidence-index.md`.
