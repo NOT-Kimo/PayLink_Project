@@ -44,6 +44,26 @@ into the default migration path, so the store, scheduler, and after-commit
 listener now register at normal startup (see the
 [Z2 activation evidence](../phase-2/evidence.md#z2---v10-activation-in-the-default-flyway-path)).
 
+## Stage A to Stage B cutover
+
+PR #67 (`d529857`) wired the production in-process `PaymentOutcome.v1`
+publisher after commit (Stage A). PR #73 (`b77ea93`) added the V12
+transactional outbox, confirm/retry relay and RabbitMQ consumers:
+`PaymentResolutionService` and settlement intake write `outbox_events` in the
+same transaction, `OutboxRelay` publishes with confirms, and the notification
+and reconciliation consumers deduplicate before effects. Compose enables the
+relay and both consumers by default (`PAYLINK_EVENTS_RELAY_ENABLED`,
+`PAYLINK_NOTIFICATIONS_BROKER_ENABLED`,
+`PAYLINK_RECONCILIATION_BROKER_ENABLED=true`); non-Compose tests keep Stage A
+defaults.
+
+Live check on the deployed `paylink-local` stack at `b77ea93` (run 50337132652):
+probe payment `PL-612F68B4CE314A1BA5BDD6DDCE9FC5F1` produced one published
+outbox row (`attempt_count=1`), SMS `payment.outcome.v1.COMPLETED.SMS` reached
+`SENT`, and both `paylink.notifications` and `paylink.reconciliation` queues
+had one consumer with their `paylink.events` bindings present. Push-token
+destinations remain fixture-only until `AccountContact` carries a device token.
+
 ## Final code and tests
 
 - [PaymentOutcomeNotifier](../../src/main/java/com/paylink/notification/domain/PaymentOutcomeNotifier.java)
@@ -51,10 +71,18 @@ listener now register at normal startup (see the
 - [NotificationDelivery](../../src/main/java/com/paylink/notification/domain/NotificationDelivery.java)
 - [JpaNotificationStore](../../src/main/java/com/paylink/notification/infrastructure/JpaNotificationStore.java)
 - [NotificationReadPort](../../src/main/java/com/paylink/notification/api/NotificationReadPort.java)
+- [OutboxPort](../../src/main/java/com/paylink/events/api/OutboxPort.java)
+- [JdbcOutboxAdapter](../../src/main/java/com/paylink/events/infrastructure/JdbcOutboxAdapter.java)
+- [OutboxRelay](../../src/main/java/com/paylink/events/infrastructure/OutboxRelay.java)
+- [PaymentOutcomeBrokerListener](../../src/main/java/com/paylink/notification/infrastructure/PaymentOutcomeBrokerListener.java)
+- [SettlementFileReadyBrokerListener](../../src/main/java/com/paylink/reconciliation/infrastructure/SettlementFileReadyBrokerListener.java)
 - [PaymentOutcomeNotifierTest](../../src/test/java/com/paylink/notification/PaymentOutcomeNotifierTest.java)
 - [NotificationDeliveryTest](../../src/test/java/com/paylink/notification/NotificationDeliveryTest.java)
 - [NotificationStoreIntegrationTest](../../src/test/java/com/paylink/notification/infrastructure/NotificationStoreIntegrationTest.java)
+- [OutboxDeliveryTest](../../src/test/java/com/paylink/outbox/OutboxDeliveryTest.java)
+- [SettlementFileReadyBrokerListenerTest](../../src/test/java/com/paylink/reconciliation/infrastructure/SettlementFileReadyBrokerListenerTest.java)
 - [Z2 evidence](../phase-2/evidence.md#z2---notification-delivery-fr-22-fr-23-hc5-domain-behaviour)
+- [E5 outbox and broker cutover evidence](../phase-2/evidence.md#e5--transactional-outbox-relay-and-broker-cutover)
 
 The tree at `6eb4af4` passed `.\mvnw.cmd clean verify -B` with **96 tests**, no
 failures, errors or skips. All fixtures are synthetic. The full HC5 payment and
