@@ -20,7 +20,9 @@ class NotificationConfiguration {
   NotificationDelivery notificationDelivery(NotificationProperties properties) {
     Map<NotificationChannel, NotificationTransport> transports =
         Map.of(
-            NotificationChannel.SMS, new MockNotificationTransport(NotificationChannel.SMS, 0),
+            NotificationChannel.SMS,
+                new MockNotificationTransport(
+                    NotificationChannel.SMS, properties.simulatedSmsFailures()),
             NotificationChannel.EMAIL, new MockNotificationTransport(NotificationChannel.EMAIL, 0),
             NotificationChannel.PUSH, new MockNotificationTransport(NotificationChannel.PUSH, 0));
     return new NotificationDelivery(transports, properties.retryCount(), properties.retryDelay());

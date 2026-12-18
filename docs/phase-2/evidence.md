@@ -3408,3 +3408,14 @@ bills `3000.00` and `2500.00` against a `5000.00` BASIC daily limit produce one
 and a non-negative available balance. This slice does not add the agent-assisted
 payment endpoint (C/E3), payment outcome publisher (B4), remaining B5 end-to-end
 proofs or E5 outbox/relay/consumer work.
+
+## K2 follow-up hardening (Karim lane)
+
+On 2026-12-18, on `feat/hc-payment-events` after syncing `origin/main` through PR #64 (`bff7178`), velocity-block audit and real biller inquiry are taken from PR #64 and were not duplicated. The remaining unique Karim follow-ups kept on this branch are:
+
+- **K2 shared-port hardening:** `ClaimResult.Status.IN_PROGRESS` is returned for an existing committed `CLAIMED` row with the same request hash instead of treating it as `NEW`. `TopUpService` and `PaymentAdmissionService` return `409 IDEMPOTENCY_IN_PROGRESS` without posting money; finish followed by retry still replays the saved response.
+- **Admin audit test hardening:** `AdminAuditApiTest` covers default limit 50, malformed `from`/`to`/UUID filters, `from >= to`, and equal-`occurred_at` tie-breaking by descending id.
+- **Tests:** `IdempotencyPortIntegrationTest` committed-`CLAIMED` regression and `AdminAuditApiTest` hardening; our HC/events acceptance tests remain on the branch with explicit fixture opt-ins where PR #64 changed the inquiry default.
+- **Validation actually run:** focused Karim set passed **47/47, 0 failures/errors/skips**, `BUILD SUCCESS` before PR #64 sync. After syncing PR #64 (`bff7178`) and removing duplicate velocity/inquiry changes, the focused set (Karim unique tests plus HC1/HC2/HC3/HC5/HC6/HC7/HC8 and SupportPaymentApiTest) passed **51/51, 0 failures/errors/skips**, `BUILD SUCCESS`; full `.\mvnw.cmd verify -B` passed **393 tests, 0 failures, 0 errors, 0 skipped**, Spotless and domain coverage met, `target/app.jar` built, `BUILD SUCCESS`.
+
+Not done in this slice: the K2 later migration (drop redundant `idempotency_records_lookup_idx`; add `audit_events (occurred_at DESC, id DESC)` and `actor_account_id` indexes) remains pending migration-number coordination because V12 is reserved for the Stage B outbox. K6 hosted deploy/rollback and human pairing remain external blockers recorded in the K6 section.

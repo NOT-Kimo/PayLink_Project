@@ -14,6 +14,7 @@ public record ClaimResult(Status status, Optional<UUID> claimId, Optional<SavedR
 
   public enum Status {
     NEW,
+    IN_PROGRESS,
     REPLAY,
     CONFLICT
   }

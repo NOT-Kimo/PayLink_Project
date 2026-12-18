@@ -106,6 +106,7 @@ public interface PaymentStore {
       UUID id,
       String reference,
       UUID serviceId,
+      UUID customerAccountId,
       PaymentState status,
       BigDecimal billAmount,
       BigDecimal feeAmount,

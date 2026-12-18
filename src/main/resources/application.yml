@@ -74,6 +74,7 @@ paylink:
     retry-count: ${PAYLINK_NOTIFICATIONS_RETRY_COUNT:3}
     retry-delay: ${PAYLINK_NOTIFICATIONS_RETRY_DELAY:1m}
     poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
+    simulated-sms-failures: ${PAYLINK_NOTIFICATIONS_SIMULATED_SMS_FAILURES:0}
     # Stage B broker consumer (Z3 prep). Enable only after the V12 outbox
     # publisher lands; Stage A in-app intake stays active until then.
     broker-enabled: ${PAYLINK_NOTIFICATIONS_BROKER_ENABLED:false}

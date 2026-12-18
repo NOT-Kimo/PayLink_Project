@@ -117,6 +117,16 @@ public class PaymentAdmissionService {
                   "message",
                   "This idempotency key was already used for a different request.")));
     }
+    if (claim.status() == ClaimResult.Status.IN_PROGRESS) {
+      return new AdmissionOutcome(
+          409,
+          json.writeValueAsString(
+              Map.of(
+                  "code",
+                  "IDEMPOTENCY_IN_PROGRESS",
+                  "message",
+                  "This idempotency key is still being processed.")));
+    }
     if (claim.status() == ClaimResult.Status.REPLAY) {
       SavedResponse saved = claim.response().orElseThrow();
       return new AdmissionOutcome(saved.status(), saved.body());
