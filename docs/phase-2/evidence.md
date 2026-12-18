@@ -2140,6 +2140,48 @@ no outcome event yet) and the broker switch of the same handler (V12 outbox).
 Push-device destinations still have no `AccountContact` push-token field, so
 push remains fixture-only in the real-port test.
 
+## Z6 - Demo payment half enabled (full flows live-tested)
+
+On 2026-12-18 the `feat/demo-payment-flip` branch, based on `8220f38`
+(PR #56), flips the demo payment half on now that the payments flow has
+merged (dispatch PR #53, resolution PR #54, Unknown retry PR #55,
+ElectroCo v2 PR #50): `PAYLINK_DEMO_PAYMENT_ENABLED` defaults to `true`
+(set it `false` to run only register/login/top-up/wallet, exit 3), the
+BLOCKED text is replaced, and the README limitation paragraph is removed.
+Inquiry still uses the fixture biller adapter (350.00 EGP by default);
+submit/status go to the live mock adapters.
+
+Live testing against the Compose stack found and fixed three real issues
+in the previously guarded code path:
+
+1. **Poll window too short.** Payments were observed going
+   `SentToBiller` → `Unknown` at the 10s dispatch deadline and resolving
+   only on the first scheduled status-query retry (+1m; attempts in
+   `biller_attempts`: SUBMIT then STATUS_QUERY/RESOLUTION ~83s later,
+   payment ends `Completed`). The poll window is now 60 attempts × 2s with
+   a comment explaining the retry-driven resolution.
+2. **Status literals are TitleCase.** The merged status endpoint returns
+   `Completed`/`Refunded`/`SentToBiller`/`Unknown` (matching the
+   `payments_status_check` enum), not uppercase — terminal/intermediate
+   comparisons updated (`Failed` remains an intermediate state in refund
+   mode: lifecycle `Failed -> Refunded`).
+3. Earlier first-half bugs carried over (11-digit phone; top-up HTTP 201).
+
+Final live results (Git Bash, stack with login enabled):
+
+| Run | Result |
+|---|---|
+| `./scripts/demo.sh success` | quote `bill=350.00 fee=2.50 total=352.50`, payment `SentToBiller → Unknown → Completed` via retry, wallet `available=147.50 held=0.00`, **exit 0** |
+| `./scripts/demo.sh refund` | AquaCo refusal payment `SentToBiller → Unknown → Refunded` via retry, wallet `available=500.00 held=0.00` restored, **exit 0** |
+| token-leak grep over captured outputs | 0 matches (`eyJ`/`Bearer`) |
+
+`bash -n` clean. No Java/config changed. Still blocked: SMS/push receipt
+assertion in the demo (no production `PaymentOutcome` publisher on `main`
+yet — grep finds only the record, notifier, and listener), the workload
+measurement, and the video. The observed submit-to-resolution latency via
+the +1m retry is recorded here as observed behavior of the merged
+dispatch/resolution flow, not changed by this demo-only branch.
+
 ## A5 - ElectroCo v2 isolated change (change request, section 4.2)
 
 On `feat/electroco-v2` from green `main` at `e9c6c50` (saved v1 baseline),
