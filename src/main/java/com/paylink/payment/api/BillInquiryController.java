@@ -3,6 +3,8 @@ package com.paylink.payment.api;
 import com.paylink.payment.domain.BillInquiryService;
 import com.paylink.payment.domain.BillInquiryService.BillerInquiryFailedException;
 import com.paylink.payment.domain.BillInquiryService.BillerUnavailableException;
+import com.paylink.payment.domain.BillInquiryService.CustomerBlockedException;
+import com.paylink.payment.domain.BillInquiryService.CustomerNotFoundException;
 import com.paylink.payment.domain.BillInquiryService.InquiryNotFoundException;
 import com.paylink.payment.domain.BillInquiryService.InvalidInquiryException;
 import com.paylink.payment.domain.BillInquiryService.ServiceInactiveException;
@@ -29,27 +31,52 @@ class BillInquiryController {
   @PostMapping("/api/v1/bill-inquiries")
   ResponseEntity<BillInquiryResponse> inquire(
       @RequestBody(required = false) BillInquiryRequest request, HttpServletRequest http) {
-    UUID accountId = customerAccountId(http);
-    return ResponseEntity.ok(inquiries.inquire(accountId, request));
+    Actor actor = actor(http);
+    UUID customerId = targetCustomerId(actor, request);
+    return ResponseEntity.ok(
+        inquiries.inquire(actor.accountId(), actor.role(), customerId, request));
   }
 
-  private static UUID customerAccountId(HttpServletRequest request) {
+  private static Actor actor(HttpServletRequest request) {
     Principal principal = request.getUserPrincipal();
     if (principal == null || principal.getName() == null) {
       throw new InquiryAccessException(
           HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication is required");
     }
-    if (!request.isUserInRole("CUSTOMER")) {
-      throw new InquiryAccessException(
-          HttpStatus.FORBIDDEN, "FORBIDDEN", "Only customers can inquire about bills");
-    }
+    UUID accountId;
     try {
-      return UUID.fromString(principal.getName());
+      accountId = UUID.fromString(principal.getName());
     } catch (IllegalArgumentException invalid) {
       throw new InquiryAccessException(
           HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Invalid account identity");
     }
+    if (request.isUserInRole("CUSTOMER")) {
+      return new Actor(accountId, "CUSTOMER");
+    }
+    if (request.isUserInRole("AGENT")) {
+      return new Actor(accountId, "AGENT");
+    }
+    throw new InquiryAccessException(
+        HttpStatus.FORBIDDEN, "FORBIDDEN", "Only customers and agents can inquire about bills");
   }
+
+  private static UUID targetCustomerId(Actor actor, BillInquiryRequest request) {
+    if ("CUSTOMER".equals(actor.role())) {
+      if (request != null
+          && request.customerId() != null
+          && !request.customerId().equals(actor.accountId())) {
+        throw new InquiryAccessException(
+            HttpStatus.FORBIDDEN, "FORBIDDEN", "Customers can only inquire for their own account");
+      }
+      return actor.accountId();
+    }
+    if (request == null || request.customerId() == null) {
+      throw new InvalidInquiryException("customerId is required for agent inquiries");
+    }
+    return request.customerId();
+  }
+
+  record Actor(UUID accountId, String role) {}
 
   @ExceptionHandler(InquiryAccessException.class)
   ResponseEntity<ErrorBody> accessProblem(InquiryAccessException exception) {
@@ -73,6 +100,18 @@ class BillInquiryController {
   ResponseEntity<ErrorBody> notFound(InquiryNotFoundException exception) {
     return ResponseEntity.status(HttpStatus.NOT_FOUND)
         .body(new ErrorBody("NOT_FOUND", exception.getMessage()));
+  }
+
+  @ExceptionHandler(CustomerNotFoundException.class)
+  ResponseEntity<ErrorBody> customerNotFound(CustomerNotFoundException exception) {
+    return ResponseEntity.status(HttpStatus.NOT_FOUND)
+        .body(new ErrorBody("NOT_FOUND", exception.getMessage()));
+  }
+
+  @ExceptionHandler(CustomerBlockedException.class)
+  ResponseEntity<ErrorBody> customerBlocked(CustomerBlockedException exception) {
+    return ResponseEntity.status(HttpStatus.FORBIDDEN)
+        .body(new ErrorBody("ACCOUNT_BLOCKED", exception.getMessage()));
   }
 
   @ExceptionHandler(ServiceInactiveException.class)

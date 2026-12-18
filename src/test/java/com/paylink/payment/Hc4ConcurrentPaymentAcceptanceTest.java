@@ -64,7 +64,11 @@ import tools.jackson.databind.ObjectMapper;
  * winner is pending, available stays 147.50 and held stays 352.50. Confirming the winner captures
  * the hold exactly once with no negative balance or duplicate journal.
  */
-@SpringBootTest(properties = {"paylink.payments.dispatch-deadline=42s"})
+@SpringBootTest(
+    properties = {
+      "paylink.payments.dispatch-deadline=42s",
+      "paylink.billers.inquiry.fixture-enabled=true"
+    })
 @Testcontainers
 class Hc4ConcurrentPaymentAcceptanceTest {
 

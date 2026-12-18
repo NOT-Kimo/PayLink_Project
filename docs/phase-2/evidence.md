@@ -3279,3 +3279,82 @@ payment flows before commits).
 No push or PR was created in this slice. HC6 is marked **Proven**; the rest of
 Phase 2's pending HC/notification gaps remain as recorded in
 `evidence-index.md`.
+
+## E1/E2 gaps — real biller inquiry, agent inquiry, EGP currency, audited velocity blocks and concurrent daily-limit proof
+
+On 2026-12-18, local branch `feat/e1-e2-gaps` started from `origin/main`
+`1920037` (PR #61 callback activation). Red commit `966b523`
+(`test: cover inquiry currency, agent inquiry, real biller wiring, velocity audit and daily-limit race (OpenCode)`)
+added or extended tests for the five remaining E1/E2 gaps. Focused
+`.\mvnw.cmd "-Dtest=BillInquiryApiTest,BillerInquiryIntegrationTest,AccountAccessPortIntegrationTest,FraudAdmissionServiceIntegrationTest,DailyLimitConcurrencyAcceptanceTest" test -B`
+ran **28 tests: 9 failures, 2 errors, 0 skipped**:
+
+- `BillInquiryApiTest` (8 run, 4 failures + 2 errors): missing `currency`
+  (`JsonNode No value for property 'currency'`); agent inquiry still `403`
+  without `customerId` support; missing agent `customerId` still `403` instead
+  of `400`; customer sending another account's `customerId` still `200`.
+- `BillerInquiryIntegrationTest` (3 run, 3 failures): default inquiry still
+  used the `350.00` fixture and never called the mocked `BillerPort`; a
+  biller failure returned `200` instead of `503`.
+- `FraudAdmissionServiceIntegrationTest` (7 run, 1 failure) and
+  `AccountAccessPortIntegrationTest` (9 run, 1 failure): velocity-block
+  `ACCOUNT_VELOCITY_BLOCKED` audit count was `0` instead of `1`.
+- `DailyLimitConcurrencyAcceptanceTest` (1 run, 1 passed immediately):
+  proof-only test — the existing customer lock already serialized the two
+  same-day payments correctly, so no production change was needed for it.
+
+Green commit `1d8d63e`
+(`feat: wire real biller inquiry, agent inquiry currency, and velocity block audit (OpenCode)`):
+
+- `BillInquiryResponse` adds `currency`; `BillInquiryService` returns the
+  constant `EGP` (consistent with the database EGP-only constraint and
+  decision 9).
+- `BillInquiryRequest` adds optional `customerId`. `BillInquiryController`
+  accepts `CUSTOMER` (own account only; another `customerId` gets
+  `403 FORBIDDEN`) and `AGENT` (requires `customerId`, else
+  `400 VALIDATION_ERROR`); other roles stay `403`. `BillInquiryService`
+  checks the target through `AccountAccessPort` as an active, unrestricted
+  `CUSTOMER` else `404 NOT_FOUND` or `403 ACCOUNT_BLOCKED`, and stores
+  `customer_account_id = target` plus `initiated_by_account_id = actor`.
+- New `BillerPortInquiryAdapter` delegates to integration `BillerPort.inquire`;
+  only `CONFIRMED` with an amount becomes a `QuotedBill` (biller reference
+  optional, as with TopUpNet). Anything else returns empty, mapped to
+  `503 BILLER_UNAVAILABLE` without persisting. `PaymentConfiguration` registers
+  this adapter by default; `FixtureBillerInquiryAdapter` is opt-in through
+  `paylink.billers.inquiry.fixture-enabled=true` and the `application.yml`
+  default is now `false`.
+- `AccountAccessService` now injects `AuditPort` and appends one
+  `ACCOUNT_VELOCITY_BLOCKED` audit row (`subject_type = ACCOUNT`, customer ID,
+  actor/reason/correlation from `AuditContext`, metadata `source = VELOCITY`,
+  `reasonCode = VELOCITY_LIMIT`, `blockedUntil`) only when the block result is
+  `APPLIED`. Manual-block preservation, disabled accounts and invalid targets
+  append no velocity audit row.
+- Existing fixture-dependent payment tests, plus B3's `SupportPaymentApiTest`
+  after the merge, explicitly opt into the fixture property.
+
+Two honest validation corrections happened during green/merge work:
+`BillerInquiryIntegrationTest`'s "failure saves nothing" check first counted
+all inquiries for the shared test customer and saw one row left by another test
+in the same class; it now compares before/after counts. `SupportPaymentApiTest`
+on `origin/main` relied on the fixture default and was given the same explicit
+fixture opt-in during merge `fb7c2ec`.
+
+| Validation | Result |
+|---|---|
+| Focused red run (5 classes) | 28 run: 9 failures, 2 errors, 0 skipped; daily-limit proof passed 1/1 |
+| Focused green run (6 classes: adds `BillInquiryUnavailableApiTest`) | 29 passed, 0 failures/errors/skips |
+| Pre-merge full `.\mvnw.cmd verify -B` on green tree | **367 tests, 0 failures, 0 errors, 0 skipped**; Spotless and coverage met; `target/app.jar` built; BUILD SUCCESS |
+| Focused merge set (`SupportPaymentApiTest,TopUpCallbackEndToEndTest,NotificationBrokerIntegrationTest,PaymentOutcomeBrokerListenerTest`) | 14 passed, 0 failures/errors/skips |
+| Full `.\mvnw.cmd verify -B` after merging `origin/main` `56263e0` (merge `fb7c2ec`) | **380 tests, 0 failures, 0 errors, 0 skipped**; Spotless and coverage met; `target/app.jar` built; BUILD SUCCESS |
+
+What is proven: bill inquiry responses include `EGP`; customers and agents can
+inquire with the target customer and initiator stored correctly; agents cannot
+inquire without a valid active customer; default inquiry goes through the real
+normalized `BillerPort` and fails closed with `503` when no quote is produced;
+applied velocity blocks leave an audit row in the same transaction (and
+non-applied cases leave none); two simultaneous same-wallet admissions with
+bills `3000.00` and `2500.00` against a `5000.00` BASIC daily limit produce one
+`202 FundsHeld` and one persisted `422 DAILY_LIMIT_EXCEEDED Rejected`, one hold,
+and a non-negative available balance. This slice does not add the agent-assisted
+payment endpoint (C/E3), payment outcome publisher (B4), remaining B5 end-to-end
+proofs or E5 outbox/relay/consumer work.

@@ -36,7 +36,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest
+@SpringBootTest(properties = "paylink.billers.inquiry.fixture-enabled=true")
 @Testcontainers
 class BillInquiryApiTest {
 
@@ -75,8 +75,11 @@ class BillInquiryApiTest {
 
   private MockMvc mvc;
   private static UUID customerAccountId;
+  private static UUID agentAccountId;
+  private static UUID supportAccountId;
   private static String customerToken;
   private static String agentToken;
+  private static String supportToken;
 
   @BeforeEach
   void setUp() throws Exception {
@@ -104,6 +107,7 @@ class BillInquiryApiTest {
     assertThat(body.required("billAmount").asString()).isEqualTo("350.00");
     assertThat(body.required("fee").asString()).isEqualTo("2.50");
     assertThat(body.required("total").asString()).isEqualTo("352.50");
+    assertThat(body.required("currency").asString()).isEqualTo("EGP");
     assertThat(expiresAt).isEqualTo(NOW.plus(Duration.ofMinutes(5)));
 
     Map<String, Object> row =
@@ -209,11 +213,117 @@ class BillInquiryApiTest {
     JsonNode forbidden =
         read(
             post(INQUIRIES)
-                .with(bearer(agentToken))
+                .with(bearer(supportToken))
                 .contentType(APPLICATION_JSON)
                 .content(requestBody),
             403);
     assertThat(forbidden.required("code").asString()).isEqualTo("FORBIDDEN");
+
+    JsonNode missingCustomer =
+        read(
+            post(INQUIRIES)
+                .with(bearer(agentToken))
+                .contentType(APPLICATION_JSON)
+                .content(requestBody),
+            400);
+    assertThat(missingCustomer.required("code").asString()).isEqualTo("VALIDATION_ERROR");
+  }
+
+  @Test
+  void agentInquiresForCustomerAndQuoteIsStoredForTargetCustomer() throws Exception {
+    JsonNode body = agentInquiry(customerAccountId, 200);
+
+    UUID quoteId = UUID.fromString(body.required("quoteId").asString());
+    assertThat(body.required("billerReference").asString()).isEqualTo("EL-INV-1000000001");
+    assertThat(body.required("billAmount").asString()).isEqualTo("350.00");
+    assertThat(body.required("fee").asString()).isEqualTo("2.50");
+    assertThat(body.required("total").asString()).isEqualTo("352.50");
+    assertThat(body.required("currency").asString()).isEqualTo("EGP");
+
+    Map<String, Object> row =
+        jdbc.queryForMap(
+            """
+            SELECT customer_account_id, initiated_by_account_id, status
+            FROM bill_inquiries WHERE id = ?
+            """,
+            quoteId);
+    assertThat(row.get("customer_account_id")).isEqualTo(customerAccountId);
+    assertThat(row.get("initiated_by_account_id")).isEqualTo(agentAccountId);
+    assertThat(row.get("status")).isEqualTo("QUOTED");
+  }
+
+  @Test
+  void customerCannotInquireForAnotherCustomerId() throws Exception {
+    int before = countInquiries();
+
+    JsonNode body =
+        read(
+            post(INQUIRIES)
+                .with(bearer(customerToken))
+                .contentType(APPLICATION_JSON)
+                .content(
+                    """
+                    {"customerId":"%s","billerCode":"ELECTROCO","serviceCode":"ELECTRICITY",
+                     "inputs":{"meter_number":"1000000001"}}
+                    """
+                        .formatted(agentAccountId)),
+            403);
+
+    assertThat(body.required("code").asString()).isEqualTo("FORBIDDEN");
+    assertThat(countInquiries()).isEqualTo(before);
+  }
+
+  @Test
+  void customerMaySendOwnCustomerId() throws Exception {
+    JsonNode body =
+        read(
+            post(INQUIRIES)
+                .with(bearer(customerToken))
+                .contentType(APPLICATION_JSON)
+                .content(
+                    """
+                    {"customerId":"%s","billerCode":"ELECTROCO","serviceCode":"ELECTRICITY",
+                     "inputs":{"meter_number":"1000000001"}}
+                    """
+                        .formatted(customerAccountId)),
+            200);
+
+    UUID quoteId = UUID.fromString(body.required("quoteId").asString());
+    assertThat(body.required("currency").asString()).isEqualTo("EGP");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT customer_account_id FROM bill_inquiries WHERE id = ?", UUID.class, quoteId))
+        .isEqualTo(customerAccountId);
+  }
+
+  @Test
+  void agentInquiryRejectsUnknownNonCustomerAndBlockedTargets() throws Exception {
+    int before = countInquiries();
+
+    JsonNode unknown = agentInquiry(UUID.randomUUID(), 404);
+    assertThat(unknown.required("code").asString()).isEqualTo("NOT_FOUND");
+
+    JsonNode nonCustomer = agentInquiry(supportAccountId, 404);
+    assertThat(nonCustomer.required("code").asString()).isEqualTo("NOT_FOUND");
+
+    UUID blockedId = register("inquiry.blocked@example.test", "01000000084");
+    jdbc.update(
+        """
+        UPDATE accounts
+        SET is_blocked = TRUE,
+            block_source = 'MANUAL',
+            block_reason_code = 'MANUAL_REVIEW',
+            block_reason = 'Synthetic manual review',
+            blocked_by_account_id = ?,
+            blocked_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """,
+        supportAccountId,
+        blockedId);
+    JsonNode blocked = agentInquiry(blockedId, 403);
+    assertThat(blocked.required("code").asString()).isEqualTo("ACCOUNT_BLOCKED");
+
+    assertThat(countInquiries()).isEqualTo(before);
   }
 
   private void authenticate() throws Exception {
@@ -221,11 +331,27 @@ class BillInquiryApiTest {
       return;
     }
     customerAccountId = register("inquiry.customer@example.test", "01000000081");
-    register("inquiry.agent@example.test", "01000000082");
-    jdbc.update(
-        "UPDATE accounts SET account_type = 'AGENT' WHERE email = 'inquiry.agent@example.test'");
+    agentAccountId = register("inquiry.agent@example.test", "01000000082");
+    supportAccountId = register("inquiry.support@example.test", "01000000085");
+    jdbc.update("UPDATE accounts SET account_type = 'AGENT' WHERE id = ?", agentAccountId);
+    jdbc.update("UPDATE accounts SET account_type = 'SUPPORT' WHERE id = ?", supportAccountId);
     customerToken = login("inquiry.customer@example.test");
     agentToken = login("inquiry.agent@example.test");
+    supportToken = login("inquiry.support@example.test");
+  }
+
+  private JsonNode agentInquiry(UUID customerId, int expectedStatus) throws Exception {
+    return read(
+        post(INQUIRIES)
+            .with(bearer(agentToken))
+            .contentType(APPLICATION_JSON)
+            .content(
+                """
+                {"customerId":"%s","billerCode":"ELECTROCO","serviceCode":"ELECTRICITY",
+                 "inputs":{"meter_number":"1000000001"}}
+                """
+                    .formatted(customerId)),
+        expectedStatus);
   }
 
   private UUID register(String email, String phone) throws Exception {
