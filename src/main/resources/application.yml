@@ -17,6 +17,9 @@ spring:
 
   flyway:
     enabled: true
+    locations:
+      - classpath:db/migration
+      - classpath:db/reconciliation
     placeholders:
       feeElectricityServiceId: "${PAYLINK_FEE_ELECTRICITY_SERVICE_ID:00000000-0000-0000-0000-000000000001}"
       feeWaterServiceId: "${PAYLINK_FEE_WATER_SERVICE_ID:00000000-0000-0000-0000-000000000002}"
@@ -61,8 +64,9 @@ paylink:
     retry-delay: ${PAYLINK_NOTIFICATIONS_RETRY_DELAY:1m}
     poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
   reconciliation:
-    # V11 stays outside the default Flyway scan until V7-V10 land.
-    persistence-enabled: ${PAYLINK_RECONCILIATION_PERSISTENCE_ENABLED:false}
+    # V11 settlement tables run in the default Flyway scan (db/reconciliation)
+    # and the settlement lookup port is in production, so persistence is on.
+    persistence-enabled: ${PAYLINK_RECONCILIATION_PERSISTENCE_ENABLED:true}
     settlement-dir: ${PAYLINK_SETTLEMENT_DIR:}
     cron: "${PAYLINK_RECONCILIATION_CRON:0 0 1 * * *}"
   integration:
