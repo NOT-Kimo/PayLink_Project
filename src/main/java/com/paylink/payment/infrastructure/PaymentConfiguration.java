@@ -4,11 +4,13 @@ import com.paylink.biller.api.CatalogPort;
 import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fraud.domain.FraudAdmissionService;
 import com.paylink.integration.api.BillerPort;
+import com.paylink.payment.api.PaymentResultPort;
 import com.paylink.payment.domain.BillInquiryService;
 import com.paylink.payment.domain.BillInquiryStore;
 import com.paylink.payment.domain.BillerInquiryPort;
 import com.paylink.payment.domain.PaymentAdmissionService;
 import com.paylink.payment.domain.PaymentDispatchService;
+import com.paylink.payment.domain.PaymentResolutionService;
 import com.paylink.payment.domain.PaymentStatusService;
 import com.paylink.payment.domain.PaymentStore;
 import com.paylink.wallet.api.AccountAccessPort;
@@ -122,5 +124,10 @@ class PaymentConfiguration {
       matchIfMissing = true)
   ApplicationRunner paymentDispatchRecoveryRunner(PaymentDispatchService dispatch) {
     return args -> dispatch.resumePending();
+  }
+
+  @Bean
+  PaymentResultPort paymentResultPort() {
+    return new PaymentResolutionService();
   }
 }
