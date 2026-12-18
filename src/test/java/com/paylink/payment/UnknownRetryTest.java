@@ -57,7 +57,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest(properties = {"paylink.payments.retry-worker-enabled=false"})
+@SpringBootTest(
+    properties = {
+      "paylink.payments.retry-worker-enabled=false",
+      "paylink.billers.inquiry.fixture-enabled=true"
+    })
 @Import(UnknownRetryTest.ClockConfig.class)
 @Testcontainers
 class UnknownRetryTest {

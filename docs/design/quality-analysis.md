@@ -40,9 +40,11 @@ numbers until measured.
 
 - **Biller outage:** `BillerContractTest` (6 cases on `main`) exercises the
   normalized ElectroCo, AquaCo and TopUpNet adapters against a local HTTP stub,
-  including refusal mapping and timeouts. The bill-inquiry fixture (merged via
-  PR #33) returns `503 BILLER_UNAVAILABLE` when disabled or unavailable, and
-  admission rejects fraud/insufficient-funds cases before any biller call. On
+  including refusal mapping and timeouts. Bill inquiry now uses the real
+  normalized `BillerPort` adapters by default on `feat/e1-e2-gaps`, returning
+  `503 BILLER_UNAVAILABLE` without saving when a provider fails or returns no
+  amount; the fixed fixture is explicit test opt-in. Admission rejects
+  fraud/insufficient-funds cases before any biller call. On
   `feat/payment-dispatch`, admission claims `SentToBiller` with a configured
   deadline and a started `SUBMIT` attempt before calling the biller outside the
   transaction; an ambiguous submit (`NO_FINAL_RESULT` or thrown exception)
@@ -80,13 +82,22 @@ numbers until measured.
   injects audit-insert failures and proves that reserve, top-up and release
   attempts roll back completely and can be retried safely. This is direct
   evidence that an audit failure cannot leave an unaudited money posting.
+  On `feat/e1-e2-gaps`, applied velocity blocks also append an
+  `ACCOUNT_VELOCITY_BLOCKED` audit row in the same transaction, and a
+  concurrent daily-limit acceptance test proves two same-day payments cannot
+  both exceed the daily limit on one wallet.
 - **Disabled integrations:** live callback processing is still off by default
   pending its own wiring slice. V11 reconciliation is no longer off: on
   `feat/settlement-lookup` a production `PaymentLookupPort`
   (`JdbcPaymentLookup`) exists and both the Flyway scan
   (`classpath:db/reconciliation`) and `paylink.reconciliation.persistence-enabled`
   default to on, so a fresh database ends at V11 with the settlement tables
-  ready. That wiring is not counted as proven availability either: the HC7
+  ready. The Support payment view (`GET /api/v1/support/payments/{reference}`)
+  on `feat/support-payment-view` joins stored payment, journal and
+  notification state for support reads; it is not counted as proven HC3/HC5
+  availability either, because it produces no notification and the HC3/HC5
+  end-to-end publisher is still pending. That wiring is not counted as
+  proven availability either: the HC7
   end-to-end run (a real settlement file against real payment rows flagging
   the discrepancy) is still pending, and a consumer test with fakes is not
   counted as production availability.

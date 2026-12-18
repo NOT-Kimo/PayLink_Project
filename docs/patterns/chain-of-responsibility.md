@@ -78,13 +78,14 @@ protect the important order. Policy lookup is fail-fast rather than silently
 defaulting, so a missing database policy fails admission instead of allowing a
 payment.
 
-A known limitation from the existing evidence and PR #33 admission slice: the
-velocity block is applied through `AccountAccessPort`, which updates the
-account's block fields, but that operation does not append an `audit_events`
-row. An audited velocity block remains follow-up work. Also, the rule chain
-only decides a result from supplied customer, bill and usage values; counting
-attempts, applying the block and recording the rejection are orchestration
-work outside this class.
+The velocity block is applied through `AccountAccessPort`; on
+`feat/e1-e2-gaps` that operation now appends an `ACCOUNT_VELOCITY_BLOCKED`
+audit row (subject, actor, reason, correlation and source/reasonCode/
+blockedUntil metadata) only when the block is actually `APPLIED`, leaving no
+row when a manual block is preserved, the account is disabled, or the target
+is invalid. The rule chain itself only decides a result from supplied
+customer, bill and usage values; counting attempts, applying the block and
+recording the rejection are orchestration work outside this class.
 
 ## Final code and tests
 

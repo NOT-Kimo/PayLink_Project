@@ -33,6 +33,17 @@ spring:
     username: ${PAYLINK_RABBITMQ_USERNAME:paylink}
     password: ${PAYLINK_RABBITMQ_PASSWORD:paylink}
     virtual-host: ${PAYLINK_RABBITMQ_VIRTUAL_HOST:/}
+    listener:
+      simple:
+        # Bounded retry for the Stage B consumer, then reject to the DLQ
+        # (default-requeue-rejected=false) instead of looping forever.
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
+          max-interval: 10s
+          default-requeue-rejected: false
 
 paylink:
   fees:
@@ -46,7 +57,7 @@ paylink:
     retry-poll-interval: ${PAYLINK_PAYMENT_RETRY_POLL_INTERVAL:30s}
   billers:
     inquiry:
-      fixture-enabled: ${PAYLINK_BILLER_INQUIRY_FIXTURE_ENABLED:true}
+      fixture-enabled: ${PAYLINK_BILLER_INQUIRY_FIXTURE_ENABLED:false}
     fixture:
       bill-amount: ${PAYLINK_BILLER_FIXTURE_BILL_AMOUNT:350.00}
   registration:
@@ -63,6 +74,9 @@ paylink:
     retry-count: ${PAYLINK_NOTIFICATIONS_RETRY_COUNT:3}
     retry-delay: ${PAYLINK_NOTIFICATIONS_RETRY_DELAY:1m}
     poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
+    # Stage B broker consumer (Z3 prep). Enable only after the V12 outbox
+    # publisher lands; Stage A in-app intake stays active until then.
+    broker-enabled: ${PAYLINK_NOTIFICATIONS_BROKER_ENABLED:false}
   reconciliation:
     # V11 settlement tables run in the default Flyway scan (db/reconciliation)
     # and the settlement lookup port is in production, so persistence is on.
@@ -90,6 +104,11 @@ paylink:
         callback-url: ${PAYLINK_TOPUPNET_CALLBACK_URL:http://localhost:8080/api/v1/callbacks/topupnet}
 
 management:
+  health:
+    rabbit:
+      # Only meaningful once the Stage B broker consumer is enabled (V12);
+      # keeps /actuator/health about the app itself until then.
+      enabled: ${PAYLINK_RABBITMQ_HEALTH_ENABLED:false}
   endpoints:
     web:
       exposure:

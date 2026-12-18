@@ -202,6 +202,20 @@ Business routes start at `/api/v1`. Payment and top-up POSTs require
 `Idempotency-Key`. The error body has `code` and `message`; recorded payment
 rejections also include `paymentReference`. An admitted payment that is still
 processing can return `202`; its status endpoint reports the current state.
+Support reads one payment with history, wallet journals and notification
+delivery state through `GET /api/v1/support/payments/{reference}` (SUPPORT
+role only; 401/403/404 as below).
+
+`POST /api/v1/bill-inquiries` returns `currency` (`EGP`) with the quoted
+amounts. A customer inquires for their own account; sending another account's
+`customerId` gets `403 FORBIDDEN`. An agent must send `customerId` for the
+target customer (`400 VALIDATION_ERROR` when missing); the target must be an
+existing, active, unrestricted `CUSTOMER` (`404 NOT_FOUND` or
+`403 ACCOUNT_BLOCKED` otherwise), and the saved quote records that customer
+plus the agent as initiator. Real normalized `BillerPort` adapters serve
+inquiries by default and return `503 BILLER_UNAVAILABLE` when no bill quote is
+produced; the fixed fixture is opt-in for tests through
+`paylink.billers.inquiry.fixture-enabled=true`.
 
 | HTTP | Error code | Meaning |
 |---|---|---|

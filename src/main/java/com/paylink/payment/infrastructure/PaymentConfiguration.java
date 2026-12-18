@@ -4,6 +4,7 @@ import com.paylink.biller.api.CatalogPort;
 import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fraud.domain.FraudAdmissionService;
 import com.paylink.integration.api.BillerPort;
+import com.paylink.notification.api.NotificationReadPort;
 import com.paylink.payment.api.PaymentLookupPort;
 import com.paylink.payment.api.PaymentResultPort;
 import com.paylink.payment.domain.BillInquiryService;
@@ -15,6 +16,7 @@ import com.paylink.payment.domain.PaymentResolutionService;
 import com.paylink.payment.domain.PaymentStatusService;
 import com.paylink.payment.domain.PaymentStore;
 import com.paylink.payment.domain.PaymentUnknownRetryService;
+import com.paylink.payment.domain.SupportPaymentService;
 import com.paylink.wallet.api.AccountAccessPort;
 import com.paylink.wallet.api.IdempotencyPort;
 import com.paylink.wallet.api.WalletPort;
@@ -38,10 +40,7 @@ import tools.jackson.databind.ObjectMapper;
 class PaymentConfiguration {
 
   @Bean
-  @ConditionalOnProperty(
-      name = "paylink.billers.inquiry.fixture-enabled",
-      havingValue = "true",
-      matchIfMissing = true)
+  @ConditionalOnProperty(name = "paylink.billers.inquiry.fixture-enabled", havingValue = "true")
   @ConditionalOnMissingBean(BillerInquiryPort.class)
   BillerInquiryPort fixtureBillerInquiryPort(
       @Value("${paylink.billers.fixture.bill-amount:350.00}") BigDecimal billAmount) {
@@ -49,10 +48,21 @@ class PaymentConfiguration {
   }
 
   @Bean
+  @ConditionalOnProperty(
+      name = "paylink.billers.inquiry.fixture-enabled",
+      havingValue = "false",
+      matchIfMissing = true)
+  @ConditionalOnMissingBean(BillerInquiryPort.class)
+  BillerInquiryPort billerPortInquiryPort(BillerPort billers) {
+    return new BillerPortInquiryAdapter(billers);
+  }
+
+  @Bean
   BillInquiryService billInquiryService(
       CatalogPort catalog,
       FeeQuotePort feeQuotes,
       BillInquiryStore store,
+      AccountAccessPort accounts,
       ObjectProvider<BillerInquiryPort> billerInquiries,
       ObjectProvider<Clock> clock,
       PaymentProperties properties) {
@@ -60,6 +70,7 @@ class PaymentConfiguration {
         catalog,
         feeQuotes,
         store,
+        accounts,
         billerInquiries,
         clock.getIfAvailable(Clock::systemUTC),
         properties.quoteValidity());
@@ -170,5 +181,11 @@ class PaymentConfiguration {
   @Bean
   PaymentLookupPort paymentLookupPort(JdbcTemplate jdbc) {
     return new JdbcPaymentLookup(jdbc);
+  }
+
+  @Bean
+  SupportPaymentService supportPaymentService(
+      PaymentStore payments, WalletPort wallets, NotificationReadPort notifications) {
+    return new SupportPaymentService(payments, wallets, notifications);
   }
 }
