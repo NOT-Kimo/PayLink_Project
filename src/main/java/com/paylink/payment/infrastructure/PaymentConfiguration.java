@@ -140,7 +140,28 @@ class PaymentConfiguration {
   }
 
   @Bean
-  PaymentUnknownRetryService paymentUnknownRetryService() {
-    return new PaymentUnknownRetryService();
+  PaymentUnknownRetryService paymentUnknownRetryService(
+      PaymentStore payments,
+      CatalogPort catalog,
+      BillerPort billers,
+      PaymentResultPort results,
+      PaymentProperties properties,
+      ObjectProvider<Clock> clock) {
+    return new PaymentUnknownRetryService(
+        payments,
+        catalog,
+        billers,
+        results,
+        properties.unknownRetryOffsets(),
+        clock.getIfAvailable(Clock::systemUTC));
+  }
+
+  @Bean
+  @ConditionalOnProperty(
+      name = "paylink.payments.retry-worker-enabled",
+      havingValue = "true",
+      matchIfMissing = true)
+  PaymentUnknownRetryJob paymentUnknownRetryJob(PaymentUnknownRetryService retries) {
+    return new PaymentUnknownRetryJob(retries);
   }
 }

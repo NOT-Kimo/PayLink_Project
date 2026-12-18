@@ -86,6 +86,9 @@ class UnknownRetryTest {
 
   @BeforeEach
   void setUp() {
+    // Tests share one database and the worker scans all due payments, so clear
+    // leftover retry times from earlier tests; this test's payment sets its own.
+    jdbc.update("UPDATE payments SET next_query_at = NULL");
     clock.set(START);
     mvc = MockMvcBuilders.webAppContextSetup(context).build();
     reset(billers);

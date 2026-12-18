@@ -78,6 +78,8 @@ tree. Links below are pinned to the commits that contain the files.
 - [PaymentDispatchApiTest.java](../../src/test/java/com/paylink/payment/PaymentDispatchApiTest.java)
 - [PaymentResolutionService.java](../../src/main/java/com/paylink/payment/domain/PaymentResolutionService.java)
 - [PaymentResolutionTest.java](../../src/test/java/com/paylink/payment/PaymentResolutionTest.java)
+- [PaymentUnknownRetryService.java](../../src/main/java/com/paylink/payment/domain/PaymentUnknownRetryService.java)
+- [UnknownRetryTest.java](../../src/test/java/com/paylink/payment/UnknownRetryTest.java)
 
 Red/green commits: `75bb0d3` (red) and `8b9a9b1` (green). The status-read slice
 at `0227679` passed focused 18/18 and full **310/310**. The merged PR #33 tree
@@ -88,9 +90,14 @@ passed on the same head (run `50190877296`).
 The `Initiated -> FundsHeld` and `Initiated -> Rejected` transitions are wired
 by admission, `FundsHeld -> SentToBiller` by dispatch, and
 `SentToBiller|Unknown -> Completed`, `SentToBiller|Unknown -> Failed` and
-`Failed -> Refunded` by `PaymentResolutionService` on
-`feat/payment-resolution`. `SentToBiller -> Unknown` still awaits the E4
-timeout/retry worker; every remaining transition must use the same state
+`Failed -> Refunded` by `PaymentResolutionService` (PR #54). On
+`feat/payment-unknown-retry`, `SentToBiller -> Unknown` is wired by
+`PaymentUnknownRetryService`: at the configured dispatch deadline it
+records `Unknown` with a `PAYMENT_TIMEOUT` history row (hold kept), then
+makes status-only queries at the configured offsets (+1/+5/+15 minutes by
+default) that do not change the state by themselves; only a final
+CONFIRMED/REFUSED answer moves the payment, through the same resolver.
+Every remaining transition must use the same state
 machine rather than writing status strings directly. See the
 [payment state diagram](../design/application/payment-state-diagram.puml) and
 [payment lifecycle context](../context/payment-lifecycle.md) for the business

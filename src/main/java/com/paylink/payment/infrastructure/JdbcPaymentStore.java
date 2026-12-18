@@ -288,7 +288,7 @@ class JdbcPaymentStore implements PaymentStore {
           """
           UPDATE payments
           SET biller_reference = ?, version = version + 1, updated_at = ?
-          WHERE id = ? AND status = 'SentToBiller'
+          WHERE id = ? AND status IN ('SentToBiller', 'Unknown')
             AND (biller_reference IS NULL OR biller_reference <> ?)
           """,
           result.billerReference(),
@@ -528,6 +528,212 @@ class JdbcPaymentStore implements PaymentStore {
 
   @Override
   @Transactional(readOnly = true)
+  public List<UUID> findSentToBillerDue(Instant now) {
+    return jdbc.query(
+        """
+        SELECT id FROM payments
+        WHERE status = ? AND next_query_at IS NOT NULL AND next_query_at <= ?
+        ORDER BY next_query_at, id
+        """,
+        (rs, rowNum) -> rs.getObject("id", UUID.class),
+        PaymentStateMachine.storedName(PaymentState.SENT_TO_BILLER),
+        Timestamp.from(now));
+  }
+
+  @Override
+  @Transactional
+  public boolean timeoutSentToBiller(UUID paymentId, Instant now, Instant nextQueryAt) {
+    Timestamp at = Timestamp.from(now);
+    PaymentState from = lockStatus(paymentId);
+    if (from != PaymentState.SENT_TO_BILLER) {
+      return false;
+    }
+    List<Timestamp> deadlines =
+        jdbc.query(
+            "SELECT next_query_at FROM payments WHERE id = ? FOR UPDATE",
+            (rs, rowNum) -> rs.getTimestamp("next_query_at"),
+            paymentId);
+    if (deadlines.isEmpty()
+        || deadlines.getFirst() == null
+        || deadlines.getFirst().toInstant().isAfter(now)) {
+      return false;
+    }
+    PaymentState to = PaymentStateMachine.transition(from, PaymentState.UNKNOWN);
+    String fromName = PaymentStateMachine.storedName(from);
+    String toName = PaymentStateMachine.storedName(to);
+    int updated =
+        jdbc.update(
+            """
+            UPDATE payments
+            SET status = ?, query_retry_count = 0, next_query_at = ?, version = version + 1,
+                updated_at = ?
+            WHERE id = ? AND status = ?
+            """,
+            toName,
+            Timestamp.from(nextQueryAt),
+            at,
+            paymentId,
+            fromName);
+    if (updated != 1) {
+      return false;
+    }
+    jdbc.update(
+        """
+        INSERT INTO payment_status_history (
+            payment_id, actor_account_id, sequence_number, previous_state, new_state,
+            event, reason, occurred_at)
+        VALUES (?, NULL, ?, ?, ?, 'PAYMENT_TIMEOUT',
+                'No final biller result within the dispatch deadline', ?)
+        """,
+        paymentId,
+        nextHistorySequence(paymentId),
+        fromName,
+        toName,
+        at);
+    return true;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public List<UUID> findUnknownQueryDue(Instant now, int maxAttempts) {
+    return jdbc.query(
+        """
+        SELECT id FROM payments
+        WHERE status = ? AND next_query_at IS NOT NULL AND next_query_at <= ?
+          AND query_retry_count < ?
+        ORDER BY next_query_at, id
+        """,
+        (rs, rowNum) -> rs.getObject("id", UUID.class),
+        PaymentStateMachine.storedName(PaymentState.UNKNOWN),
+        Timestamp.from(now),
+        maxAttempts);
+  }
+
+  @Override
+  @Transactional
+  public Optional<UnknownQueryClaim> claimUnknownQuery(
+      UUID paymentId, Instant now, int maxAttempts) {
+    List<LockedUnknown> locked =
+        jdbc.query(
+            """
+            SELECT reference, service_id, biller_reference, status, query_retry_count,
+                   next_query_at
+            FROM payments
+            WHERE id = ?
+            FOR UPDATE
+            """,
+            (rs, rowNum) ->
+                new LockedUnknown(
+                    rs.getString("reference"),
+                    rs.getObject("service_id", UUID.class),
+                    rs.getString("biller_reference"),
+                    rs.getString("status"),
+                    rs.getInt("query_retry_count"),
+                    rs.getTimestamp("next_query_at")),
+            paymentId);
+    if (locked.isEmpty()) {
+      return Optional.empty();
+    }
+    LockedUnknown payment = locked.getFirst();
+    String unknownName = PaymentStateMachine.storedName(PaymentState.UNKNOWN);
+    if (!payment.status().equals(unknownName)
+        || payment.queryRetryCount() >= maxAttempts
+        || payment.nextQueryAt() == null
+        || payment.nextQueryAt().toInstant().isAfter(now)) {
+      return Optional.empty();
+    }
+    Timestamp at = Timestamp.from(now);
+    int retryNumber = payment.queryRetryCount() + 1;
+    int updated =
+        jdbc.update(
+            """
+            UPDATE payments
+            SET query_retry_count = ?, next_query_at = NULL, version = version + 1,
+                updated_at = ?
+            WHERE id = ? AND status = ? AND query_retry_count = ?
+            """,
+            retryNumber,
+            at,
+            paymentId,
+            unknownName,
+            payment.queryRetryCount());
+    if (updated != 1) {
+      return Optional.empty();
+    }
+    List<Instant> unknownTimes =
+        jdbc.query(
+            """
+            SELECT occurred_at FROM payment_status_history
+            WHERE payment_id = ? AND new_state = 'Unknown'
+            ORDER BY sequence_number DESC LIMIT 1
+            """,
+            (rs, rowNum) -> {
+              Timestamp value = rs.getTimestamp("occurred_at");
+              return value == null ? null : value.toInstant();
+            },
+            paymentId);
+    Instant unknownAt =
+        unknownTimes.isEmpty() || unknownTimes.getFirst() == null ? now : unknownTimes.getFirst();
+    UUID attemptId = UUID.randomUUID();
+    int attemptNumber = nextAttemptNumber(paymentId);
+    jdbc.update(
+        """
+        INSERT INTO biller_attempts (
+            id, payment_id, attempt_number, operation, status, created_at, started_at)
+        VALUES (?, ?, ?, 'STATUS_QUERY', 'STARTED', ?, ?)
+        """,
+        attemptId,
+        paymentId,
+        attemptNumber,
+        at,
+        at);
+    return Optional.of(
+        new UnknownQueryClaim(
+            paymentId,
+            payment.reference(),
+            payment.serviceId(),
+            payment.billerReference(),
+            attemptId,
+            attemptNumber,
+            retryNumber,
+            unknownAt));
+  }
+
+  @Override
+  @Transactional
+  public boolean scheduleUnknownQuery(
+      UUID paymentId, int retryNumber, Instant nextQueryAt, Instant now) {
+    List<LockedSchedule> locked =
+        jdbc.query(
+            "SELECT status, query_retry_count FROM payments WHERE id = ? FOR UPDATE",
+            (rs, rowNum) ->
+                new LockedSchedule(rs.getString("status"), rs.getInt("query_retry_count")),
+            paymentId);
+    if (locked.isEmpty()) {
+      return false;
+    }
+    LockedSchedule payment = locked.getFirst();
+    String unknownName = PaymentStateMachine.storedName(PaymentState.UNKNOWN);
+    if (!payment.status().equals(unknownName) || payment.queryRetryCount() != retryNumber) {
+      return false;
+    }
+    int updated =
+        jdbc.update(
+            """
+            UPDATE payments
+            SET next_query_at = ?, version = version + 1, updated_at = ?
+            WHERE id = ? AND status = ? AND query_retry_count = ?
+            """,
+            nextQueryAt == null ? null : Timestamp.from(nextQueryAt),
+            Timestamp.from(now),
+            paymentId,
+            unknownName,
+            retryNumber);
+    return updated == 1;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
   public Optional<StoredPayment> findByReference(String reference) {
     List<StoredPayment> rows =
         jdbc.query(
@@ -601,4 +807,14 @@ class JdbcPaymentStore implements PaymentStore {
 
   private record LockedPayment(
       String reference, UUID serviceId, String inputValues, BigDecimal billAmount, String status) {}
+
+  private record LockedUnknown(
+      String reference,
+      UUID serviceId,
+      String billerReference,
+      String status,
+      int queryRetryCount,
+      Timestamp nextQueryAt) {}
+
+  private record LockedSchedule(String status, int queryRetryCount) {}
 }

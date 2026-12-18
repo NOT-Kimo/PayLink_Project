@@ -1,12 +1,14 @@
 # Phase 2 Evidence Index
 
-**Snapshot:** 2026-12-18. `origin/main` is `ead4a00`, the merge commit for PR
-#52 (E6 docs); PR #33 (`feat/payment-lifecycle`) merged earlier as `5f2c032`
+**Snapshot:** 2026-12-18. `origin/main` is `02a25a6`, the merge commit for PR
+#54 (E4 result resolution, head `bd894dc`; merge tree identical to the tested
+head); PR #53 (E3 dispatch) merged as `c2a2fce`, PR #52 (E6 docs) as
+`ead4a00`, and PR #33 (`feat/payment-lifecycle`) earlier as `5f2c032`
 (approved by `alaaahmedd1` on head `7874c85`; merge tree `ccc32ba` matched the
-tested PR head). E3 dispatch is on `feat/payment-dispatch` from `ead4a00`
-(PR #53 open); E4 result resolution is on local stacked
-`feat/payment-resolution` from `698f3c3`. Commit links below are immutable
-GitHub links; local file links point to files present on the branch/main.
+tested PR head). The E4 timeout-to-`Unknown` / status-query retry worker is
+on local `feat/payment-unknown-retry` from `bd894dc` (red `9aaf992`; no PR
+yet). Commit links below are immutable GitHub links; local file links point
+to files present on the branch/main.
 
 ## Tested heads and validation
 
@@ -17,6 +19,7 @@ GitHub links; local file links point to files present on the branch/main.
 | `5f2c032` | PR #33 merge commit on `main` | Tree equality checked against tested head `7874c85` (`ccc32ba`); no separate local test run claimed on the merge commit | Same tree as the 332-test/CI-passed head | GitHub PR #33 |
 | working tree on `feat/payment-dispatch` | E3 dispatch after hold commit (base `ead4a00`) | Focused dispatch + admission + status + replay; full `verify -B` | 24/24 focused; **338/338** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Dispatch evidence](evidence.md) / prompt log |
 | working tree on `feat/payment-resolution` | E4 payment result resolution (base `698f3c3`) | Focused `PaymentResolutionTest`; full `verify -B` | 6/6 focused; **344/344** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Resolution evidence](evidence.md) / prompt log |
+| working tree on `feat/payment-unknown-retry` | E4 timeout to `Unknown` + status-query retry (base `bd894dc`, red `9aaf992`) | Focused `UnknownRetryTest,PaymentResolutionTest,PaymentDispatchApiTest,PaymentDispatchRecoveryTest`; full `verify -B` | 17/17 focused; **349/349** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Timeout/retry evidence](evidence.md) / prompt log |
 | `0227679` | PR #33 status read | Focused `PaymentStatusApiTest` + admission + replay; full `verify -B` | 18/18 focused; **310/310** full; coverage met; JAR built | PR #33 evidence / prompt log |
 | `8b9a9b1` | PR #33 state machine | Focused state machine + admission + replay; full `verify -B` | 16/16 focused; **304/304** full; coverage met; JAR built | PR #33 evidence / prompt log |
 | `a826c66` | PR #33 customer admission | Focused admission + replay; full `verify -B` | 12/12 focused; **256/256** full; coverage met; JAR built | PR #33 evidence / prompt log |
@@ -32,7 +35,7 @@ required flow is not implemented yet.
 | HC | Required outcome | Status | Evidence / gap |
 |---|---|---|---|
 | HC1 | Same payment twice -> one payment, one charge, second returns first result | **Partial** | Concurrent same-key POST `PaymentReplayTest` (1 case) and saved-response replay/rejections in `PaymentAdmissionApiTest` (11 cases) merged via PR #33 (head `7874c85`, merge `5f2c032`); red `3646a36`/green `a826c66`. "After completion" replay through admission is not yet explicitly tested; completion now exists on `feat/payment-resolution`. |
-| HC2 | ElectroCo takes 12s -> `Unknown`, money stays held, retried later | **Pending E4** | ElectroCo mock delayed fixtures and dispatch deadline/attempt exist; production result resolution is on `feat/payment-resolution`, but the timeout-to-`Unknown` worker and +1/+5/+15 minute query schedule are still missing. |
+| HC2 | ElectroCo takes 12s -> `Unknown`, money stays held, retried later | **Partial** | `UnknownRetryTest` (5 cases) on `feat/payment-unknown-retry` proves, with a fake `BillerPort` and adjustable clock: at the 10s deadline the payment becomes `Unknown` with the hold kept, status queries run at +1/+5/+15 minutes with the original reference, a final answer resolves once, and after three non-final answers querying stops with the hold kept. The literal ElectroCo 12s delayed-mock end-to-end scenario is not yet run, so HC2 is not fully proven. |
 | HC3 | AquaCo refuses -> `Failed`, hold released, customer SMS with reason | **Partial** | AquaCo `OVER_BILL` fixture and `WalletPort.release` tests exist; `PaymentResolutionTest` on `feat/payment-resolution` proves `Failed -> Refunded` once with failure reason retained in payment, history and release audit. The refusal-to-SMS path and production `PaymentOutcome.v1` publisher are still missing. |
 | HC4 | Two payments same wallet at once, balance covers one -> one succeeds, other Rejected, balance never negative | **Partial** | Wallet reserve port test includes two concurrent payments (`WalletReservePortIntegrationTest`, 8 cases on `main`); admission same-key concurrency is covered. Two different-key concurrent admissions through real `POST /api/v1/payments` are not yet added. |
 | HC5 | SMS provider down when payment completes -> payment completes, SMS retried then undelivered | **Partial** | Notification templates, retries, outage/`UNDELIVERED`, intake dedupe and after-commit listener tests pass on `main`; full payment-completion-to-SMS path is blocked on the production `PaymentOutcome.v1` publisher. |
@@ -49,6 +52,7 @@ required flow is not implemented yet.
 | E3 payment status read | [`493e21b`](https://github.com/NOT-Kimo/PayLink_Project/commit/493e21b) | [`0227679`](https://github.com/NOT-Kimo/PayLink_Project/commit/0227679) | Red 6 run, 5 failed; green 18/18, full 310/310 |
 | E3 dispatch after hold commit | [`c1c00c0`](https://github.com/NOT-Kimo/PayLink_Project/commit/c1c00c0) | working tree on `feat/payment-dispatch` | Red 6 run, 4 failed, 1 error; green 24/24 focused, full 338/338 |
 | E4 payment result resolution | [`fc01096`](https://github.com/NOT-Kimo/PayLink_Project/commit/fc01096) | working tree on `feat/payment-resolution` | Red 6 run, 6 failed; green 6/6 focused, full 344/344 |
+| E4 timeout/retry worker (HC2) | [`9aaf992`](https://github.com/NOT-Kimo/PayLink_Project/commit/9aaf992) | working tree on `feat/payment-unknown-retry` | Red 5 run, 5 failed; green 5/5 `UnknownRetryTest`, 17/17 focused set, full 349/349 |
 | E2 single-payment bounds | [`b45864c`](https://github.com/NOT-Kimo/PayLink_Project/commit/b45864c) | [`309cc38`](https://github.com/NOT-Kimo/PayLink_Project/commit/309cc38) | Red 4/4 failed; green 4 focused, 25 full |
 | E2 BASIC daily limit | [`f16b583`](https://github.com/NOT-Kimo/PayLink_Project/commit/f16b583) | [`1e89af4`](https://github.com/NOT-Kimo/PayLink_Project/commit/1e89af4) | Red 6 run, 1 failed; green 6 focused, 35 full |
 | E2 velocity | [`55e54ad`](https://github.com/NOT-Kimo/PayLink_Project/commit/55e54ad) | [`cbdc747`](https://github.com/NOT-Kimo/PayLink_Project/commit/cbdc747) | Red 8 run, 1 failed; green 8 focused, 37 full |
@@ -72,11 +76,12 @@ required flow is not implemented yet.
 ## Known gaps at this snapshot
 
 1. Dispatch records immediate provider results on `biller_attempts` and leaves
-   the payment `SentToBiller`; `feat/payment-resolution` supplies the production
-   resolver, but the timeout-to-`Unknown` / +1/+5/+15 minute retry worker,
-   `PaymentLookupPort`, Support read and `PaymentOutcome.v1` publisher are
-   still missing, so callbacks and reconciliation stay disabled and HC2/HC3/
-   HC5 end-to-end proof is pending.
+   the payment `SentToBiller`; the production resolver (PR #54) and, on
+   `feat/payment-unknown-retry`, the timeout-to-`Unknown` / +1/+5/+15 minute
+   retry worker exist, but `PaymentLookupPort`, Support read and
+   `PaymentOutcome.v1` publisher are still missing, so callbacks and
+   reconciliation stay disabled, HC2 remains partial (literal ElectroCo 12s
+   end-to-end scenario pending) and HC3/HC5 end-to-end proof is pending.
 2. E5 V12 outbox, relay, RabbitMQ consumers and broker restart/replay tests
    are not implemented; only broker infrastructure exists.
 3. Full HC4 concurrency proof through real admission and a complete new-biller
