@@ -3279,3 +3279,38 @@ payment flows before commits).
 No push or PR was created in this slice. HC6 is marked **Proven**; the rest of
 Phase 2's pending HC/notification gaps remain as recorded in
 `evidence-index.md`.
+
+## K2 follow-up hardening and velocity block audit (Karim lane)
+
+On 2026-12-18, while working on `feat/hc-payment-events`, the remaining Karim
+follow-ups were addressed after syncing `origin/main` through PR #62 (`56263e0`)
+and keeping the branch's unique HC/events work:
+
+- **Velocity block audit (known gap 4):** `AccountAccessService.applyVelocityBlock`
+  now runs transactionally and appends one `ACCOUNT_VELOCITY_BLOCKED` audit row
+  when the store returns `APPLIED`, with actor/reason/correlation from the
+  supplied `AuditContext` and metadata `{source: VELOCITY, reasonCode:
+  VELOCITY_LIMIT, blockedUntil}`. Manual-block-preserved, disabled and
+  non-customer paths append no row.
+- **K2 shared-port hardening:** `ClaimResult.Status.IN_PROGRESS` is returned for
+  an existing committed `CLAIMED` row with the same request hash instead of
+  treating it as `NEW`. `TopUpService` and `PaymentAdmissionService` return
+  `409 IDEMPOTENCY_IN_PROGRESS` without posting money; finish followed by retry
+  still replays the saved response.
+- **Admin audit test hardening:** `AdminAuditApiTest` now covers default limit
+  50, malformed `from`/`to`/UUID filters, `from >= to`, and equal-`occurred_at`
+  tie-breaking by descending id.
+- **Tests added/updated:** `AccountAccessPortIntegrationTest` (8 cases),
+  `FraudAdmissionServiceIntegrationTest` (7 cases), `PaymentAdmissionApiTest`
+  velocity audit assertion (11 cases), `IdempotencyPortIntegrationTest`
+  (3 cases), `AdminAuditApiTest` (7 cases).
+- **Validation actually run:** focused
+  `AccountAccessPortIntegrationTest,FraudAdmissionServiceIntegrationTest,IdempotencyPortIntegrationTest,AdminAuditApiTest,WalletTopUpApiTest,PaymentAdmissionApiTest`
+  passed **47/47, 0 failures/errors/skips**, `BUILD SUCCESS`, Spotless applied.
+  Full `verify -B` is still required before push.
+
+Not done in this slice: the K2 later migration (drop redundant
+`idempotency_records_lookup_idx`; add `audit_events (occurred_at DESC, id DESC)`
+and `actor_account_id` indexes) remains pending migration-number coordination
+because V12 is reserved for the Stage B outbox. K6 hosted deploy/rollback and
+human pairing remain external blockers recorded in the K6 section.

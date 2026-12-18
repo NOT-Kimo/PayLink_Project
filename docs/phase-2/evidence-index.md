@@ -102,8 +102,11 @@ required flow is not implemented yet.
    are not implemented; only broker infrastructure exists.
 3. A complete new-biller acceptance test is still missing; ElectroCo v2 proves
    the integration-and-config-only change scope but not full onboarding.
-4. Velocity block updates account block fields but does not append an
-   `audit_events` row; an audited block remains follow-up.
+4. Velocity block audit is addressed on `feat/hc-payment-events` (not yet
+   merged): `applyVelocityBlock` appends `ACCOUNT_VELOCITY_BLOCKED` with the
+   supplied actor/reason/correlation and restriction metadata; tests cover
+   applied, manual-preserved, disabled and non-customer paths. The K2 index
+   migration remains pending V12 migration-number coordination.
 5. No latency or throughput benchmark has been measured; do not infer
    performance numbers from test durations.
 6. Hosted deployment/rollback is still not executed: no self-hosted
