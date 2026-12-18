@@ -175,6 +175,19 @@ missing.
    regression 24/24, full 398/398. It is not part of `origin/main` at `7a7e24c`
    until its PR is merged.
 7. **Final tag/submission:** the `final` tag, tag CI verification, course
+5. **Documentation defects:** the `scripts/demo.sh` heredoc defect at
+   `7a7e24c` (`bash -n` exit 2 after the PR #59 merge) is fixed on
+   `fix/demo-skipped-heredoc`: `bash -n` is clean, the skipped opt-out path
+   exits 3 cleanly, and both full flows were re-run live on a disposable
+   current-main stack (`success`: `Completed`, wallet `147.50`/`0.00`;
+   `refund`: `Refunded`, wallet `500.00`/`0.00`) with the resulting
+   `COMPLETED.SMS` and `FAILED.SMS` notification rows observed `SENT`. README
+   and `docs/release/demo.md` demo text are aligned there too.
+   `docs/design/quality-analysis.md` still retains older branch-scoped wording
+   (e.g. publisher missing / live callbacks off) that predates PR #67. The CI
+   domain-coverage step sums package counters and passed the >70% gate at
+   92.31% in this refresh run (7,564/8,194 domain lines).
+6. **Final tag/submission:** the `final` tag, tag CI verification, course
    PDF upload and receipt have not been done. They require separate explicit
    user approval after review/merge and must point at the approved tagged
    commit containing this evidence pack.
