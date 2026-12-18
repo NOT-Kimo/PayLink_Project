@@ -3108,3 +3108,48 @@ payment flows before commits).
 No push or PR was created in this slice. HC6 is marked **Proven**; the rest of
 Phase 2's pending HC/notification gaps remain as recorded in
 `evidence-index.md`.
+
+## Z5 - ElectroCo v2 payment probe implemented (local validation; hosted run still blocked)
+
+On 2026-12-18, on `feat/deploy-v2-probe` from `1920037` (PR #61), the deploy
+job's gated-off ElectroCo v2 probe step is replaced with a real, always-on
+payment probe. Both preconditions in the old step's comment are now satisfied
+on `main`: the signed ElectroCo v2 adapter/mock merged in PR #50, and the
+payments dispatch/resolution/Unknown-retry flow merged in PR #53–#55 (live
+callbacks followed in PR #61). The stale `PAYLINK_DEPLOY_PROBE_V2_PAYMENT`
+gate is removed; `docs/deployment/local-runbook.md` blocker #2 is deleted
+with the remaining blockers renumbered.
+
+The probe runs in the `deploy` job after the health/OpenAPI probe and before
+*Record deployed manifest*, so a failed probe leaves no success manifest. It
+is inline `python3` (standard library only, same style as the existing
+coverage/OpenAPI steps; app port discovered with the same
+`docker compose ... config --format json` extraction as the health probe). It
+registers a fresh synthetic customer (timestamp email, 11-digit `010` phone),
+logs in (token captured, never printed), tops up `500.00` EGP with
+`demo-approved`, asserts wallet `500.00`/`0.00`, inquires ELECTROCO
+`meter_number=1000000001` and asserts quote `350.00`/`2.50`/`352.50`, pays by
+`quoteId`, then polls `GET /api/v1/payments/{reference}` every 2s for up to
+150s — generously, because a live payment can sit in `Unknown` until the
+first +1m status retry — failing immediately on `Failed`/`Refunded`/
+`Rejected`, and finally asserts wallet `147.50`/`0.00`. Only
+`.github/workflows/ci.yml` and the runbook change; no Java, configuration, or
+migration changes, so no Maven run is claimed (the same CI/docs-only
+precedent as the Z4 timeout section).
+
+**Validation actually run on the working tree**
+
+| Step | Result |
+|---|---|
+| Throwaway `python:3-alpine` + PyYAML parse of `ci.yml` | Jobs are exactly `build` + `deploy`; `needs`, main-push condition, runner labels and concurrency intact; probe step found exactly once; embedded probe Python compiles (109 lines); no `PAYLINK_DEPLOY_PROBE_V2_PAYMENT` gate remains |
+| `docker compose --project-name paylink-probe-test --env-file .env.example -f docker-compose.yml -f docker-compose.deploy.yml up -d --build --wait` | All six services healthy on the deploy override images (`paylink-*:local`, Postgres, RabbitMQ); the persistent host project `paylink-local` was not touched |
+| The identical probe code extracted from `ci.yml` (not a copy) run against that stack | Quote asserted `bill=350.00 fee=2.50 total=352.50`; payment `PL-FBFF560B267A4EB19CF40D5C8A662628` observed `SentToBiller -> Unknown -> Completed`; final wallet assertion `147.50`/`0.00` passed; probe printed its success line with no token/`Bearer` material in the captured output |
+| `docker compose --project-name paylink-probe-test ... down --volumes --remove-orphans` | Disposable smoke project removed |
+
+Still blocked for hosted evidence, unchanged: no `[self-hosted, paylink-local]`
+runner is registered yet, the host `$HOME/paylink-local-deployment/.env`
+(including a valid `PAYLINK_LOGIN_JWT_SIGNING_KEY`, which the probe's
+register/login steps require) still has to be prepared by the operator, and
+the hosted rollback rehearsal still needs the paired Karim session. **No real
+deployment has executed**; this section records the implemented probe and its
+local validation only.

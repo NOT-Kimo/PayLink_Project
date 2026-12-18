@@ -34,11 +34,18 @@ the operator procedure behind it and the manual rehearsal checklist.
    - brings the candidate up as Compose project `paylink-local` with the
      base + deploy files and `--wait`;
    - probes `/actuator/health` (must be `UP`) and `/v3/api-docs` (OpenAPI 3.x);
+   - probes one real ElectroCo v2 payment end to end (see below);
    - records the new manifest (SHA, run URL, image IDs) in
      `$HOME/paylink-local-deployment/manifest.txt`.
-4. The ElectroCo v2 payment probe step exists but is gated
-   `PAYLINK_DEPLOY_PROBE_V2_PAYMENT=false` (see Blockers). Health/OpenAPI
-   probes are the current automated gate.
+4. The ElectroCo v2 payment probe registers a synthetic customer, tops up
+   `500.00` EGP, pays the ElectroCo fixture bill (`350.00` + `2.50` fee via the
+   signed v2 adapter/mock), polls until `Completed` (a live payment can sit in
+   `Unknown` until the first +1m status retry, so the probe allows ~150s), and
+   asserts the wallet ends at `147.50` available / `0.00` held. It needs a
+   working `PAYLINK_LOGIN_JWT_SIGNING_KEY` in the host `.env` (login is part
+   of the flow) and never prints tokens. Any failure fails the deploy job
+   before the new manifest is recorded. `./scripts/demo.sh success` exercises
+   the identical flow manually.
 
 PostgreSQL and RabbitMQ are pulled by their pinned tags in
 `docker-compose.yml` on the host; their resolved image IDs are visible in
@@ -87,6 +94,10 @@ docker compose --project-name paylink-local \
 (`SERVER_PORT` may differ — read it from
 `docker compose ... config --format json` exactly as the job does.)
 
+Then run the deploy job's **Probe ElectroCo v2 payment** step against this
+stack (or the identical manual flow, `./scripts/demo.sh success`) and confirm
+the payment reaches `Completed` with wallet `147.50`/`0.00`.
+
 ## Rollback drill (with Karim)
 
 Rehearse on the dedicated `paylink-local` project with synthetic data before
@@ -131,19 +142,18 @@ with the restore rehearsed on test data — never improvised during an incident.
 Append to `docs/phase-2/evidence.md` (Z5 section) and keep the job URL:
 
 - run URL, deployed SHA, previous SHA, image IDs (from the manifest),
-- probe results (health/OpenAPI; v2 payment once enabled),
+- probe results (health/OpenAPI; v2 payment probe: payment reference, final
+  status, and the `147.50`/`0.00` wallet assertion),
 - rollback-drill date, participants, and before/after data-check results.
 
 ## Blockers to a first real deployment
 
 1. **Runner registration (team decision):** no `self-hosted`/`paylink-local`
    runner is registered yet; `deploy` jobs will queue until one is.
-2. **ElectroCo v2 payment probe (Alaa + ElSayed):** the v2 adapter/mock and
-   the merged payments flow do not exist yet, so the probe step stays gated
-   off and fails loudly if enabled early.
-3. **Rollback rehearsal sign-off (Karim + Mariam Azzam):** the drill above
+2. **Rollback rehearsal sign-off (Karim + Mariam Azzam):** the drill above
    needs a human pairing session with before/after wallet checks; it has not
    been executed yet.
-4. **Host `.env` preparation (operator):** `$HOME/paylink-local-deployment/.env`
+3. **Host `.env` preparation (operator):** `$HOME/paylink-local-deployment/.env`
    must exist on the host before the first run (the job fails with a clear
-   error if it is missing).
+   error if it is missing), including a valid `PAYLINK_LOGIN_JWT_SIGNING_KEY`
+   for the v2 payment probe's register/login steps.
