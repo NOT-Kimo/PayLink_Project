@@ -13,12 +13,10 @@
 # Each run creates one fresh synthetic customer (unique email/phone), tops up
 # 500.00 EGP with the demo card token, and never prints tokens or passwords.
 #
-# Current limitation (honest): the inquiry/payment/status endpoints are not
-# on main yet (they exist only on ElSayed's feat/payment-lifecycle branch,
-# inquiry via a fixture biller, with no GET /payments/{reference} and no
-# outcome publisher). The payment half below is therefore guarded by
-# PAYLINK_DEMO_PAYMENT_ENABLED=true and exits 3 (blocked) until that branch
-# merges; the register/login/top-up/wallet half is fully exercised today.
+# The inquiry/payment/status steps require PAYLINK_DEMO_PAYMENT_ENABLED=true.
+# Without it, the script stops after register/login/top-up/wallet with exit
+# code 3 so the guarded behavior stays explicit. Set PAYLINK_DEMO_BASE_URL to
+# target a different app URL (default http://localhost:${SERVER_PORT:-8080}).
 
 set -euo pipefail
 
@@ -31,9 +29,9 @@ fi
 BASE_URL="${PAYLINK_DEMO_BASE_URL:-http://localhost:${SERVER_PORT:-8080}}"
 PAYMENT_ENABLED="${PAYLINK_DEMO_PAYMENT_ENABLED:-false}"
 
-suffix="$(date +%s)"
+suffix="$(date +%s)-$$"
 email="demo${suffix}@example.test"
-phone="010$(printf %s "$suffix" | tail -c 8)"
+phone="010$(printf %s "$suffix" | tr -cd '0-9' | tail -c 8)"
 password="DemoPass123!"
 display_name="Demo Customer ${suffix}"
 
@@ -119,12 +117,11 @@ fi
 
 if [ "$PAYMENT_ENABLED" != "true" ]; then
   cat <<'BLOCKED'
-BLOCKED (expected for now): inquiry/payment steps are not on main yet.
-  Missing on main: POST /api/v1/bill-inquiries, POST /api/v1/payments,
-  GET /api/v1/payments/{reference}, and a PaymentOutcome publisher.
-  They exist only on feat/payment-lifecycle (fixture inquiry, admission
-  only, no status endpoint/publisher yet). Re-run with
-  PAYLINK_DEMO_PAYMENT_ENABLED=true after that branch merges and is verified.
+BLOCKED: payment steps are disabled by default.
+  Re-run with PAYLINK_DEMO_PAYMENT_ENABLED=true after the stack is healthy
+  and the payment endpoints are available:
+    PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success
+    PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh refund
 Demo partially exercised: register/login/top-up/wallet above passed.
 BLOCKED
   exit 3
@@ -132,10 +129,10 @@ fi
 
 if [ "$MODE" = "success" ]; then
   inquiry_body='{"billerCode":"ELECTROCO","serviceCode":"ELECTRICITY","inputs":{"meter_number":"1000000001"}}'
-  terminal_status="COMPLETED"
+  terminal_status="Completed"
 else
   inquiry_body='{"billerCode":"AQUACO","serviceCode":"WATER","inputs":{"customer_number":"2000000009"}}'
-  terminal_status="REFUNDED"
+  terminal_status="Refunded"
 fi
 
 code="$(http POST /api/v1/bill-inquiries \
@@ -174,7 +171,7 @@ while [ "$attempt" -lt 15 ]; do
     break
   fi
   case "$status" in
-    COMPLETED | FAILED | REFUNDED | REJECTED)
+    Completed | Failed | Refunded | Rejected)
       echo "FAIL: payment ended at ${status}, expected ${terminal_status}" >&2
       exit 1
       ;;

@@ -20,20 +20,26 @@ docker compose up --build --wait
 The app starts at `http://localhost:8080`.
 Health check: `http://localhost:8080/actuator/health`.
 OpenAPI: `http://localhost:8080/v3/api-docs`.
-Web app: `http://localhost:8080/` (login/register, dashboard wallet, top-up and biller catalog pages; the Pay bill page will enable payment and refund controls when the payment API is available).
+Web app: `http://localhost:8080/` (login/register, dashboard wallet, top-up, biller catalog, and Pay bill pages with real bill inquiry, quote, payment and status).
 
 Second command — the repeatable demo (registers a fresh synthetic customer,
-logs in, tops up 500.00 EGP, and shows the wallet):
+logs in, tops up 500.00 EGP, and shows the wallet). By default it stops before
+inquiry/payment with a clear `BLOCKED` message and exit code 3:
 
 ```bash
 ./scripts/demo.sh success    # Windows: run it from Git Bash
 ```
 
+With the payment endpoints available, enable the full flow:
+
+```bash
+PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success   # ElectroCo -> Completed
+PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh refund    # AquaCo refusal -> Refunded
+```
+
 `.env.example` contains local-demo-only defaults for PostgreSQL, RabbitMQ, the
 mock billers and the login JWT signing key, so the first start works without
-extra configuration. The demo script's inquiry/payment steps are currently
-guarded with a clear `BLOCKED` message and exit code 3 — they activate with
-`PAYLINK_DEMO_PAYMENT_ENABLED=true` once the payments flow merges to `main`.
+extra configuration.
 
 To customize the database credentials or application port, edit `.env`
 (`POSTGRES_*`, `SERVER_PORT`). The application datasource follows the
