@@ -2536,12 +2536,44 @@ application on Java 21.0.13.1:
 - Log: `k5-load-real-1500.log`; manifest:
   `k5-load-manifest-1500.json` in the OpenCode temp directory.
 
-### Combined verification and remaining K5 blocker
+### Full HC4 acceptance: two simultaneous payments from one wallet
+
+Added
+[Hc4ConcurrentPaymentAcceptanceTest](../../src/test/java/com/paylink/payment/Hc4ConcurrentPaymentAcceptanceTest.java)
+on `feat/k5-completion` after syncing `02a25a6`. It is a real PostgreSQL
+16/Testcontainers acceptance test through the secured HTTP API, using two
+separate quotes and idempotency keys and a mocked `BillerPort` so the winner
+stays pending until confirmation.
+
+- Customer funded `500.00`; two `352.50` payments (`350.00` bill + `2.50` fee)
+  are submitted simultaneously through `POST /api/v1/payments` with separate
+  quotes and keys.
+- Exactly one request returns `202` (`FundsHeld`); the other returns
+  `422 INSUFFICIENT_FUNDS` with a persisted `Rejected` payment and
+  `Initiated -> Rejected` history. Only the winner has a `HELD` `352.50` hold
+  and a single `SUBMIT` attempt; the loser never reaches the biller.
+- While the winner is `SentToBiller` and pending confirmation, wallet ledger
+  balances are **`147.50` available / `352.50` held**; no capture journal exists
+  yet.
+- Confirming the winner through the production `PaymentResultPort`
+  (`CONFIRMED` / `CALLBACK`) moves it to `Completed`, marks the hold `CAPTURED`,
+  and posts exactly one balanced `HOLD` and one balanced `CAPTURE` journal with
+  one `PAYMENT_CAPTURED` audit row. Replaying the same key and confirming with
+  a new source key both return `DUPLICATE`; balances stay `147.50` available /
+  `0.00` held, with no negative balance and no duplicate journal. The loser
+  remains `Rejected` with zero journals.
+- Focused Java 21 run passed **1 test, 0 failures, 0 errors, 0 skipped**
+  (`k5-hc4-focused-java21.log`). No production code changed; this is an
+  acceptance/characterization test of the merged payment flow, not a fabricated
+  red/green cycle.
+
+### Combined verification and K5 scope status
 
 | Date | Tested tree | Command (Windows) | Result |
 |---|---|---|---|
 | 2026-12-17 | `3886622` plus `07799d0`, `a6ba212`, `3a3f342` | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **289 tests, 0 failures, 0 errors, 0 skipped** across 45 Surefire XML reports. Spotless passed, domain coverage passed (**1289/1380 domain lines, 93.41%**), and `target/app.jar` built. The known suite-wide Surefire 30-second shutdown timeout reproduced despite `BUILD SUCCESS` and exit code 0. Log: `k5-completion-clean-verify-java21.log`. |
 | 2026-12-18 | `bb10590` merged with `origin/main` (`02a25a6`, PR #54) — uncommitted merge | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **347 tests, 0 failures, 0 errors, 0 skipped** across 58 Surefire XML reports. Spotless passed (284 Java files clean), domain coverage passed (**1746/1879 domain lines, 92.92%**), and `target/app.jar` built. The known suite-wide Surefire 30-second shutdown timeout reproduced despite `BUILD SUCCESS` and exit code 0. Log: `k5-sync-02a25a6-verify-java21.log`. |
+| 2026-12-18 | `5637751` plus `Hc4ConcurrentPaymentAcceptanceTest` (uncommitted) | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **348 tests, 0 failures, 0 errors, 0 skipped** across 59 Surefire XML reports. Spotless passed (285 Java files clean), domain coverage passed (**1746/1879 domain lines, 92.92%**), and `target/app.jar` built. The known suite-wide Surefire 30-second shutdown timeout reproduced despite `BUILD SUCCESS` and exit code 0. Log: `k5-hc4-clean-verify-java21.log`. |
 
 ### Sync with `origin/main` (`02a25a6`)
 
@@ -2551,16 +2583,13 @@ payment admission, PR #53 dispatch, PR #50 ElectroCo v2, PR #49 demo UI and
 PR #52 architecture docs). Only two files conflicted: `docs/phase-2/evidence.md`
 and `docs/prompt-log.md`. Both were resolved by preserving every incoming main
 entry and every K5 entry; no source, test, configuration or migration conflict
-occurred. The resolved merge and this evidence update are local and await
-separate edit/commit/push approval.
+occurred. The resolved merge was committed as `5637751` and pushed to
+`origin/feat/k5-completion`.
 
-Full HC4 is still **not complete**. Payment admission, dispatch and result
-resolution are now present on `main` after this sync, so the earlier PR #33
-blocker has cleared; however, the full HC4 acceptance test (funded `500.00`,
-two simultaneous `352.50` payments, one hold plus one persisted `Rejected`,
-`147.50` available / `352.50` held while pending, single winner capture and no
-negative balance or duplicate journal) has not yet been added or verified.
-K6 rollback evidence and the separate Surefire shutdown lifecycle issue remain
-outside this task. The funded load fixture and bounded audit measurement are
-complete; K5 overall is not claimed complete until full HC4 is implemented and
-verified.
+K5 scope is now complete on `feat/k5-completion`: measured audit completeness,
+the funded load fixture, and full HC4 acceptance all have passing evidence. The
+earlier PR #33 blocker cleared after syncing `02a25a6` (payment admission,
+dispatch and result resolution are now on `main`). K6 rollback evidence and the
+separate Surefire shutdown lifecycle issue remain outside this task. The HC4
+test/evidence edits await separate commit and push approval; the PR has not yet
+been opened.
