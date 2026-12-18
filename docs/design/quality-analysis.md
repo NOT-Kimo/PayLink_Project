@@ -80,9 +80,16 @@ numbers until measured.
   injects audit-insert failures and proves that reserve, top-up and release
   attempts roll back completely and can be retried safely. This is direct
   evidence that an audit failure cannot leave an unaudited money posting.
-- **Disabled integrations:** callback processing and V11 reconciliation are off
-  by default because their production payment ports do not exist yet. A
-  consumer test with fakes is not counted as production availability.
+- **Disabled integrations:** live callback processing is still off by default
+  pending its own wiring slice. V11 reconciliation is no longer off: on
+  `feat/settlement-lookup` a production `PaymentLookupPort`
+  (`JdbcPaymentLookup`) exists and both the Flyway scan
+  (`classpath:db/reconciliation`) and `paylink.reconciliation.persistence-enabled`
+  default to on, so a fresh database ends at V11 with the settlement tables
+  ready. That wiring is not counted as proven availability either: the HC7
+  end-to-end run (a real settlement file against real payment rows flagging
+  the discrepancy) is still pending, and a consumer test with fakes is not
+  counted as production availability.
 
 ## Modifiability
 
@@ -113,7 +120,5 @@ numbers until measured.
 |---|---|---|
 | Performance | Not measured | No latency/throughput benchmark; build and startup timings only |
 | Availability — money consistency | Proven in integration tests | K5 audit rollback 5/5; audit completeness 7/7 money movements and 5/5 admin samples; HC4 acceptance 1/1; wallet reserve/capture/release tests |
-| Availability — biller/broker end-to-end | Partial / pending | Dispatch with deadline, ambiguous query and resume tests; adapter/fixture tests and Compose broker health; E4/E5 flows missing |
-| Availability — money consistency | Proven in integration tests | K5 audit rollback 5/5; wallet reserve/capture/release tests |
-| Availability — biller/broker end-to-end | Partial / pending | Dispatch with deadline, ambiguous query and resume tests; timeout/retry worker tests with fake biller/clock; resolver capture/refund tests; adapter/fixture tests and Compose broker health; literal HC2 ElectroCo end-to-end, HC3 refusal-to-SMS end-to-end and E5 flows missing |
+| Availability — biller/broker end-to-end | Partial / pending | Dispatch with deadline, ambiguous query and resume tests; timeout/retry worker tests with fake biller/clock; resolver capture/refund tests; production settlement lookup tests (real PostgreSQL rows) with V11 enabled by default; adapter/fixture tests and Compose broker health; literal HC2 ElectroCo end-to-end, HC3 refusal-to-SMS end-to-end, HC7 real-file end-to-end and E5 flows missing |
 | Modifiability | Demonstrated for ElectroCo v2 | `057043e` touched only integration, config, mock, docs and tests |

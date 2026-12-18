@@ -17,6 +17,12 @@
 # Without it, the script stops after register/login/top-up/wallet with exit
 # code 3 so the guarded behavior stays explicit. Set PAYLINK_DEMO_BASE_URL to
 # target a different app URL (default http://localhost:${SERVER_PORT:-8080}).
+# The payments flow merged to main (inquiry, admission/dispatch, resolution,
+# status read). Inquiry still uses the fixture biller adapter (350.00 EGP by
+# default configuration), while submit/status go to the live mock adapters.
+# No production PaymentOutcome publisher exists yet, so this script asserts
+# payment status and wallet balances only — not SMS/push receipts.
+# Set PAYLINK_DEMO_PAYMENT_ENABLED=false to run only the first half (exit 3).
 
 set -euo pipefail
 
@@ -27,7 +33,7 @@ if [ "$MODE" != "success" ] && [ "$MODE" != "refund" ]; then
 fi
 
 BASE_URL="${PAYLINK_DEMO_BASE_URL:-http://localhost:${SERVER_PORT:-8080}}"
-PAYMENT_ENABLED="${PAYLINK_DEMO_PAYMENT_ENABLED:-false}"
+PAYMENT_ENABLED="${PAYLINK_DEMO_PAYMENT_ENABLED:-true}"
 
 suffix="$(date +%s)-$$"
 email="demo${suffix}@example.test"
@@ -113,7 +119,7 @@ if [ "$available" != "500.00" ] || [ "$held" != "0.00" ]; then
   exit 1
 fi
 
-# --- payment half (guarded until the payments flow merges) -----------------
+# --- payment half (on by default; opt out with PAYLINK_DEMO_PAYMENT_ENABLED=false)
 
 if [ "$PAYMENT_ENABLED" != "true" ]; then
   cat <<'BLOCKED'
@@ -122,8 +128,10 @@ BLOCKED: payment steps are disabled by default.
   and the payment endpoints are available:
     PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success
     PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh refund
+  cat <<'SKIPPED'
+SKIPPED: payment steps disabled by PAYLINK_DEMO_PAYMENT_ENABLED=false.
 Demo partially exercised: register/login/top-up/wallet above passed.
-BLOCKED
+SKIPPED
   exit 3
 fi
 
@@ -161,8 +169,11 @@ esac
 reference="$(json_field reference)"
 echo "Payment admitted, reference=${reference}"
 
+# Poll generously: a payment can go SentToBiller -> Unknown at the 10s
+# dispatch deadline and only resolve on the first scheduled retry (+1m),
+# observed live against the merged dispatch/resolution flow.
 attempt=0
-while [ "$attempt" -lt 15 ]; do
+while [ "$attempt" -lt 60 ]; do
   code="$(http GET "/api/v1/payments/${reference}" -H "${auth_header}")"
   expect_status "$code" "200" "payment status poll"
   status="$(json_field status)"
@@ -174,6 +185,15 @@ while [ "$attempt" -lt 15 ]; do
     Completed | Failed | Refunded | Rejected)
       echo "FAIL: payment ended at ${status}, expected ${terminal_status}" >&2
       exit 1
+      ;;
+    Failed)
+      # Lifecycle: Failed -> Refunded after the wallet release. In refund
+      # mode FAILED is intermediate — keep polling for REFUNDED.
+      if [ "$MODE" = "success" ]; then
+        echo "FAIL: payment ended at FAILED, expected ${terminal_status}" >&2
+        exit 1
+      fi
+      echo "Payment failed; waiting for refund release..."
       ;;
   esac
   attempt=$((attempt + 1))

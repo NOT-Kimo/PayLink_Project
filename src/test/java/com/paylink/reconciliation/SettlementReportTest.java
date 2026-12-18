@@ -595,6 +595,7 @@ class SettlementReportTest {
   @TestConfiguration
   static class Fakes {
     @Bean
+    @Primary
     FakePaymentLookup paymentLookup() {
       return new FakePaymentLookup();
     }
