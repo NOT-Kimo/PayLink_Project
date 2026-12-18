@@ -87,9 +87,9 @@ paylink:
     # Live biller calls stop at this deadline and become NO_FINAL_RESULT.
     deadline: ${PAYLINK_BILLER_DEADLINE:10s}
     callbacks:
-      # Enabled once Payments exposes a live PaymentResultPort implementation.
-      enabled: ${PAYLINK_INTEGRATION_CALLBACKS_ENABLED:false}
-      topupnet-token: ${PAYLINK_TOPUPNET_CALLBACK_TOKEN:}
+      # Payments exposes a live PaymentResultPort implementation, so callbacks are active.
+      enabled: ${PAYLINK_INTEGRATION_CALLBACKS_ENABLED:true}
+      topupnet-token: ${PAYLINK_TOPUPNET_CALLBACK_TOKEN:local-topupnet-callback-token}
     adapters:
       electroco:
         biller-code: ${PAYLINK_ELECTROCO_BILLER_CODE:ELECTROCO}

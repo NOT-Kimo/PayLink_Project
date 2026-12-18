@@ -20,10 +20,11 @@ docker compose up --build --wait
 The app starts at `http://localhost:8080`.
 Health check: `http://localhost:8080/actuator/health`.
 OpenAPI: `http://localhost:8080/v3/api-docs`.
-Web app: `http://localhost:8080/` (login/register, dashboard wallet, top-up and biller catalog pages; the Pay bill page will enable payment and refund controls when the payment API is available).
+Web app: `http://localhost:8080/` (login/register, dashboard wallet, top-up and biller catalog pages).
 
 Second command — the repeatable demo (registers a fresh synthetic customer,
-logs in, tops up 500.00 EGP, and shows the wallet):
+logs in, tops up 500.00 EGP, inquires, pays, polls to a terminal status, and
+shows the wallet; `./scripts/demo.sh refund` runs the AquaCo refusal flow):
 
 ```bash
 ./scripts/demo.sh success    # Windows: run it from Git Bash
@@ -31,9 +32,11 @@ logs in, tops up 500.00 EGP, and shows the wallet):
 
 `.env.example` contains local-demo-only defaults for PostgreSQL, RabbitMQ, the
 mock billers and the login JWT signing key, so the first start works without
-extra configuration. The demo script's inquiry/payment steps are currently
-guarded with a clear `BLOCKED` message and exit code 3 — they activate with
-`PAYLINK_DEMO_PAYMENT_ENABLED=true` once the payments flow merges to `main`.
+extra configuration. The demo asserts payment status and wallet balances
+(success: `Completed` with 147.50 available; refund: `Refunded` with 500.00
+restored). Set `PAYLINK_DEMO_PAYMENT_ENABLED=false` to run only the
+register/login/top-up half. Note: SMS/push receipt assertions are not part of
+the demo yet — no production `PaymentOutcome` publisher exists (Z2 follow-up).
 
 To customize the database credentials or application port, edit `.env`
 (`POSTGRES_*`, `SERVER_PORT`). The application datasource follows the

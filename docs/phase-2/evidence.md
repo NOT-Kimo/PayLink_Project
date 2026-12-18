@@ -2140,6 +2140,48 @@ no outcome event yet) and the broker switch of the same handler (V12 outbox).
 Push-device destinations still have no `AccountContact` push-token field, so
 push remains fixture-only in the real-port test.
 
+## Z6 - Demo payment half enabled (full flows live-tested)
+
+On 2026-12-18 the `feat/demo-payment-flip` branch, based on `8220f38`
+(PR #56), flips the demo payment half on now that the payments flow has
+merged (dispatch PR #53, resolution PR #54, Unknown retry PR #55,
+ElectroCo v2 PR #50): `PAYLINK_DEMO_PAYMENT_ENABLED` defaults to `true`
+(set it `false` to run only register/login/top-up/wallet, exit 3), the
+BLOCKED text is replaced, and the README limitation paragraph is removed.
+Inquiry still uses the fixture biller adapter (350.00 EGP by default);
+submit/status go to the live mock adapters.
+
+Live testing against the Compose stack found and fixed three real issues
+in the previously guarded code path:
+
+1. **Poll window too short.** Payments were observed going
+   `SentToBiller` → `Unknown` at the 10s dispatch deadline and resolving
+   only on the first scheduled status-query retry (+1m; attempts in
+   `biller_attempts`: SUBMIT then STATUS_QUERY/RESOLUTION ~83s later,
+   payment ends `Completed`). The poll window is now 60 attempts × 2s with
+   a comment explaining the retry-driven resolution.
+2. **Status literals are TitleCase.** The merged status endpoint returns
+   `Completed`/`Refunded`/`SentToBiller`/`Unknown` (matching the
+   `payments_status_check` enum), not uppercase — terminal/intermediate
+   comparisons updated (`Failed` remains an intermediate state in refund
+   mode: lifecycle `Failed -> Refunded`).
+3. Earlier first-half bugs carried over (11-digit phone; top-up HTTP 201).
+
+Final live results (Git Bash, stack with login enabled):
+
+| Run | Result |
+|---|---|
+| `./scripts/demo.sh success` | quote `bill=350.00 fee=2.50 total=352.50`, payment `SentToBiller → Unknown → Completed` via retry, wallet `available=147.50 held=0.00`, **exit 0** |
+| `./scripts/demo.sh refund` | AquaCo refusal payment `SentToBiller → Unknown → Refunded` via retry, wallet `available=500.00 held=0.00` restored, **exit 0** |
+| token-leak grep over captured outputs | 0 matches (`eyJ`/`Bearer`) |
+
+`bash -n` clean. No Java/config changed. Still blocked: SMS/push receipt
+assertion in the demo (no production `PaymentOutcome` publisher on `main`
+yet — grep finds only the record, notifier, and listener), the workload
+measurement, and the video. The observed submit-to-resolution latency via
+the +1m retry is recorded here as observed behavior of the merged
+dispatch/resolution flow, not changed by this demo-only branch.
+
 ## A5 - ElectroCo v2 isolated change (change request, section 4.2)
 
 On `feat/electroco-v2` from green `main` at `e9c6c50` (saved v1 baseline),
@@ -3058,3 +3100,62 @@ AI session did not claim a live human pairing session):
   human practice with ElSayed/Alaa remains to be signed off separately.
 - No payment/demo/notification code, CI workflow, shared Compose/YAML hotspot,
   README or Flyway migration was edited.
+
+## A3 - TopUpNet callback activation and HC6 end-to-end proof
+
+**Baseline:** `6c303eb` on `feat/a3-callback-activation` (fast-forward synced
+with `origin/main`, including PR #58 settlement lookup/V11 and PR #60 demo
+payment flows before commits).
+
+**Approved edits**
+
+- `src/test/java/com/paylink/integration/TopUpCallbackEndToEndTest.java`:
+  real Spring Boot/PostgreSQL/Testcontainers test using the default
+  configuration, a TopUpNet HTTP stub, the production callback controller and
+  the real `PaymentResolutionService`.
+- `src/main/resources/application.yml`: enable callbacks by default
+  (`paylink.integration.callbacks.enabled=true`) and give the local-demo token
+  a matching default (`local-topupnet-callback-token`; override with
+  `PAYLINK_TOPUPNET_CALLBACK_TOKEN`).
+- `docker-compose.yml`: pass the same token env var to the app and TopUpNet
+  mock (`PAYLINK_TOPUPNET_CALLBACK_TOKEN`).
+- `.env.example`: document the local-demo shared token.
+
+**Red/green TDD cycle**
+
+- Red commit `6b3d6f2`: before enabling callbacks, the new end-to-end test
+  failed with `Status expected:<401> but was:<404>` because the callback route
+  was disabled by default.
+- Green commit `0d59b97`: after enabling the callback configuration and
+  sharing the local-demo token in Compose, the test passes.
+
+**Observed behavior (HC6)**
+
+1. A synthetic customer tops up `500.00`, gets a TopUpNet quote, and submits a
+   payment. The real TopUpNet adapter posts `amountEgp: "50.00"` to the stub's
+   `/v1/topups`; the payment becomes `SentToBiller` with a hold.
+2. A callback with a wrong `X-Mock-Callback-Token` returns `401` and stores no
+   callback event.
+3. A valid `SUCCESS` callback with the default token returns `200`
+   `PROCESSED`/`CONFIRMED`: the payment becomes `Completed`, the hold becomes
+   `CAPTURED`, exactly one capture journal and one `RESOLUTION` attempt exist,
+   and the wallet reflects one debit.
+4. Replaying the same callback returns `200` `DUPLICATE` with `duplicate_count`
+   1, the same `first_received_at`, and no second capture, resolution attempt,
+   journal, or balance change.
+5. `TopUpCallbackTest` (12/12) covers validation, dedupe, conflict and
+   concurrent/duplicate behavior; `TopUpNetContractTest` (6/6) covers the
+   mock's double-callback contract.
+
+**Validation actually run on the synced working tree**
+
+| Command | Result |
+|---|---|
+| `.\mvnw.cmd "-Dtest=TopUpCallbackEndToEndTest,TopUpCallbackTest,SettlementLookupTest" test -B` | 17/17 passed (1 + 12 + 4) |
+| `.\mvnw.cmd -f mock-billers\topupnet\pom.xml test -B` | 6/6 passed |
+| `docker compose config --quiet` | exit 0 |
+| `.\mvnw.cmd verify -B` | **358 tests, 0 failures, 0 errors, 0 skipped**; Spotless and coverage passed; `target/app.jar` built; BUILD SUCCESS |
+
+No push or PR was created in this slice. HC6 is marked **Proven**; the rest of
+Phase 2's pending HC/notification gaps remain as recorded in
+`evidence-index.md`.
