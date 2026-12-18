@@ -38,6 +38,9 @@ paylink:
     quote-validity: ${PAYLINK_PAYMENT_QUOTE_VALIDITY:5m}
     dispatch-deadline: ${PAYLINK_PAYMENT_DISPATCH_DEADLINE:10s}
     dispatch-enabled: ${PAYLINK_PAYMENT_DISPATCH_ENABLED:true}
+    unknown-retry-offsets: "${PAYLINK_PAYMENT_UNKNOWN_RETRY_OFFSETS:1m,5m,15m}"
+    retry-worker-enabled: ${PAYLINK_PAYMENT_RETRY_WORKER_ENABLED:true}
+    retry-poll-interval: ${PAYLINK_PAYMENT_RETRY_POLL_INTERVAL:30s}
   billers:
     inquiry:
       fixture-enabled: ${PAYLINK_BILLER_INQUIRY_FIXTURE_ENABLED:true}
