@@ -1,0 +1,2 @@
+payment_reference,biller_reference,bill_amount,currency,status,settlement_date
+PL-SETTLE-0001,EL-SETTLE-0001,350.00,EGP,SUCCESS,2026-12-14
