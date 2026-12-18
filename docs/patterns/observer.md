@@ -58,4 +58,9 @@ listener now register at normal startup (see the
 
 The tree at `6eb4af4` passed `.\mvnw.cmd clean verify -B` with **96 tests**, no
 failures, errors or skips. All fixtures are synthetic. The full HC5 payment and
-ledger proof remains blocked on the Payments publisher and `AccountAccessPort`.
+ledger proof is covered by `Hc5SmsOutageAcceptanceTest` (PR #67, merged
+`d529857`), and the Stage B V12 outbox/relay plus notification broker consumer
+are merged in PR #73 (`b77ea93`): Compose enables the relay and consumers by
+default, while non-Compose tests keep Stage A after-commit intake as the
+fallback. See [ADR 0005](../adr/0005-broker-evolution.md) and the
+[hard-case table](../phase-2/evidence-index.md#hard-cases-brief-section-27).

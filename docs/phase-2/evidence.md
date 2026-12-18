@@ -3696,7 +3696,8 @@ Not done in this slice: the K2 later migration (drop redundant `idempotency_reco
 **Snapshot:** 2026-12-18. Branch `feat/agent-assisted-payment` (worktree
 `PayLink-agent-payment`), started from `origin/main` `faf698a` and synced with
 `origin/main` `e7302b7` (PR #69 evidence-index refresh after PR #68, #67, #66,
-#65, #64). Not yet merged; this section records the slice before PR approval.
+#65, #64). Merged to `origin/main` via PR #71 as `61dc73b` (tree equal to PR
+head `f2c8d5d`).
 
 ### TDD commits and exact files
 
@@ -3805,11 +3806,11 @@ This slice adds the agent-assisted payment endpoint only: no V12 outbox/relay
 green commit `ee6b189`, docs commit `6054289`, synced with `origin/main`
 `61dc73b` (PR #70 demo heredoc repair, PR #71 agent-assisted payment) as merge
 commit `5269f18`, then synced with `origin/main` `39ead82` (PR #72 Z5
-deployment/rollback evidence, docs-only) as merge `56c629f`; PR #73 is open
-and a docs-cleanup commit on top removes duplicated web-merge text and records
-the post-sync validation. Not yet merged. This slice changes no dependency
-versions and no consumer repositories: both consumers read through existing
-module ports.
+deployment/rollback evidence, docs-only) as merge `56c629f`. Merged to
+`origin/main` via PR #73 as `b77ea93` (tree equal to PR head `56c629f`; hosted
+PR CI passed both `build` runs 50335526838 and 50335518579). This slice changes
+no dependency versions and no consumer repositories: both consumers read
+through existing module ports.
 
 ### TDD and implementation
 
@@ -3942,7 +3943,7 @@ reported all six containers healthy (`app`, `db`, `rabbitmq`, `electroco`,
   outbox keys `payment.outcome.v1:<paymentReference>` and
   `settlement.file-ready.v1:<fileId>`; event ID equals the outbox UUID and is
   preserved across retries. Handoff for Azzam/Alaa: V12 red `b5491df`, green
-  `ee6b189`, sync merge `5269f18`; restart/replay proofs are the tests linked
+  `ee6b189`, sync merges `5269f18` and `56c629f`, merged as `b77ea93`; restart/replay proofs are the tests linked
   above.
 - **Cutover:** when the notification broker flag is true the non-broker
   `PaymentOutcomeEventAdapter`/`PaymentOutcomeListener` beans are not created;
@@ -3963,9 +3964,63 @@ reported all six containers healthy (`app`, `db`, `rabbitmq`, `electroco`,
 
 ### Remaining
 
-PR #73 is open against `main`; push the docs-cleanup commit, address review
-and merge with explicit approval. The Z5 main deployment/rollback at `61dc73b`
-is complete; after PR #73 merges the main deploy job runs on
-`paylink-local-wsl` for the V12 image. Hosted capacity and real broker load
-remain separate release checks; push destinations stay fixture-only until
-`AccountContact` carries a device token.
+Merged into `main` via PR #73 (`b77ea93`), after the earlier Z5 main
+deployment/rollback at `61dc73b` (run 50313104454). The existing `main` deploy
+job runs on `paylink-local-wsl` for later `main` pushes (including the V12
+image) and its ElectroCo v2 probe verifies the stack. Hosted capacity and real
+broker load remain separate release checks; push destinations stay fixture-only
+until `AccountContact` carries a device token. The final tag/submission packet
+requires separate explicit approval (see `evidence-index.md`).
+
+## E6 - Final evidence-index refresh (docs-only, application code at `b77ea93`)
+
+On 2026-12-18, branch `docs/e6-final-evidence-refresh` (worktree
+`PayLink-e6-final`) started from `origin/main` `b77ea93` (merge of PR #73
+E5/V12 outbox, relay and Stage B consumers), includes the docs-cleanup commit
+`5ff5368` from PR #74 (merged to `main` as `e650609`), and refreshes the final
+evidence/architecture pack against the E6 ticket (p.8). No Java, migration,
+Compose or workflow file is changed.
+
+- **Final snapshot:** `evidence-index.md` names `origin/main` `e650609`
+  (PR #74 docs cleanup; application code and tested head `b77ea93`/PR #73),
+  includes PR #72 real deployment and PR #71 agent-assisted payment,
+  and records the E5/V12 merged row: **412 tests, 0 failures, 0 errors, 0
+  skipped** across 78 Surefire XML reports, Spotless 326 files clean, JaCoCo
+  domain LINE **1,939 / 2,094 = 92.60%**, `target/app.jar` built, disposable
+  Compose smoke (payment `PL-FED42CFC639E47C3A232E6DB8C906E90` `Completed`,
+  outbox row published, SMS `SENT`, both consumers/bindings), and hosted PR CI
+  **PASS** runs 50335526838 and 50335518579.
+- **Hard cases:** HC1–HC8 remain **Proven** on `d529857`/`7a7e24c` and pass in
+  the 412-test PR #73 merged runs; Stage B is merged in PR #73 with Compose
+  enabling relay/consumers by default and Stage A fallback outside Compose.
+- **Known gaps updated:** push-token destinations remain fixture-only
+  (`AccountContact` has no push token); Z6 is a local-machine measurement
+  (6,000 admitted / 0 errors / 60.7s; strict every-second target not met; p95
+  1,677.6ms; all 6,000 Completed after 213.2s; not a hosted capacity claim);
+  real Z5 deployment/rollback executed at `61dc73b` (run 50313104454, counts
+  `1/1/3/7/1/1/5/3/3` unchanged); `docs/release/final-report.pdf` is still the
+  A6 snapshot at `bff7178` and does not yet include PR #70–#73; final tag, tag
+  CI, PDF upload and receipt require separate explicit approval.
+- **Must-story delta since A6 (`bff7178`, 15 Pass / 5 Partial):** the five
+  A6 Partial rows now have automated end-to-end evidence: US #11 (HC1
+  after-completion replay, `Hc1ReplayAfterCompletionAcceptanceTest` 1/1),
+  US #14 (HC2 literal 12s ElectroCo delay,
+  `Hc2DelayedElectroCoAcceptanceTest` 2/2), US #15 (HC6 callback/dedupe plus
+  outcome publisher PR #67 and Stage B outbox/consumer PR #73), US #16 (HC8
+  new-biller onboarding, `Hc8NewBillerOnboardingAcceptanceTest` 1/1) and
+  US #23 (completion/failure publisher PR #67 plus V12 outbox/relay/consumers
+  PR #73; push destinations remain fixture-only). All 20 Must stories therefore
+  have automated evidence; the push-token gap is recorded above.
+- **Architecture/pattern docs aligned:** `AGENTS.md` (Events/Outbox module,
+  implemented V1–V12), `README.md` (CI and real local deployment), ADRs
+  0002/0003/0005 (Stage B merged in PR #73), `quality-analysis.md` (baseline
+  `b77ea93`, measured local Z6 performance, merged broker path),
+  `patterns/state.md` (agent-assisted admission merged PR #71) and
+  `patterns/observer.md` (HC5 proven PR #67; V12 Stage B merged PR #73).
+- **Validation:** docs-only. Markdown file links checked (116 links, 0 broken);
+  `git diff --check` clean; no Java/config change since `b77ea93`, where hosted
+  main push run
+  [50337132652](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50337132652)
+  passed `build` (8m23s) and `Deploy to local host` on `paylink-local-wsl`
+  (ElectroCo v2 probe payment `PL-612F68B4CE314A1BA5BDD6DDCE9FC5F1`
+  `Completed`, wallet `147.50`/`0.00`, manifest recorded).
