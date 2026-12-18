@@ -39,8 +39,10 @@ class JdbcPaymentStore implements PaymentStore {
         INSERT INTO payments (
             id, reference, customer_account_id, initiated_by_account_id, funding_wallet_id,
             service_id, bill_inquiry_id, input_values, fee_rule_id, promotion_rule_id,
-            bill_amount, fee_amount, total_amount, status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, CAST(? AS UUID), ?, ?, ?, ?, ?, ?)
+            bill_amount, fee_amount, total_amount, commission_agent_account_id,
+            commission_rate, commission_amount, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, CAST(? AS UUID), ?, ?, ?, CAST(? AS UUID),
+                CAST(? AS NUMERIC), CAST(? AS NUMERIC), ?, ?, ?)
         """,
         payment.id(),
         payment.reference(),
@@ -55,6 +57,9 @@ class JdbcPaymentStore implements PaymentStore {
         payment.billAmount(),
         payment.feeAmount(),
         payment.totalAmount(),
+        payment.commissionAgentAccountId(),
+        payment.commissionRate(),
+        payment.commissionAmount(),
         initiated,
         at,
         at);
@@ -66,7 +71,7 @@ class JdbcPaymentStore implements PaymentStore {
         VALUES (?, ?, 1, NULL, ?, 'PAYMENT_INITIATED', ?)
         """,
         payment.id(),
-        payment.customerAccountId(),
+        payment.initiatedByAccountId(),
         initiated,
         at);
   }

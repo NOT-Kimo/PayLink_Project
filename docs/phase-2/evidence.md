@@ -3619,3 +3619,110 @@ On 2026-12-18, on `feat/hc-payment-events` after syncing `origin/main` through P
 - **Validation actually run:** focused Karim set passed **47/47, 0 failures/errors/skips**, `BUILD SUCCESS` before PR #64 sync. After syncing PR #64 (`bff7178`) and removing duplicate velocity/inquiry changes, the focused set (Karim unique tests plus HC1/HC2/HC3/HC5/HC6/HC7/HC8 and SupportPaymentApiTest) passed **51/51, 0 failures/errors/skips**, `BUILD SUCCESS`; full `.\mvnw.cmd verify -B` passed **393 tests, 0 failures, 0 errors, 0 skipped**, Spotless and domain coverage met, `target/app.jar` built, `BUILD SUCCESS`.
 
 Not done in this slice: the K2 later migration (drop redundant `idempotency_records_lookup_idx`; add `audit_events (occurred_at DESC, id DESC)` and `actor_account_id` indexes) remains pending migration-number coordination because V12 is reserved for the Stage B outbox. K6 hosted deploy/rollback and human pairing remain external blockers recorded in the K6 section.
+
+## E3 - Agent-assisted payment admission (PDF E3 p.5 / E2 p.4 step 03)
+
+**Snapshot:** 2026-12-18. Branch `feat/agent-assisted-payment` (worktree
+`PayLink-agent-payment`), started from `origin/main` `faf698a` and synced with
+`origin/main` `e7302b7` (PR #69 evidence-index refresh after PR #68, #67, #66,
+#65, #64). Not yet merged; this section records the slice before PR approval.
+
+### TDD commits and exact files
+
+- **Red `ba054ad`** (`test: cover agent-assisted payment admission, commission snapshot and validation (OpenCode)`):
+  added `src/test/java/com/paylink/payment/AgentPaymentApiTest.java` with five
+  real-JWT/PostgreSQL cases:
+  `agentPaysCustomerQuoteWithCommissionSnapshotAndAgentHistory`,
+  `agentPaymentConfirmationCreditsSnapshottedCommissionOnceAndAgentCanReadStatus`,
+  `agentPaymentReplayConflictAndAuthorizationRules`,
+  `agentPaymentRejectsExpiredRepricedQuoteAndInsufficientFunds` and
+  `agentAssistedAttemptCountsTowardCustomerVelocityLimit`. Focused
+  `.\mvnw.cmd "-Dtest=AgentPaymentApiTest" test -B` ran **5 tests: 4 failures,
+  1 error, 0 skipped** — all on the missing agent endpoint (`404`).
+- **Green `8593d5a`** (`feat: add agent-assisted payment admission with commission snapshot and velocity accounting (OpenCode)`):
+  - `src/main/java/com/paylink/payment/api/PaymentController.java` — added
+    `POST /api/v1/agent/customers/{customerId}/payments`; agent role check
+    (`401 UNAUTHENTICATED` for no/invalid principal, `403 FORBIDDEN` for
+    non-`AGENT`), required `quoteId` (`400 VALIDATION_ERROR`), shared
+    admission response helper. Customer route behavior unchanged.
+  - `src/main/java/com/paylink/payment/domain/PaymentAdmissionService.java` —
+    added `admitForAgent(...)` and one shared private admission method taking
+    actor account ID/type. Agent path checks the quote belongs to the target
+    customer **and** was initiated by the calling agent (else `404 NOT_FOUND`),
+    re-prices with `agentAssisted=true` (fee/total change or expiry ->
+    `409 REQUOTE_REQUIRED`), snapshots `fresh.agentCommission()` (agent ID,
+    rate, amount), records `AGENT` actor in `AuditContext` and history rows,
+    stores the agent as `initiated_by_account_id`, runs fraud/velocity checks
+    and reserves the wallet against the target customer, and claims the
+    idempotency key under the agent account. Customer path keeps `CUSTOMER`
+    actor, customer initiator, `agentAssisted=false` and null commission.
+  - `src/main/java/com/paylink/payment/domain/PaymentStore.java` —
+    `NewPayment` adds `commissionAgentAccountId`, `commissionRate`,
+    `commissionAmount`.
+  - `src/main/java/com/paylink/payment/infrastructure/JdbcPaymentStore.java` —
+    `insertInitiated` writes `commission_agent_account_id`, `commission_rate`,
+    `commission_amount` (CAST to UUID/NUMERIC) and uses
+    `initiatedByAccountId` for the first history row's actor (identical to the
+    customer ID on the customer path).
+  - `src/test/java/com/paylink/payment/AgentPaymentApiTest.java` — one
+    isolation fix in `agentPaymentRejectsExpiredRepricedQuoteAndInsufficientFunds`:
+    expected `paymentCount(customer.accountId())` changed from `1` to `0`
+    (that customer has no payment; expired/repriced attempts create none and
+    the rejected payment belongs to the unfunded customer).
+- **Sync merge `70abf8c`** (`Merge origin/main (PR #65, #69) into feat/agent-assisted-payment (OpenCode)`):
+  clean auto-merge, no conflicts; only origin/main's `.github/workflows/ci.yml`,
+  `docs/deployment/local-runbook.md`, `docs/phase-2/evidence-index.md`,
+  `docs/phase-2/evidence.md` and `docs/prompt-log.md` came in; no Java files
+  changed.
+
+### Observed behavior (AgentPaymentApiTest)
+
+- Agent pays a customer's agent-created quote: `202 FundsHeld`, bill `350.00`,
+  agent fee `2.50`, total `352.50`; payment row has
+  `customer_account_id = customer`, `initiated_by_account_id = agent`,
+  `funding_wallet_id = customer wallet`, `commission_agent_account_id = agent`,
+  `commission_rate = 0.40`, `commission_amount = 1.00`; commission transaction
+  and credited time stay null until confirmation; both history rows
+  (`Initiated`/`PAYMENT_INITIATED` and `FundsHeld`/`FUNDS_HELD`) have the
+  agent as actor; `HOLD_RESERVED` audit has `actor_type=AGENT` and the agent
+  ID; one `HELD` `352.50` hold on the customer wallet; balances `147.50`
+  available / `352.50` held on the customer, `0.00` on the agent; idempotency
+  record under the agent is `COMPLETED`/`202`; replay returns the same `202`
+  body; the agent has no payment rows of its own.
+- Confirmation through the existing resolver credits the snapshotted `1.00`
+  commission to the agent once: `Commission` journal keyed
+  `{paymentId}:COMMISSION`, one `COMMISSION_POSTED` audit, agent wallet
+  `1.00`, customer `147.50`/`0.00`; duplicate resolution returns `DUPLICATE`;
+  the initiating agent and customer read status `200`, another agent gets
+  `403 FORBIDDEN`.
+- Authorization/replay: customer call `403 FORBIDDEN`; unauthenticated `401
+  UNAUTHENTICATED`; missing key or missing quote `400 VALIDATION_ERROR`;
+  another agent's quote and a customer-created quote `404 NOT_FOUND`; same
+  agent/key/quote replays `202`; same key with a different quote `409
+  IDEMPOTENCY_CONFLICT`; one payment, one hold, one idempotency record.
+- Expired quote and repriced quote (`fee 3.00`, `total 353.00` vs quote)
+  return `409 REQUOTE_REQUIRED` with no payment; insufficient funds returns
+  `422 INSUFFICIENT_FUNDS` with a persisted `Rejected` payment (agent as
+  initiator and commission agent, both history rows actor = agent), no hold,
+  customer balance unchanged, replay of the same key returns the same `422`
+  body and adds no payment.
+- Velocity: five seeded same-day attempts plus an agent-assisted sixth
+  attempt returns `403 ACCOUNT_BLOCKED` / `VELOCITY_LIMIT_EXCEEDED`; the
+  persisted `Rejected` payment has agent initiator and commission agent, two
+  agent-actor history rows, the customer account is blocked with source
+  `VELOCITY` and reason `VELOCITY_LIMIT`, `ACCOUNT_VELOCITY_BLOCKED` audit
+  has `actor_type=AGENT` and agent ID, customer payment count rises 5 -> 6,
+  no hold, wallet unchanged, idempotency `COMPLETED`/`403` linked to the
+  payment.
+
+### Validation actually run
+
+| Validation | Result |
+|---|---|
+| `.\mvnw.cmd spotless:apply -B` then `spotless:check -B` | Clean: 312 Java files, 0 changes needed; BUILD SUCCESS |
+| `.\mvnw.cmd "-Dtest=AgentPaymentApiTest" test -B` on green edits and again after merge `70abf8c` | **5 passed, 0 failures, 0 errors, 0 skipped** both times (red baseline: 4 failures, 1 error) |
+| Customer-path regression `.\mvnw.cmd "-Dtest=PaymentAdmissionApiTest,PaymentReplayTest,PaymentResolutionTest,PaymentStatusApiTest" test -B` | **24 passed** (11 + 1 +6 + 6), 0 failures/errors/skips |
+| Full `.\mvnw.cmd verify -B` on merged tree `70abf8c` (Java 25.0.2) | **398 tests, 0 failures, 0 errors, 0 skipped** across 75 Surefire XML reports; Spotless 312 files clean; JaCoCo domain LINE **1,906 / 2,061 = 92.48%**, coverage gate met; `target/app.jar` built (71,311,175 bytes); **BUILD SUCCESS** in 5m57s (exit 0) |
+
+This slice adds the agent-assisted payment endpoint only: no V12 outbox/relay
+(E5) or notification broker activation is included.

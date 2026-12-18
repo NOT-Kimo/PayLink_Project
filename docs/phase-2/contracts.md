@@ -217,6 +217,27 @@ inquiries by default and return `503 BILLER_UNAVAILABLE` when no bill quote is
 produced; the fixed fixture is opt-in for tests through
 `paylink.billers.inquiry.fixture-enabled=true`.
 
+`POST /api/v1/agent/customers/{customerId}/payments` admits an agent-assisted
+payment for a target customer and is `AGENT`-only (`401 UNAUTHENTICATED`
+without a valid token, `403 FORBIDDEN` for a customer or other role). The body
+carries `quoteId` and `Idempotency-Key` is required. The quote must belong to
+`{customerId}` and must have been created by the calling agent; otherwise the
+route returns `404 NOT_FOUND`. Admission re-prices with
+`FeeQuotePort.quote(..., agentAssisted=true, ...)`; an expired quote or a
+changed fee/total returns `409 REQUOTE_REQUIRED`. The payment keeps
+`customer_account_id` as the target customer and reserves from the customer's
+wallet, while `initiated_by_account_id`, the `PAYMENT_INITIATED` and
+`FUNDS_HELD`/rejection history rows and audit actor are the agent
+(`actor_type = AGENT`). The fresh agent commission rate and amount are
+snapshotted on the payment (`commission_agent_account_id`, `commission_rate`,
+`commission_amount`); the existing confirmed-resolution capture credits that
+snapshotted commission to the agent once. Fraud and velocity checks run
+against the target customer, so agent-assisted attempts count toward the
+customer's limits. The idempotency key is scoped to the agent account; replays
+return the saved status and body, and the same key with a different quote
+returns `409 IDEMPOTENCY_CONFLICT`. The initiating agent can read
+`GET /api/v1/payments/{reference}`; other agents get `403 FORBIDDEN`.
+
 | HTTP | Error code | Meaning |
 |---|---|---|
 | `400` | `VALIDATION_ERROR` | Invalid input or missing required idempotency key. |
