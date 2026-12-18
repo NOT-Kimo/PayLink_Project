@@ -39,15 +39,15 @@ digital wallet. The system charges service fees and pays agent commissions.
 - Modules communicate only through public interfaces (ports), never
   by accessing another module's repositories or tables directly.
 - Notifications and Reconciliation use the Stage B transactional outbox and
-  RabbitMQ consumers on `feat/payment-event-outbox`; Stage A in-app delivery
+  RabbitMQ consumers (merged in PR #73, E5/V12); Stage A in-app delivery
   remains the fallback when the broker flags are off.
-- The target database design has 24 business tables. Start with
-  `docs/design/database/README.md`; `docs/design/database/er-diagram-notes.md`
-  records ownership, constraints and deferred features. See
-  `docs/adr/0001-database-table-consolidation.md` for the approved
-  consolidations. Implemented migrations V1–V11 live in
-  `src/main/resources/db/migration` (plus `db/reconciliation`); V12 adds the
-  `outbox_events` infrastructure table on the E5 branch.
+- The database design has 24 business tables plus the V12 `outbox_events`
+  infrastructure table. Start with `docs/design/database/README.md`;
+  `docs/design/database/er-diagram-notes.md` records ownership, constraints
+  and deferred features. See `docs/adr/0001-database-table-consolidation.md`
+  for the approved consolidations. Implemented migrations V1–V12 run by
+  default (`src/main/resources/db/migration`, plus V11 in
+  `db/reconciliation`).
 
 ## Context files
 
