@@ -4,6 +4,7 @@ import com.paylink.biller.api.CatalogPort;
 import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fraud.domain.FraudAdmissionService;
 import com.paylink.integration.api.BillerPort;
+import com.paylink.notification.api.NotificationReadPort;
 import com.paylink.payment.api.PaymentLookupPort;
 import com.paylink.payment.api.PaymentResultPort;
 import com.paylink.payment.domain.BillInquiryService;
@@ -15,6 +16,7 @@ import com.paylink.payment.domain.PaymentResolutionService;
 import com.paylink.payment.domain.PaymentStatusService;
 import com.paylink.payment.domain.PaymentStore;
 import com.paylink.payment.domain.PaymentUnknownRetryService;
+import com.paylink.payment.domain.SupportPaymentService;
 import com.paylink.wallet.api.AccountAccessPort;
 import com.paylink.wallet.api.IdempotencyPort;
 import com.paylink.wallet.api.WalletPort;
@@ -179,5 +181,11 @@ class PaymentConfiguration {
   @Bean
   PaymentLookupPort paymentLookupPort(JdbcTemplate jdbc) {
     return new JdbcPaymentLookup(jdbc);
+  }
+
+  @Bean
+  SupportPaymentService supportPaymentService(
+      PaymentStore payments, WalletPort wallets, NotificationReadPort notifications) {
+    return new SupportPaymentService(payments, wallets, notifications);
   }
 }
