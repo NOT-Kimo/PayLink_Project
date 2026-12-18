@@ -3802,11 +3802,14 @@ This slice adds the agent-assisted payment endpoint only: no V12 outbox/relay
 
 **Snapshot:** 2026-12-18. Branch `feat/payment-event-outbox` (worktree
 `PayLink-e5-outbox`), red commit `b5491df` (based on `origin/main` `e7302b7`),
-green commit `ee6b189`, synced with `origin/main` `61dc73b` (PR #70 demo
-heredoc repair, PR #71 agent-assisted payment) as merge commit `5269f18`.
-Not yet merged; this section records the slice before PR approval. This slice
-changes no dependency versions and no consumer repositories: both consumers
-read through existing module ports.
+green commit `ee6b189`, docs commit `6054289`, synced with `origin/main`
+`61dc73b` (PR #70 demo heredoc repair, PR #71 agent-assisted payment) as merge
+commit `5269f18`, then synced with `origin/main` `39ead82` (PR #72 Z5
+deployment/rollback evidence, docs-only) as merge `56c629f`; PR #73 is open
+and a docs-cleanup commit on top removes duplicated web-merge text and records
+the post-sync validation. Not yet merged. This slice changes no dependency
+versions and no consumer repositories: both consumers read through existing
+module ports.
 
 ### TDD and implementation
 
@@ -3954,11 +3957,15 @@ reported all six containers healthy (`app`, `db`, `rabbitmq`, `electroco`,
 | `.\mvnw.cmd "-Dtest=SettlementFileReadyBrokerListenerTest,ReconciliationBrokerConfigurationTest" test -B` | **9 passed** (7 listener + 2 topology), 0 failures, 0 errors, 0 skipped; BUILD SUCCESS |
 | Focused merged set on `5269f18`: `OutboxDeliveryTest,AgentPaymentApiTest,SettlementFileReadyBrokerListenerTest,ReconciliationBrokerConfigurationTest` | **19 passed** (5 + 5 + 2 + 7), 0 failures, 0 errors, 0 skipped; BUILD SUCCESS in 1m46s |
 | Full `.\mvnw.cmd verify -B` on merged tree `5269f18` (Java 25.0.2, Docker/Testcontainers) | **412 tests, 0 failures, 0 errors, 0 skipped** across 78 Surefire XML reports; Spotless 326 files clean; JaCoCo domain LINE **1,939 / 2,094 = 92.60%**; coverage gate met; `target/app.jar` built (71,337,559 bytes); BUILD SUCCESS in 7m01s (earlier green-tree run `ee6b189` before sync: 407 tests across 77 XML reports, 325 files clean, BUILD SUCCESS in 6m22s) |
+| Full `.\mvnw.cmd verify -B` on the PR #72 docs-synced tree (code identical to `56c629f`, Java 25.0.2, Docker/Testcontainers) | **412 tests, 0 failures, 0 errors, 0 skipped** across 78 Surefire XML reports; Spotless 326 files clean; coverage gate met; `target/app.jar` built (71,337,559 bytes); BUILD SUCCESS in 7m49s |
 | `docker compose config --quiet` | Passed |
 | Disposable Compose smoke `docker compose -p paylink-e5-smoke up -d --build --wait --wait-timeout 300` + HTTP payment + DB/RabbitMQ checks | All six containers healthy; both queues have 1 consumer and both `paylink.events` bindings present; payment `PL-FED42CFC639E47C3A232E6DB8C906E90` `Completed` (wallet `147.50`/`0.00`); `outbox_events` row published (`attempt_count = 1`); SMS notification row `SENT`; stack removed with `down -v --remove-orphans` |
 
 ### Remaining
 
-Push `feat/payment-event-outbox` and open the PR against `main`; hosted
-deployment remains a separate release action; push destinations stay
-fixture-only until `AccountContact` carries a device token.
+PR #73 is open against `main`; push the docs-cleanup commit, address review
+and merge with explicit approval. The Z5 main deployment/rollback at `61dc73b`
+is complete; after PR #73 merges the main deploy job runs on
+`paylink-local-wsl` for the V12 image. Hosted capacity and real broker load
+remain separate release checks; push destinations stay fixture-only until
+`AccountContact` carries a device token.

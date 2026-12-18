@@ -1,19 +1,14 @@
 # Phase 2 Evidence Index
 
-**Snapshot:** 2026-12-18. `origin/main` is `61dc73b`, the merge commit for
-PR #71 (`feat/agent-assisted-payment`, E3 agent-assisted payment admission:
-red `ba054ad`, green `8593d5a`, sync `70abf8c`, docs `384c705`), after PR #70
-(`fix/demo-skipped-heredoc`, merge `9c3abd6`) and PR #69
-(`docs/evidence-index-refresh`, merge `e7302b7`). Before that, `origin/main`
-was `7a7e24c`, the merge commit for PR #65 (`feat/deploy-v2-probe`, ElectroCo v2
-deploy probe), after PR #68
-PR #71 (`feat/agent-assisted-payment`, agent-assisted payment admission),
-after PR #70 (`fix/demo-skipped-heredoc`, repaired `scripts/demo.sh` and
-aligned README/demo docs, merge `9c3abd6`), PR #69
-(`docs/evidence-index-refresh`, merge `e7302b7`), PR #65
-(`feat/deploy-v2-probe`, ElectroCo v2 deploy probe, merge `7a7e24c`), PR #68
-(`docs/a6-evidence-release`, A6 docs pack: adapter pattern note, demo guide,
-final report and evidence refresh, merge `faf698a`), PR #67
+**Snapshot:** 2026-12-18. `origin/main` is `39ead82`, the merge commit for
+PR #72 (`docs/z5-real-deployment`, real Z5 deployment and rollback evidence,
+docs `1855e16`), after PR #71 (`feat/agent-assisted-payment`,
+agent-assisted payment admission, merge `61dc73b`), PR #70
+(`fix/demo-skipped-heredoc`, repaired `scripts/demo.sh` and aligned README/demo
+docs, merge `9c3abd6`), PR #69 (`docs/evidence-index-refresh`, merge
+`e7302b7`), PR #65 (`feat/deploy-v2-probe`, ElectroCo v2 deploy probe, merge
+`7a7e24c`), PR #68 (`docs/a6-evidence-release`, A6 docs pack: adapter pattern
+note, demo guide, final report and evidence refresh, merge `faf698a`), PR #67
 (`feat/hc-payment-events`, production in-process payment-outcome publishing,
 HC1–HC8 acceptance tests and K2 idempotency/audit hardening, merge `d529857`),
 PR #66 (`feat/demo-workload`, Z6 workload driver and measured run, merge
@@ -36,13 +31,21 @@ deployed on the self-hosted runner `paylink-local-wsl` and the rollback drill
 passed on `paylink-local`, completed by Mariam Azzam; see
 [Z5 deployment evidence](evidence.md).
 
+**E5 branch update (2026-12-18):** `feat/payment-event-outbox` carries E5 V12
+outbox, relay and Stage B consumers: red `b5491df`, green `ee6b189`, docs
+`6054289`, synced with `origin/main` `61dc73b` (PR #70/#71) as `5269f18`, then
+with `origin/main` `39ead82` (PR #72, docs-only) as `56c629f`; PR #73 is open
+(not yet merged to `origin/main`). Application code is identical to tested
+`5269f18`; full `verify -B` passes **412/412** tests, plus a disposable
+Compose smoke (see
+[E5 evidence](evidence.md#e5--transactional-outbox-relay-and-broker-cutover)
+and E5 branch progress below).
+
 ## Tested heads and validation
 
 | Tested SHA | Tree / scope | Validation actually run | Result | Source |
 |---|---|---|---|---|
-| `5269f18` (branch `feat/payment-event-outbox`) | E5 V12 transactional outbox (PDF E5 p.7): `outbox_events`, `OutboxPort` enqueue for `PaymentOutcome.v1` and `SettlementFileReady.v1`, confirm/retry relay, notification cutover and reconciliation broker consumer; red `b5491df`, green `ee6b189`, sync merge `5269f18` with `origin/main` `61dc73b`; **not yet merged to `origin/main`** | Red `OutboxDeliveryTest` 5 failures (missing V12); focused `OutboxDeliveryTest` 5/5; listener/config tests 9/9; merged focused set 19/19; full `.\mvnw.cmd verify -B` on merged tree (Java 25.0.2, Docker/Testcontainers); `docker compose config --quiet` | Focused **19/19** merged; full **412 tests, 0 failures, 0 errors, 0 skipped** across 78 Surefire XML reports; Spotless 326 files clean; JaCoCo domain LINE **1,939 / 2,094 = 92.60%**; coverage gate met; `target/app.jar` built (71,337,559 bytes); **BUILD SUCCESS** in 7m01s | [E5 evidence](evidence.md#e5--transactional-outbox-relay-and-broker-cutover) / prompt log |
-| `70abf8c` (branch `feat/agent-assisted-payment`, merged as PR #71 `61dc73b`) | Agent-assisted payment (E3 p.5 / E2 p.4 step 03): `POST /api/v1/agent/customers/{customerId}/payments`, red `ba054ad`, green `8593d5a`, sync merge `70abf8c` with `origin/main` `e7302b7` | Focused `AgentPaymentApiTest` 5/5; customer-path regression 24/24; full `.\mvnw.cmd verify -B` on merged tree (Java 25.0.2, Docker/Testcontainers) | Focused **5/5** green (red: 4 failures, 1 error); regression **24/24**; full **398 tests, 0 failures, 0 errors, 0 skipped** across 75 Surefire XML reports; Spotless 312 files clean; JaCoCo domain LINE **1,906 / 2,061 = 92.48%**; coverage gate met; `target/app.jar` built (71,311,175 bytes); **BUILD SUCCESS** in 5m57s | [E3 agent-assisted evidence](evidence.md) / prompt log |
-| `7a7e24c` | `origin/main` merge of PR #65 (probe), after PR #68, #67, #66, #64; current main at this snapshot | Local `.\mvnw.cmd verify -B` on a fresh checkout (Java 21.0.13.1, Docker/Testcontainers) | **393 tests, 0 failures, 0 errors, 0 skipped** across 74 Surefire XML reports; JaCoCo domain LINE coverage **7,564 / 8,194 = 92.31%**; coverage gate met; `target/app.jar` built; **BUILD SUCCESS** in 6m07s | This Z4 refresh, 2026-12-18 |
+| `5269f18` + `39ead82` sync (branch `feat/payment-event-outbox`) | E5 V12 transactional outbox (PDF E5 p.7): `outbox_events`, `OutboxPort` enqueue for `PaymentOutcome.v1` and `SettlementFileReady.v1`, confirm/retry relay, notification cutover and reconciliation broker consumer; red `b5491df`, green `ee6b189`, docs `6054289`, sync merge `5269f18` with `origin/main` `61dc73b`, docs-only sync with `origin/main` `39ead82` (PR #72) merged as `56c629f`; PR #73 open; **not yet merged to `origin/main`** | Red `OutboxDeliveryTest` 5 failures (missing V12); focused `OutboxDeliveryTest` 5/5; listener/config tests 9/9; merged focused set 19/19; full `.\mvnw.cmd verify -B` on merged tree `5269f18` and again after PR #72 docs sync (Java 25.0.2, Docker/Testcontainers); `docker compose config --quiet`; disposable Compose smoke | Focused **19/19** merged; full **412 tests, 0 failures, 0 errors, 0 skipped** across 78 Surefire XML reports; Spotless 326 files clean; JaCoCo domain LINE **1,939 / 2,094 = 92.60%**; coverage gate met; `target/app.jar` built (71,337,559 bytes); **BUILD SUCCESS** in 7m01s (post-PR-#72 docs-sync run repeated 412/412 in 7m49s) | [E5 evidence](evidence.md#e5--transactional-outbox-relay-and-broker-cutover) / prompt log |
 | `61dc73b` | `origin/main` merge of PR #71 (`feat/agent-assisted-payment`); Z5 deployment validation | GitHub Actions run [50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454) `build` success; `Deploy to local host` success on `paylink-local-wsl`; rollback drill on the same `paylink-local` project/volume | Six healthy containers; health `UP`, OpenAPI `3.1.0`; ElectroCo v2 probe payment `PL-1A2E07D5E9144409AB0B195885767308` `Completed`, wallet `147.50`/`0.00`; rollback to `9c3abd6` and forward to `61dc73b` kept data counts `1/1/3/7/1/1/5/3/3` unchanged | [Z5 deployment evidence](evidence.md) / local runbook |
 | `70abf8c` (branch `feat/agent-assisted-payment`) | Agent-assisted payment (E3 p.5 / E2 p.4 step 03): `POST /api/v1/agent/customers/{customerId}/payments`, red `ba054ad`, green `8593d5a`, sync merge `70abf8c` with `origin/main` `e7302b7`; merged to `origin/main` in PR #71 as `61dc73b` | Focused `AgentPaymentApiTest` 5/5; customer-path regression 24/24; full `.\mvnw.cmd verify -B` on merged tree (Java 25.0.2, Docker/Testcontainers) | Focused **5/5** green (red: 4 failures, 1 error); regression **24/24**; full **398 tests, 0 failures, 0 errors, 0 skipped** across 75 Surefire XML reports; Spotless 312 files clean; JaCoCo domain LINE **1,906 / 2,061 = 92.48%**; coverage gate met; `target/app.jar` built (71,311,175 bytes); **BUILD SUCCESS** in 5m57s | [E3 agent-assisted evidence](evidence.md) / prompt log |
 | `7a7e24c` | `origin/main` merge of PR #65 (probe), after PR #68, #67, #66, #64; main at the Z4 refresh snapshot | Local `.\mvnw.cmd verify -B` on a fresh checkout (Java 21.0.13.1, Docker/Testcontainers) | **393 tests, 0 failures, 0 errors, 0 skipped** across 74 Surefire XML reports; JaCoCo domain LINE coverage **7,564 / 8,194 = 92.31%**; coverage gate met; `target/app.jar` built; **BUILD SUCCESS** in 6m07s | This Z4 refresh, 2026-12-18 |
@@ -83,9 +86,9 @@ Proven on `d529857`/`7a7e24c`.** Production payment-outcome publishing is now
 in-process (PR #67): `PaymentResolutionService` publishes
 `PaymentOutcomeEvent` after a final resolution and
 `PaymentOutcomeEventAdapter` delivers it to `PaymentOutcomeNotifier` after
-commit; the broker consumer remains gated off on `origin/main` and V12
-outbox/relay are not yet merged (implemented on `feat/payment-event-outbox`,
-see E5 branch progress below).
+commit. On `origin/main` the broker consumer remains gated off; on
+`feat/payment-event-outbox` the V12 outbox/relay and both broker consumers are
+implemented and tested (see E5 branch progress below).
 
 | HC | Required outcome | Status | Evidence / gap at `7a7e24c` |
 |---|---|---|---|
@@ -119,12 +122,10 @@ see E5 branch progress below).
 | PR #62 broker consumer prep | listener unit test compile failure | PR #62 head `6ca69dd` | 8 broker tests (unit + RabbitMQ Testcontainers), full tree 371/371; consumer gated off |
 | PR #67 outcome publishing + HC1–HC8 acceptance + K2 hardening | `3bbab0c`, `2613bc3` (HC acceptance tests); velocity/idempotency tests `0d15e1e` | [`fb246f2`](https://github.com/NOT-Kimo/PayLink_Project/commit/fb246f2) (publish outcomes), `0fb0885` (audit/idempotency hardening), merge `d529857` | Focused Karim set 47/47 pre-sync and 51/51 post-sync; full **393/393** (0 failures/errors/skips) on the `7a7e24c` combined tree; all HC1–HC8 Proven |
 | PR #66 Z6 workload driver + measured run | — | [`ccc5f8e`](https://github.com/NOT-Kimo/PayLink_Project/commit/ccc5f8e), merge `9297247` | Smoke 4/4 Completed; full run 6,000 planned / 6,000 admitted / 0 errors, all 6,000 eventually Completed; local disposable stack |
-| PR #65 Z5 ElectroCo v2 deploy probe | — | [`fd43648`](https://github.com/NOT-Kimo/PayLink_Project/commit/fd43648), merge `7a7e24c` | YAML/structure parse in throwaway container; identical probe code passed live on disposable deploy-override stack (wallet `147.50`/`0.00`); hosted deploy not executed |
-| E3 agent-assisted payment (PR #71) | [`ba054ad`](https://github.com/NOT-Kimo/PayLink_Project/commit/ba054ad) | [`8593d5a`](https://github.com/NOT-Kimo/PayLink_Project/commit/8593d5a), sync merge `70abf8c`, merged as `61dc73b` | Red 5 run: 4 failed, 1 error (404 missing endpoint); green focused `AgentPaymentApiTest` 5/5, customer-path regression 24/24, full **398/398** on merged tree `70abf8c`; PR #71 merged |
-| E5 V12 outbox + relay + Stage B consumers (branch `feat/payment-event-outbox`) | [`b5491df`](https://github.com/NOT-Kimo/PayLink_Project/commit/b5491df) | `ee6b189`, sync merge `5269f18` | Red `OutboxDeliveryTest` 5 failures (missing V12); green focused 5/5, listener/config 9/9, merged focused 19/19, full **412/412** on merged tree `5269f18`; branch not yet merged |
 | PR #65 Z5 ElectroCo v2 deploy probe | - | [`fd43648`](https://github.com/NOT-Kimo/PayLink_Project/commit/fd43648), merge `7a7e24c` | YAML/structure parse in throwaway container; identical probe code passed live on disposable deploy-override stack (wallet `147.50`/`0.00`); hosted deploy not executed at that time (real deploy and rollback drill recorded in the next row) |
 | Z5 first real deployment + rollback drill | — | Run [50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454) on `main` `61dc73b` | `Deploy to local host` success on `paylink-local-wsl`; health `UP`, OpenAPI `3.1.0`; ElectroCo v2 probe payment `PL-1A2E07D5E9144409AB0B195885767308` `Completed`, wallet `147.50`/`0.00`; rollback to `9c3abd6` and forward to `61dc73b` kept data counts `1/1/3/7/1/1/5/3/3` unchanged |
 | E3 agent-assisted payment (PR #71) | [`ba054ad`](https://github.com/NOT-Kimo/PayLink_Project/commit/ba054ad) | [`8593d5a`](https://github.com/NOT-Kimo/PayLink_Project/commit/8593d5a), sync merge `70abf8c`, docs `384c705`, merged `61dc73b` | Red 5 run: 4 failed, 1 error (404 missing endpoint); green focused `AgentPaymentApiTest` 5/5, customer-path regression 24/24, full **398/398** on merged tree `70abf8c`; merged in `61dc73b` (tree equal to PR head `f2c8d5d`) |
+| E5 V12 outbox + relay + Stage B consumers (branch `feat/payment-event-outbox`) | [`b5491df`](https://github.com/NOT-Kimo/PayLink_Project/commit/b5491df) | [`ee6b189`](https://github.com/NOT-Kimo/PayLink_Project/commit/ee6b189), docs `6054289`, sync merges `5269f18` and current PR #72 docs-sync merge | Red `OutboxDeliveryTest` 5 failures (missing V12); green focused 5/5, listener/config 9/9, merged focused 19/19, full **412/412** on merged tree; branch not yet merged |
 
 ## Architecture, patterns and release docs
 
@@ -146,21 +147,22 @@ see E5 branch progress below).
 - [8-minute demo guide](../release/demo.md)
 - [Final report (PDF)](../release/final-report.pdf)
 
-## Known gaps and release status at `61dc73b`
+## Known gaps and release status at `39ead82`
 
 1. **Notification delivery:** production in-process outcome publishing is
    merged in PR #67 (`PaymentResolutionService` publishes `PaymentOutcomeEvent`
    after a final resolution; `PaymentOutcomeEventAdapter` delivers it to
    `PaymentOutcomeNotifier` after commit). HC3 and HC5 acceptance tests pass
-   end to end through this Stage A path. Still missing on `origin/main`:
-   V12 `outbox_events`, the relay, publishing outcomes to RabbitMQ
+   end to end through this Stage A path. Still missing on `origin/main`: V12
+   `outbox_events`, the relay, publishing outcomes to RabbitMQ
    (`paylink.notifications.broker-enabled=false`; the PR #62 consumer and
-   topology are present and tested but stay off), and the reconciliation-side
-   broker consumer/binding. These are implemented and locally validated on
-   branch `feat/payment-event-outbox` (green `ee6b189`, sync merge `5269f18`,
-   full 412/412, disposable Compose smoke; see E5 branch progress below) and
-   await PR/merge. Push-token destinations remain fixture-only (the frozen
-   `AccountContact` has no push token).
+   topology are present and tested but stay off until V12 lands), and the
+   reconciliation-side broker consumer/binding. These are implemented and
+   locally validated on branch `feat/payment-event-outbox` (red `b5491df`,
+   green `ee6b189`, docs `6054289`, sync `5269f18` plus PR #72 docs sync
+   `56c629f`; full 412/412, disposable Compose smoke; PR #73 open; see E5
+   branch progress below) and await merge. Push-token destinations remain
+   fixture-only (the frozen `AccountContact` has no push token).
 2. **Performance measured (local, Z6):** on a disposable local stack
    (`paylink-load-test`, app `b52732d`, 1,500 customers prepared through
    `PrepareWallets` with up to 4 payments each), `scripts/workload.py`
@@ -192,12 +194,15 @@ see E5 branch progress below).
    (`9c3abd6`): `bash -n` is clean, both full flows were re-run live
    (`success`: `Completed`, wallet `147.50`/`0.00`; `refund`: `Refunded`,
    wallet `500.00`/`0.00`) and the notification rows were observed `SENT`.
-   README and `docs/release/demo.md` demo text are aligned. The
-   `docs/design/quality-analysis.md` still retains older branch-scoped wording
-   (e.g. publisher missing / live callbacks off) that predates PR #67. The CI
-   domain-coverage step sums package counters and passed the >70% gate at
-   92.31% in the `7a7e24c` refresh run (7,564/8,194 domain lines); PR #71
-   branch validation recorded 92.48% (1,906/2,061) with 398 tests.
+   README and `docs/release/demo.md` demo text are aligned. On
+   `feat/payment-event-outbox`, `docs/design/quality-analysis.md` and
+   `README.md` are refreshed to the current baseline (Z6 local workload,
+   HC1–HC8, E5 broker evidence and Compose flags), removing the older
+   branch-scoped wording that predated PR #67. The CI domain-coverage step
+   sums package counters and passed the >70% gate at 92.31% in the `7a7e24c`
+   refresh run (7,564/8,194 domain lines); PR #71 branch validation recorded
+   92.48% (1,906/2,061) with 398 tests, and E5 recorded 92.60% (1,939/2,094)
+   with 412 tests.
 6. **Agent-assisted payment merged:** PR #71 (`feat/agent-assisted-payment`,
    red `ba054ad`, green `8593d5a`, docs `384c705`, merge `61dc73b`) adds
    `POST /api/v1/agent/customers/{customerId}/payments` with AGENT-only
@@ -213,14 +218,17 @@ see E5 branch progress below).
 
 ## E5 branch progress — transactional outbox (not yet merged)
 
-**Snapshot:** 2026-12-18. Branch `feat/payment-event-outbox` (not yet pushed
-or merged): red `b5491df` (base `origin/main` `e7302b7`), green `ee6b189`,
-synced with `origin/main` `61dc73b` (PR #70/#71) as merge `5269f18`. Docs
-updated on the branch.
+**Snapshot:** 2026-12-18. Branch `feat/payment-event-outbox` (not yet merged;
+PR #73 open): red `b5491df` (base `origin/main` `e7302b7`), green `ee6b189`,
+docs `6054289`, synced with `origin/main` `61dc73b` (PR #70/#71) as merge
+`5269f18`, then synced with `origin/main` `39ead82` (PR #72, docs-only) as
+`56c629f`; a docs cleanup commit on top removes duplicated merge text and
+records the 7m49s post-sync run. Application code is unchanged by the PR #72
+sync.
 
 | Tested head | Scope | Validation actually run | Result | Source |
 |---|---|---|---|---|
-| `5269f18` (branch `feat/payment-event-outbox`) | E5 V12 `outbox_events`, transactional `OutboxPort` enqueue for `PaymentOutcome.v1` and `SettlementFileReady.v1`, confirm/retry relay, notification cutover and reconciliation broker consumer; red `b5491df`, green `ee6b189`, sync merge `5269f18` | Red `OutboxDeliveryTest` (5 failures on missing V12); green `OutboxDeliveryTest` 5/5; `SettlementFileReadyBrokerListenerTest` 7 + `ReconciliationBrokerConfigurationTest` 2; merged focused set `OutboxDeliveryTest,AgentPaymentApiTest,SettlementFileReadyBrokerListenerTest,ReconciliationBrokerConfigurationTest` 19/19; full `.\mvnw.cmd verify -B` on merged tree `5269f18`; `docker compose config --quiet`; disposable six-container Compose smoke | **412 tests, 0 failures, 0 errors, 0 skipped** across 78 Surefire XML reports; Spotless 326 files clean; JaCoCo domain LINE **1,939 / 2,094 = 92.60%**; coverage gate met; `target/app.jar` built (71,337,559 bytes); BUILD SUCCESS in 7m01s (pre-merge green `ee6b189`: 407 tests, 77 reports, 325 files clean, 6m22s); Compose smoke: all six healthy, live payment `PL-FED42CFC639E47C3A232E6DB8C906E90` `Completed`, outbox row published (`attempt_count = 1`), SMS `SENT`, both queue consumers/bindings present, stack removed | [E5 evidence](evidence.md#e5--transactional-outbox-relay-and-broker-cutover) / prompt log |
+| `5269f18` (branch `feat/payment-event-outbox`, PR #72 docs-synced) | E5 V12 `outbox_events`, transactional `OutboxPort` enqueue for `PaymentOutcome.v1` and `SettlementFileReady.v1`, confirm/retry relay, notification cutover and reconciliation broker consumer; red `b5491df`, green `ee6b189`, docs `6054289`, sync merges `5269f18` and `56c629f` | Red `OutboxDeliveryTest` (5 failures on missing V12); green `OutboxDeliveryTest` 5/5; `SettlementFileReadyBrokerListenerTest` 7 + `ReconciliationBrokerConfigurationTest` 2; merged focused set `OutboxDeliveryTest,AgentPaymentApiTest,SettlementFileReadyBrokerListenerTest,ReconciliationBrokerConfigurationTest` 19/19; full `.\mvnw.cmd verify -B` on merged tree `5269f18` and after PR #72 docs sync; `docker compose config --quiet`; disposable six-container Compose smoke | **412 tests, 0 failures, 0 errors, 0 skipped** across 78 Surefire XML reports; Spotless 326 files clean; JaCoCo domain LINE **1,939 / 2,094 = 92.60%**; coverage gate met; `target/app.jar` built (71,337,559 bytes); BUILD SUCCESS in 7m01s (pre-merge green `ee6b189`: 407 tests, 77 reports, 325 files clean, 6m22s; docs-sync run repeated 412/412 in 7m49s); Compose smoke: all six healthy, live payment `PL-FED42CFC639E47C3A232E6DB8C906E90` `Completed`, outbox row published (`attempt_count = 1`), SMS `SENT`, both queue consumers/bindings present, stack removed | [E5 evidence](evidence.md#e5--transactional-outbox-relay-and-broker-cutover) / prompt log |
 
 - **Stage A v1 baseline:** `fb246f2` (merged `d529857`, PR #67) publishes
   `PaymentOutcome.v1` in-process after commit; HC3/HC5 pass in the 412-test merged run.
@@ -237,6 +245,11 @@ updated on the branch.
   `settlement.file-ready.v1`; sample envelopes in
   [contracts.md](contracts.md#events-and-fixtures); V12 path
   `src/main/resources/db/migration/V12__outbox_events.sql`.
-- **Still to do:** docs commit, push and PR approvals; hosted deployment and
-  real broker capacity remain separate release checks; push destinations stay
-  fixture-only until `AccountContact` carries a token.
+- **Post-merge:** Z5 main deployment/rollback at `61dc73b` is recorded above
+  and in [evidence.md](evidence.md) (Z5). PR #73 is open against `main`; after
+  it merges, the existing `main` deploy job runs on `paylink-local-wsl` for the
+  V12 image and its ElectroCo v2 probe verifies the stack.
+- **Still to do:** push the docs-cleanup commit, complete PR #73 review/merge
+  (explicit approval), and monitor its CI; hosted capacity and real broker
+  load remain separate release checks; push destinations stay fixture-only
+  until `AccountContact` carries a token.

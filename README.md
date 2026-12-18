@@ -36,9 +36,13 @@ mock billers and the login JWT signing key, so the first start works without
 extra configuration. The demo asserts payment status and wallet balances
 (success: `Completed` with 147.50 available; refund: `Refunded` with 500.00
 restored). Set `PAYLINK_DEMO_PAYMENT_ENABLED=false` to run only the
-register/login/top-up half (exit 3). Payment outcome notifications are created
-in-process after commit (Stage A); the RabbitMQ broker consumer stays gated
-off and SMS/push receipts are not asserted by the demo script.
+register/login/top-up half (exit 3). Payment outcome notifications are stored
+in the V12 outbox inside the payment transaction, published to RabbitMQ by the
+relay, and consumed by the notification service in the default Compose stack
+(`PAYLINK_EVENTS_RELAY_ENABLED`, `PAYLINK_NOTIFICATIONS_BROKER_ENABLED` and
+`PAYLINK_RECONCILIATION_BROKER_ENABLED=true`). Outside Compose the flags default
+to `false`, keeping Stage A in-process delivery as the fallback. The demo script
+asserts wallet/status only and does not assert SMS/push rows.
 
 To customize the database credentials or application port, edit `.env`
 (`POSTGRES_*`, `SERVER_PORT`). The application datasource follows the
