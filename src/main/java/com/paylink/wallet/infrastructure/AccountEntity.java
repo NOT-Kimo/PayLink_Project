@@ -38,6 +38,9 @@ class AccountEntity {
   @Column(name = "password_hash", nullable = false)
   private String passwordHash;
 
+  @Column(name = "push_token", length = 255)
+  private String pushToken;
+
   @Column(name = "verification_level", nullable = false, length = 16)
   private String verificationLevel;
 
@@ -100,6 +103,10 @@ class AccountEntity {
 
   String phone() {
     return phone;
+  }
+
+  String pushToken() {
+    return pushToken;
   }
 
   String status() {

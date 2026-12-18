@@ -928,9 +928,12 @@ the already-committed payment transaction.
 The real-port integration test publishes a synthetic `Completed` outcome through
 the Spring event publisher and reads the Support history. It stores one SMS row
 for the seeded account and proves the adapter, listener, notifier and V10 store
-work together. Push remains a synthetic fixture because the frozen
-`AccountContact` contract has no device push token; adding one requires an
-account schema and contract change.
+work together. The final push-token slice adds V14 `accounts.push_token`, the
+CUSTOMER-only `PUT /api/v1/me/push-token` endpoint, the optional `pushToken` on
+`AccountContact`, and the real contact adapter mapping; the real-port test now
+also proves a stored token creates both SMS and PUSH rows with the token as the
+push destination, while a missing token still creates SMS only (see the
+push-token section below).
 
 ## A2 - AquaCo water-biller mock (FR-15, HC3 provider fixture)
 
@@ -2174,8 +2177,8 @@ more obsolete expectation (`defaultStartupLeavesNotificationPersistenceDisabledB
 Still blocked, unchanged: end-to-end HC5 against a production
 `PaymentOutcome` publisher (ElSayed's payment flow is unmerged and publishes
 no outcome event yet) and the broker switch of the same handler (V12 outbox).
-Push-device destinations still have no `AccountContact` push-token field, so
-push remains fixture-only in the real-port test.
+Push-device destinations now use the V14 `accounts.push_token` contract and
+`PUT /api/v1/me/push-token` endpoint (final slice below).
 
 ## Z6 - Demo payment half enabled (full flows live-tested)
 
@@ -4015,9 +4018,11 @@ Merged into `main` via PR #73 (`b77ea93`), after the earlier Z5 main
 deployment/rollback at `61dc73b` (run 50313104454). The existing `main` deploy
 job runs on `paylink-local-wsl` for later `main` pushes (including the V12
 image) and its ElectroCo v2 probe verifies the stack. Hosted capacity and real
-broker load remain separate release checks; push destinations stay fixture-only
-until `AccountContact` carries a device token. The final tag/submission packet
-requires separate explicit approval (see `evidence-index.md`).
+broker load remain separate release checks. Real push destinations are wired
+through the V14 `accounts.push_token` contract and `PUT /api/v1/me/push-token`
+endpoint (final slice below); the mock notification transport still simulates
+delivery. The final tag/submission packet requires separate explicit approval
+(see `evidence-index.md`).
 
 ## E6 - Final evidence-index refresh (docs-only, application code at `b77ea93`)
 
@@ -4040,14 +4045,15 @@ Compose or workflow file is changed.
 - **Hard cases:** HC1–HC8 remain **Proven** on `d529857`/`7a7e24c` and pass in
   the 412-test PR #73 merged runs; Stage B is merged in PR #73 with Compose
   enabling relay/consumers by default and Stage A fallback outside Compose.
-- **Known gaps updated:** push-token destinations remain fixture-only
-  (`AccountContact` has no push token); Z6 is a local-machine measurement
+- **Known gaps updated:** push-token destinations are wired in the final slice
+  (V14 `accounts.push_token`, `PUT /api/v1/me/push-token`, real contact
+  adapter mapping, tests below); Z6 is a local-machine measurement
   (6,000 admitted / 0 errors / 60.7s; strict every-second target not met; p95
   1,677.6ms; all 6,000 Completed after 213.2s; not a hosted capacity claim);
   real Z5 deployment/rollback executed at `61dc73b` (run 50313104454, counts
-  `1/1/3/7/1/1/5/3/3` unchanged); `docs/release/final-report.pdf` is still the
-  A6 snapshot at `bff7178` and does not yet include PR #70–#73; final tag, tag
-  CI, PDF upload and receipt require separate explicit approval.
+  `1/1/3/7/1/1/5/3/3` unchanged); the refresh in this branch replaces the old
+  A6 `bff7178` report with the current evidence pack; final tag, tag CI, PDF
+  upload and receipt require separate explicit approval.
 - **Must-story delta since A6 (`bff7178`, 15 Pass / 5 Partial):** the five
   A6 Partial rows now have automated end-to-end evidence: US #11 (HC1
   after-completion replay, `Hc1ReplayAfterCompletionAcceptanceTest` 1/1),
@@ -4056,10 +4062,12 @@ Compose or workflow file is changed.
   outcome publisher PR #67 and Stage B outbox/consumer PR #73), US #16 (HC8
   new-biller onboarding, `Hc8NewBillerOnboardingAcceptanceTest` 1/1) and
   US #23 (completion/failure publisher PR #67 plus V12 outbox/relay/consumers
-  PR #73; push destinations remain fixture-only). All 20 Must stories therefore
-  have automated evidence; the push-token gap is recorded above.
+  PR #73; real push destinations now supported through V14
+  `accounts.push_token` and `PUT /api/v1/me/push-token`). All 20 Must stories
+  therefore have automated end-to-end evidence.
 - **Architecture/pattern docs aligned:** `AGENTS.md` (Events/Outbox module,
-  implemented V1–V12), `README.md` (CI and real local deployment), ADRs
+  migrations V1–V12 at that snapshot, now V1–V14 after V13/V14), `README.md`
+  (CI and real local deployment), ADRs
   0002/0003/0005 (Stage B merged in PR #73), `quality-analysis.md` (baseline
   `b77ea93`, measured local Z6 performance, merged broker path),
   `patterns/state.md` (agent-assisted admission merged PR #71) and
@@ -4071,3 +4079,77 @@ Compose or workflow file is changed.
   passed `build` (8m23s) and `Deploy to local host` on `paylink-local-wsl`
   (ElectroCo v2 probe payment `PL-612F68B4CE314A1BA5BDD6DDCE9FC5F1`
   `Completed`, wallet `147.50`/`0.00`, manifest recorded).
+
+## Z2 — Account push token and real push destinations (V14 final slice)
+
+On 2026-12-18, branch `feat/final-release-gaps` (from `origin/main` `d8ede56`,
+PR #77) closed the last documented notification delivery gap: the real account
+contact now carries an optional push token, so Completed/Failed outcomes create
+both SMS and PUSH notification rows when a token exists (and SMS only when it
+does not). This touches only the wallet contact/account slice, one migration,
+the notification contact adapter, tests and docs; payment money logic and the
+V12 outbox/relay were not changed.
+
+- **Schema `V14__account_push_token.sql`:** adds nullable
+  `accounts.push_token VARCHAR(255)` with check
+  `accounts_push_token_valid` (non-blank, trimmed, no whitespace/control
+  characters). Fresh databases migrate V1–V14 and a V13-upgraded schema applies
+  exactly V14 while existing accounts keep `push_token = null`.
+- **API:** `PUT /api/v1/me/push-token` (`PushTokenController`,
+  `PushTokenRequest`, `PushTokenResponse`, `PushTokenService`,
+  `JpaPushTokenStore`) is CUSTOMER-only, requires authentication, validates a
+  non-blank token up to 255 characters with no whitespace/control characters,
+  returns 200 `{accountId, pushTokenRegistered:true}` without ever echoing the
+  token, and replaces the stored token on repeat calls. Non-customers get 403,
+  unauthenticated callers 401, invalid/missing bodies 400 with no stored change.
+- **Contact contract:** `AccountContact` is now
+  `(UUID accountId, String email, Optional<String> phone, Optional<String>
+  pushToken)`; `JpaAccountAccessStore.findContact` reads `accounts.push_token`
+  and `AccountAccessNotificationContacts` maps it into
+  `NotificationContact.pushToken`. `PaymentOutcomeNotifier` already rendered
+  SMS+PUSH (or SMS only without token), so no money-path change was required.
+- **Tests:** new `PushTokenApiTest` (4 HTTP/PostgreSQL cases: register/replace
+  and real-port contact visibility, invalid/missing/too-long tokens leave the
+  old value unchanged, non-customer 403, unauthenticated 401), new
+  `AccountPushTokenMigrationTest` (3 cases: fresh V14 column/constraint, valid
+  synthetic token vs blank/whitespace rejection, V13 upgrade with existing
+  account unchanged), updated `AccountAccessNotificationContactsTest` (3
+  mapping cases), updated `AccountAccessPortIntegrationTest` contact assertion,
+  and `NotificationStoreIntegrationTest` now has a real-port case proving a
+  stored token creates one SMS and one PUSH row with that token destination
+  while a missing token still creates SMS only. Six pinned migration
+  expectations now include V14.
+- **Focused validation:**
+  `.\mvnw.cmd "-Dtest=PushTokenApiTest,AccountPushTokenMigrationTest,AccountAccessPortIntegrationTest,AccountAccessNotificationContactsTest,NotificationStoreIntegrationTest" test -B`
+  passed **29 tests, 0 failures, 0 errors, 0 skipped**.
+- **Full validation on the final working tree:** `.\mvnw.cmd clean verify -B`
+  passed **423 tests, 0 failures, 0 errors, 0 skipped** across
+  81 Surefire XML reports; Spotless 335 files clean;
+  JaCoCo domain LINE **1,946 / 2,104 = 92.49%**; coverage gate met; `target/app.jar`
+  built (71,348,896 bytes); **BUILD SUCCESS in 8m05s** (Java
+  21.0.13.1, Docker/Testcontainers; mock biller base URLs overridden to an
+  unused local port in the shell so the running `paylink-local` deployed mocks
+  on 8081–8083 did not satisfy the unreachable-biller test — the first run
+  passed 422/423 with only `BillInquiryUnavailableApiTest` returning 200 from
+  the deployed ElectroCo mock). `docker compose --env-file .env.example config
+  --quiet` and `bash -n scripts/demo.sh` passed.
+
+### Z5 deploy fix found while rechecking `d8ede56`
+
+The merge push run
+[50352763523](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50352763523)
+on `main` `d8ede56` passed the hosted `build` job but failed in
+`Deploy to local host` at `Deploy candidate images (no build)`: on the existing
+`paylink-local` project, Compose preserved the old RabbitMQ anonymous volume
+at `/var/lib/rabbitmq` over the new tmpfs mount, so RabbitMQ exited with
+`Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces` and the app
+container was left Created. A disposable Compose reproduction confirmed:
+without `--renew-anon-volumes` the old anonymous volume replaced tmpfs and
+RabbitMQ failed; with `--renew-anon-volumes` the container mounts empty tmpfs
+at `/var/lib/rabbitmq` and RabbitMQ runs while the named `pgdata` volume is
+untouched. The deploy job and runbook deploy/rollback/manual commands now pass
+`--renew-anon-volumes`; main push run
+[50361309436](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50361309436)
+on `def405d` (PR #78 merge) then passed `build` and `Deploy to local host` on
+`paylink-local-wsl`, verifying the fix. A manual stack still in the failed
+state needs the same command or removal of the old RabbitMQ anonymous volume.

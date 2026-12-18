@@ -43,6 +43,9 @@ relay, and consumed by the notification service in the default Compose stack
 `PAYLINK_RECONCILIATION_BROKER_ENABLED=true`). Outside Compose the flags default
 to `false`, keeping Stage A in-process delivery as the fallback. The demo script
 asserts wallet/status only and does not assert SMS/push rows.
+Customers can register or replace a device push token with
+`PUT /api/v1/me/push-token`; Completed/Failed outcomes then create both SMS and
+PUSH notification rows, while accounts without a token still receive SMS.
 
 To customize the database credentials or application port, edit `.env`
 (`POSTGRES_*`, `SERVER_PORT`). The application datasource follows the

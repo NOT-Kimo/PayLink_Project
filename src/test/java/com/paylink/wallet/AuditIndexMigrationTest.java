@@ -32,10 +32,10 @@ class AuditIndexMigrationTest {
   @Autowired private Flyway flyway;
 
   @Test
-  void freshDatabaseIsAtLatestV13WithAuditIndexesAndWithoutRedundantLookupIndex() {
+  void freshDatabaseIsAtLatestV14WithAuditIndexesAndWithoutRedundantLookupIndex() {
     String schema = currentSchema();
 
-    assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("13");
+    assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("14");
     flyway.validate();
 
     assertThat(indexCountInSchema(schema, "idempotency_records_lookup_idx")).isZero();
@@ -92,7 +92,7 @@ class AuditIndexMigrationTest {
             .load();
     assertThat(upgraded.migrate().migrations)
         .extracting(migration -> migration.version)
-        .containsExactly("12", "13");
+        .containsExactly("12", "13", "14");
     upgraded.validate();
     assertThat(upgraded.migrate().migrationsExecuted).isZero();
     assertThat(

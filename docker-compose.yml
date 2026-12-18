@@ -125,7 +125,9 @@ services:
     # mounting a Windows Docker named volume at /var/lib/rabbitmq causes an
     # .erlang.cookie eacces failure on Docker Desktop. Stage B event durability
     # lives in the PostgreSQL V12 outbox, so the relay republishes pending rows
-    # after a broker restart.
+    # after a broker restart. On an existing stack, deploy with
+    # --renew-anon-volumes so Compose does not preserve an old anonymous
+    # /var/lib/rabbitmq volume over this tmpfs mount.
     tmpfs:
       - /var/lib/rabbitmq
     healthcheck:

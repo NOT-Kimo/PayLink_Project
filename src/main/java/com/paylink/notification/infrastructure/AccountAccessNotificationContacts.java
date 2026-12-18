@@ -10,9 +10,8 @@ import java.util.UUID;
 /**
  * Adapts the wallet account contact read port to notification destinations.
  *
- * <p>The frozen account contract exposes an email and an optional phone number. It does not expose
- * a device push token, so push delivery remains a synthetic fixture until the account contract and
- * schema add one.
+ * <p>The account contract exposes an email, an optional phone number, and an optional device push
+ * token so notification delivery can use real destinations for SMS and push.
  */
 final class AccountAccessNotificationContacts implements NotificationContactDirectory {
   private final AccountAccessPort accounts;
@@ -27,6 +26,9 @@ final class AccountAccessNotificationContacts implements NotificationContactDire
         .findContact(accountId)
         .map(
             contact ->
-                new NotificationContact(contact.accountId(), contact.phone().orElse(null), null));
+                new NotificationContact(
+                    contact.accountId(),
+                    contact.phone().orElse(null),
+                    contact.pushToken().orElse(null)));
   }
 }

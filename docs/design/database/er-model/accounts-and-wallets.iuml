@@ -8,6 +8,7 @@ package "Accounts & Wallet - Ownership and Reservations" #E8F3FF {
     phone : VARCHAR(20) <<UQ>>
     * email : VARCHAR(254) <<UQ>>
     * password_hash : VARCHAR(255)
+    push_token : VARCHAR(255)
     * verification_level : VARCHAR(16)
     * status : VARCHAR(16)
     .. Current block ..

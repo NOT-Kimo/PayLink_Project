@@ -93,8 +93,10 @@ backlog). Do not quote the local Z6 numbers as a capacity claim.
   the notification store deduplicates by event ID, and enabling
   `paylink.notifications.broker-enabled=true` disables the Stage A listeners so
   the broker is the only intake path. Compose enables the relay and consumers by
-  default; push-token destinations remain fixture-only because `AccountContact`
-  has no push token.
+  default; real push destinations are wired through `accounts.push_token` (V14),
+  `PUT /api/v1/me/push-token`, and the wallet contact port, so an account with a
+  stored token receives both SMS and PUSH rows while a missing token still sends
+  SMS only.
 - **Money consistency:** `WalletAuditRollbackIntegrationTest` (5/5 on `main`)
   injects audit-insert failures and proves that reserve, top-up and release
   attempts roll back completely and can be retried safely. This is direct
@@ -105,11 +107,12 @@ backlog). Do not quote the local Z6 numbers as a capacity claim.
   wallet.
 - **Integrations and persistence:** live TopUpNet callbacks are enabled by
   default (PR #61) and V11 reconciliation persistence is on; fresh databases now
-  migrate through V12. The Stage B reconciliation consumer
+  migrate through V14. The Stage B reconciliation consumer
   (`SettlementFileReadyBrokerListener`) validates the stored processed file from
   the `paylink.reconciliation` queue, rejects poison envelopes to its DLQ, and
   adds no report rows on replay (`OutboxDeliveryTest` and the listener/config
-  unit tests). Push destinations remain fixture-only as noted above.
+  unit tests). Push destinations use the stored account token as described
+  above.
 
 ## Modifiability
 

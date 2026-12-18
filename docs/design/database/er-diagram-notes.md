@@ -110,6 +110,10 @@ transactions; the events infrastructure owns the table. See
   email and save only the BCrypt hash in `accounts.password_hash`. Public signup
   requires a valid Egyptian mobile number. JWT signing keys and provisioned
   staff and agent credentials come from local configuration.
+- `accounts.push_token` (V14) is an optional customer device destination used
+  by Notifications. Customers register or replace it through
+  `PUT /api/v1/me/push-token`; the token is write-only and never returned in
+  API responses. Existing accounts remain valid with a null token.
 - Customer and agent accounts own one EGP wallet each. Staff need not have one.
   Create the wallet and its available/held ledger accounts atomically.
 - An account's persistent status is `ACTIVE` or `DISABLED`. Blocking is a

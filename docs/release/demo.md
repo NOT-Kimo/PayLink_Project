@@ -1,12 +1,18 @@
 # PayLink final demo guide (8 minutes)
 
-**Prepared:** 2026-12-18. **Evidence snapshot:** latest `main` is `b77ea93`
-(PR #73: V12 transactional outbox, relay and Stage B broker consumers),
-deployed by run [50337132652](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50337132652).
-The earlier PRs #65–#72 repaired the demo CLI, refreshed the evidence index,
-added agent-assisted payment and recorded the first real Z5 deployment
-(`50313104454` on `61dc73b`). This guide is the recording script for the
-8-minute demo; the video itself has not been recorded yet.
+**Prepared:** 2026-12-18. **Evidence snapshot:** `origin/main` `def405d`
+(PR #78 merge: V14 `accounts.push_token` and `PUT /api/v1/me/push-token` plus
+the `--renew-anon-volumes` deploy fix, after PR #77 V13 audit indexes/RabbitMQ
+tmpfs, PR #73 V12 outbox/relay/consumers and PR #75/#76 evidence/docs
+refreshes). The local `feat/a4-stage-b-finish` branch adds the optional A4
+settlement steps below. Earlier main pushes `39ead82` and `b77ea93`
+auto-deployed on `paylink-local-wsl` (run
+[50337132652](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50337132652)
+for `b77ea93`), and `def405d` run
+[50361309436](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50361309436)
+passed `build` and `Deploy to local host`. This guide is the recording script
+for the 8-minute demo; the video recording is excluded from the current release
+checklist.
 
 > **Important:** `scripts/demo.sh` is repaired (`fix/demo-skipped-heredoc`):
 > `bash -n` is clean, and both full flows were re-run live on a disposable
@@ -123,12 +129,12 @@ added agent-assisted payment and recorded the first real Z5 deployment
 ### 5. Show the pipeline and tests
 
 - From the terminal, show the latest recorded full validation from
-  `docs/phase-2/evidence.md` (PR #73 head `56c629f`, tree-equal to merge
-  `b77ea93`): `.\mvnw.cmd verify -B` passed **412 tests, 0 failures,
-  0 errors, 0 skipped** across 78 Surefire XML reports in 7m01s; Spotless
-  kept **326 files clean**; domain line coverage was
-  **1,939/2,094 = 92.60%**; coverage gate met; `target/app.jar` was built
-  (71,337,559 bytes).
+  `docs/phase-2/evidence.md` (final tree: `origin/main` `def405d` plus V14
+  push-token and deploy-fix slice): `.\mvnw.cmd verify -B` passed
+  **423 tests, 0 failures, 0 errors, 0 skipped** across 81 Surefire XML
+  reports in 8m05s; Spotless kept **335 files clean**; domain line coverage
+  was **1,946/2,104 = 92.49%**; coverage gate met; `target/app.jar` was built
+  (71,348,896 bytes).
 - Show the green `main` deployment run
   [50337132652](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50337132652)
   at `b77ea93227c06de7b5e13a9393b34f8ab42df529`: the `build` job passed and

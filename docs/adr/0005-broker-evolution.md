@@ -143,11 +143,12 @@ Implemented delivery path:
   one live payment whose outbox row was published and whose SMS row reached
   `SENT`. Results, commands and the trace are in
   [evidence.md](../phase-2/evidence.md#e5--transactional-outbox-relay-and-broker-cutover).
-- **Remaining limits:** push-token destinations are still fixture-only because
-  the frozen `AccountContact` has no push token; non-Compose tests keep the
+- **Remaining limits:** non-Compose tests keep the
   broker flags off by default and exercise Stage A fallback; the relay relies on
   the PostgreSQL outbox for durability (the RabbitMQ container has no named
-  data volume). Hosted deployment/rollback executed on `main` `61dc73b`
+  data volume). Real push delivery now uses the V14 `accounts.push_token`
+  contract and `PUT /api/v1/me/push-token`; delivery itself remains the mock
+  transport. Hosted deployment/rollback executed on `main` `61dc73b`
   (run 50313104454, Z5 evidence) and the V12 `main` push run 50337132652
   (`b77ea93`) passed build and deploy with probe payment
   `PL-612F68B4CE314A1BA5BDD6DDCE9FC5F1` `Completed`; hosted broker
