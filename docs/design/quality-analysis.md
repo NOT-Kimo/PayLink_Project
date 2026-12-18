@@ -5,9 +5,10 @@ for the modular monolith with public ports and selective event evolution
 ([ADR 0002](../adr/0002-architecture-style.md),
 [ADR 0003](../adr/0003-module-communication.md),
 [ADR 0005](../adr/0005-broker-evolution.md)). **Date:** 2026-12-18.
-**Baseline:** `origin/main` at `b77ea93` (PR #73 merge of E5 V12 outbox, relay
-and Stage B broker consumers; red `b5491df`, green `ee6b189`, docs `6054289`),
-after PR #72 Z5 real deployment evidence (`39ead82`) and PR #71
+**Baseline:** `origin/main` at `e650609` (PR #74 docs cleanup `5ff5368`);
+application code and tested head `b77ea93` (PR #73 merge of E5 V12 outbox,
+relay and Stage B broker consumers; red `b5491df`, green `ee6b189`, docs
+`6054289`), after PR #72 Z5 real deployment evidence (`39ead82`) and PR #71
 agent-assisted payment (`61dc73b`).
 
 ## Performance

@@ -1,9 +1,11 @@
 # Phase 2 Evidence Index
 
-**Snapshot:** 2026-12-18. `origin/main` is `b77ea93`, the merge commit for
-PR #73 (`feat/payment-event-outbox`, E5 V12 transactional outbox, confirm/retry
+**Snapshot:** 2026-12-18. `origin/main` is `e650609`, the merge commit for
+PR #74 (`docs/e5-evidence-cleanup`, docs cleanup `5ff5368`), after PR #73
+(`feat/payment-event-outbox`, E5 V12 transactional outbox, confirm/retry
 relay and Stage B broker consumers: red `b5491df`, green `ee6b189`, docs
-`6054289`, sync merges `5269f18` and `56c629f`), after PR #72
+`6054289`, sync merges `5269f18` and `56c629f`, merge `b77ea93`; application
+code unchanged by the PR #74 docs merge), after PR #72
 (`docs/z5-real-deployment`, real Z5 deployment and rollback evidence, docs
 `1855e16`, merge `39ead82`), PR #71 (`feat/agent-assisted-payment`,
 agent-assisted payment admission, red `ba054ad`, green `8593d5a`, sync
@@ -235,7 +237,8 @@ fallback.
 **Snapshot:** 2026-12-18. Merged into `main` via PR #73 as `b77ea93` (branch
 head `56c629f`: red `b5491df`, green `ee6b189`, docs `6054289`, sync merge
 `5269f18` with `origin/main` `61dc73b`, then docs-only sync `56c629f` with
-`origin/main` `39ead82`/PR #72). Hosted CI on PR #73 passed both `build` runs
+`origin/main` `39ead82`/PR #72). Docs cleanup PR #74 merged later as `e650609`
+without application-code change. Hosted CI on PR #73 passed both `build` runs
 (50335526838 `pull_request` 7m57s, 50335518579 `push` 6m23s).
 
 | Tested head | Scope | Validation actually run | Result | Source |

@@ -3972,17 +3972,18 @@ broker load remain separate release checks; push destinations stay fixture-only
 until `AccountContact` carries a device token. The final tag/submission packet
 requires separate explicit approval (see `evidence-index.md`).
 
-## E6 - Final evidence-index refresh (docs-only, at `origin/main` `b77ea93`)
+## E6 - Final evidence-index refresh (docs-only, application code at `b77ea93`)
 
 On 2026-12-18, branch `docs/e6-final-evidence-refresh` (worktree
 `PayLink-e6-final`) started from `origin/main` `b77ea93` (merge of PR #73
 E5/V12 outbox, relay and Stage B consumers), includes the docs-cleanup commit
-`5ff5368` from PR #74, and refreshes the final evidence/architecture pack
-against the E6 ticket (p.8). No Java, migration, Compose or workflow file is
-changed.
+`5ff5368` from PR #74 (merged to `main` as `e650609`), and refreshes the final
+evidence/architecture pack against the E6 ticket (p.8). No Java, migration,
+Compose or workflow file is changed.
 
-- **Final snapshot:** `evidence-index.md` names `origin/main` `b77ea93`
-  (PR #73), includes PR #72 real deployment and PR #71 agent-assisted payment,
+- **Final snapshot:** `evidence-index.md` names `origin/main` `e650609`
+  (PR #74 docs cleanup; application code and tested head `b77ea93`/PR #73),
+  includes PR #72 real deployment and PR #71 agent-assisted payment,
   and records the E5/V12 merged row: **412 tests, 0 failures, 0 errors, 0
   skipped** across 78 Surefire XML reports, Spotless 326 files clean, JaCoCo
   domain LINE **1,939 / 2,094 = 92.60%**, `target/app.jar` built, disposable
