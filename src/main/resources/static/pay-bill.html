@@ -22,23 +22,69 @@
       </div>
     </header>
 
-    <main class="container narrow">
+    <main class="container">
       <div class="page-head">
         <h1>Pay a bill</h1>
-        <p>Bill payment will be available here once the payment service is connected.</p>
+        <p>Choose a biller and service, review the quote, then pay from your wallet.</p>
       </div>
-      <section class="card pending" id="payments-panel">
-        <h2>Payment service coming soon</h2>
-        <p>
-          This page will let you choose a biller, enter the required details, review the bill,
-          fee and total, and confirm payment from your wallet. Failed payments and their refund
-          to your wallet will also be shown here.
-        </p>
-        <div class="actions" style="margin-top: 14px">
-          <a class="button secondary small" href="billers.html">Browse billers</a>
-          <a class="button secondary small" href="dashboard.html">Back to dashboard</a>
-        </div>
-      </section>
+
+      <div class="stack">
+        <section class="card" id="payments-panel">
+          <h2>Bill details</h2>
+          <p class="hint">Pick an active service and enter the required bill details.</p>
+          <form id="pay-bill-form">
+            <div class="form-row">
+              <label>
+                Biller
+                <select id="biller-select" name="billerCode" required>
+                  <option value="">Loading billers...</option>
+                </select>
+              </label>
+              <label>
+                Service
+                <select id="service-select" name="serviceCode" required disabled>
+                  <option value="">Choose a biller first</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint" id="service-meta"></p>
+            <div class="field-grid" id="service-fields"></div>
+            <div class="actions">
+              <button class="button" type="submit" id="inquiry-submit" disabled>
+                Get bill quote
+              </button>
+            </div>
+            <div class="notice" id="inquiry-notice" aria-live="polite"></div>
+          </form>
+        </section>
+
+        <section class="card" id="quote-panel" hidden>
+          <h2>Quote</h2>
+          <p class="hint">Review the bill, fee and total before paying. Quotes expire.</p>
+          <dl class="kv" id="quote-details"></dl>
+          <div class="actions">
+            <button class="button" type="button" id="pay-submit" disabled>Pay from wallet</button>
+            <a class="button secondary" href="topup.html">Top up wallet</a>
+          </div>
+          <div class="notice" id="payment-notice" aria-live="polite"></div>
+        </section>
+
+        <section class="card" id="payment-panel" hidden>
+          <div class="status-head">
+            <h2>Payment status</h2>
+            <span class="badge" id="payment-status-badge">-</span>
+          </div>
+          <p class="hint">Status comes from the PayLink payment service.</p>
+          <dl class="kv" id="payment-details"></dl>
+          <div class="actions">
+            <button class="button secondary small" type="button" id="refresh-status">
+              Check status
+            </button>
+            <a class="button secondary small" href="dashboard.html">Back to wallet</a>
+          </div>
+          <div class="notice" id="status-notice" aria-live="polite"></div>
+        </section>
+      </div>
     </main>
 
     <script src="js/app.js"></script>
