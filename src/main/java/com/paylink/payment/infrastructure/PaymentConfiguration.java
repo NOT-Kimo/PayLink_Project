@@ -27,6 +27,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration(proxyBeanMethods = false)
@@ -127,7 +128,13 @@ class PaymentConfiguration {
   }
 
   @Bean
-  PaymentResultPort paymentResultPort() {
-    return new PaymentResolutionService();
+  PaymentResultPort paymentResultPort(
+      PaymentStore payments,
+      WalletPort wallets,
+      CatalogPort catalog,
+      PlatformTransactionManager transactionManager,
+      ObjectProvider<Clock> clock) {
+    return new PaymentResolutionService(
+        payments, wallets, catalog, transactionManager, clock.getIfAvailable(Clock::systemUTC));
   }
 }
