@@ -2536,6 +2536,32 @@ application on Java 21.0.13.1:
 - Log: `k5-load-real-1500.log`; manifest:
   `k5-load-manifest-1500.json` in the OpenCode temp directory.
 
+Run instructions for Azzam / load runs (Java 21, against a running PayLink
+application with `target/app.jar` built by `.\mvnw.cmd clean verify -B` or
+`./mvnw clean verify -B`):
+
+```powershell
+$env:PAYLINK_LOAD_PASSWORD = "<synthetic-password>"
+java "-Dloader.main=com.paylink.load.PrepareWallets" -cp target/app.jar `
+  org.springframework.boot.loader.launch.PropertiesLauncher `
+  --base-url http://localhost:8080 --count 1500 --run-id k5-load-1500 `
+  --phone-start 01071000000 --output k5-load-manifest-1500.json
+```
+
+```bash
+PAYLINK_LOAD_PASSWORD='<synthetic-password>' java \
+  -Dloader.main=com.paylink.load.PrepareWallets -cp target/app.jar \
+  org.springframework.boot.loader.launch.PropertiesLauncher \
+  --base-url http://localhost:8080 --count 1500 --run-id k5-load-1500 \
+  --phone-start 01071000000 --output k5-load-manifest-1500.json
+```
+
+The manifest contains each synthetic email/phone and its ready balance, never
+the password or access tokens. The verified 1,500-customer manifest remains at
+`C:\Users\PC\AppData\Local\Temp\opencode\k5-load-manifest-1500.json` (not
+committed); the command above reproduces it deterministically with the same
+`--run-id` and `--phone-start`.
+
 ### Full HC4 acceptance: two simultaneous payments from one wallet
 
 Added
@@ -2548,13 +2574,14 @@ stays pending until confirmation.
 - Customer funded `500.00`; two `352.50` payments (`350.00` bill + `2.50` fee)
   are submitted simultaneously through `POST /api/v1/payments` with separate
   quotes and keys.
-- Exactly one request returns `202` (`FundsHeld`); the other returns
+- A `CountDownLatch` holds the mocked biller `submit` call while both admissions
+  are observed. While the biller fake is held, the loser has already returned
   `422 INSUFFICIENT_FUNDS` with a persisted `Rejected` payment and
-  `Initiated -> Rejected` history. Only the winner has a `HELD` `352.50` hold
-  and a single `SUBMIT` attempt; the loser never reaches the biller.
-- While the winner is `SentToBiller` and pending confirmation, wallet ledger
-  balances are **`147.50` available / `352.50` held**; no capture journal exists
-  yet.
+  `Initiated -> Rejected` history, the winner is `SentToBiller` with a `HELD`
+  `352.50` hold and one `STARTED` `SUBMIT` attempt, wallet ledger balances are
+  **`147.50` available / `352.50` held**, and no capture journal exists yet.
+- Releasing the biller lets the winner finish `202` (`FundsHeld`) with its
+  `SUBMIT` attempt `COMPLETED`/`ACCEPTED`; the loser never reaches the biller.
 - Confirming the winner through the production `PaymentResultPort`
   (`CONFIRMED` / `CALLBACK`) moves it to `Completed`, marks the hold `CAPTURED`,
   and posts exactly one balanced `HOLD` and one balanced `CAPTURE` journal with
@@ -2562,10 +2589,32 @@ stays pending until confirmation.
   a new source key both return `DUPLICATE`; balances stay `147.50` available /
   `0.00` held, with no negative balance and no duplicate journal. The loser
   remains `Rejected` with zero journals.
-- Focused Java 21 run passed **1 test, 0 failures, 0 errors, 0 skipped**
-  (`k5-hc4-focused-java21.log`). No production code changed; this is an
-  acceptance/characterization test of the merged payment flow, not a fabricated
-  red/green cycle.
+- Focused Java 21 run after the biller-latch hardening passed **1 test, 0
+  failures, 0 errors, 0 skipped** (`k5-hc4-latch-focused-java21.log`). No
+  production code changed; this is an acceptance/characterization test of the
+  merged payment flow, not a fabricated red/green cycle.
+
+### Surefire 30-second shutdown timeout fix
+
+The thread dump in `target/surefire-reports/2026-12-18T10-01-18_521-jvmRun1.dump`
+from the prior full run showed `main` waiting in
+`ApplicationShutdownHooks.runHooks` for `SpringApplicationShutdownHook`, which
+was blocked in `HikariPool.shutdown` (`addConnectionExecutor.awaitTermination`).
+The full suite creates many distinct Spring test contexts (PostgreSQL
+Testcontainers + Hikari pool + scheduler + HTTP server each); the default test
+context cache keeps up to 32 alive. On `System.exit(0)`, Spring closed all
+cached contexts sequentially, each Hikari pool waiting roughly 0.5–4.5 seconds
+against stopped containers, so shutdown exceeded Surefire's 30-second exit
+grace period.
+
+Fix: added `src/test/resources/spring.properties` with
+`spring.test.context.cache.maxSize=4`. Older contexts are now evicted and closed
+during the test run, leaving only four at JVM exit. No production code or
+`pom.xml` change was needed. Full Java 21 validation after the fix: **348 tests,
+0 failures, 0 errors, 0 skipped** across 59 Surefire XML reports; Spotless clean
+(285 files); domain coverage **1746/1879 (92.92%)**; `target/app.jar` built;
+`BUILD SUCCESS` in **7m01s**; **no “Surefire is going to kill self fork JVM”
+line and no dump file generated** (`k5-surefire-fix-verify-java21.log`).
 
 ### Combined verification and K5 scope status
 
@@ -2574,6 +2623,10 @@ stays pending until confirmation.
 | 2026-12-17 | `3886622` plus `07799d0`, `a6ba212`, `3a3f342` | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **289 tests, 0 failures, 0 errors, 0 skipped** across 45 Surefire XML reports. Spotless passed, domain coverage passed (**1289/1380 domain lines, 93.41%**), and `target/app.jar` built. The known suite-wide Surefire 30-second shutdown timeout reproduced despite `BUILD SUCCESS` and exit code 0. Log: `k5-completion-clean-verify-java21.log`. |
 | 2026-12-18 | `bb10590` merged with `origin/main` (`02a25a6`, PR #54) — uncommitted merge | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **347 tests, 0 failures, 0 errors, 0 skipped** across 58 Surefire XML reports. Spotless passed (284 Java files clean), domain coverage passed (**1746/1879 domain lines, 92.92%**), and `target/app.jar` built. The known suite-wide Surefire 30-second shutdown timeout reproduced despite `BUILD SUCCESS` and exit code 0. Log: `k5-sync-02a25a6-verify-java21.log`. |
 | 2026-12-18 | `5637751` plus `Hc4ConcurrentPaymentAcceptanceTest` (uncommitted) | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **348 tests, 0 failures, 0 errors, 0 skipped** across 59 Surefire XML reports. Spotless passed (285 Java files clean), domain coverage passed (**1746/1879 domain lines, 92.92%**), and `target/app.jar` built. The known suite-wide Surefire 30-second shutdown timeout reproduced despite `BUILD SUCCESS` and exit code 0. Log: `k5-hc4-clean-verify-java21.log`. |
+| 2026-12-18 | `524cc7b` plus HC4 biller-latch hardening and `spring.properties` (uncommitted) | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **348 tests, 0 failures, 0 errors, 0 skipped** across 59 Surefire XML reports. Spotless passed (285 Java files clean), domain coverage passed (**1746/1879 domain lines, 92.92%**), and `target/app.jar` built; **BUILD SUCCESS in 7m01s with no Surefire kill warning and no dump file**. Log: `k5-surefire-fix-verify-java21.log`. |
+
+Linux equivalent for every Maven command above: `./mvnw clean verify -B` with
+Java 21 and Docker.
 
 ### Sync with `origin/main` (`02a25a6`)
 
@@ -2587,9 +2640,11 @@ occurred. The resolved merge was committed as `5637751` and pushed to
 `origin/feat/k5-completion`.
 
 K5 scope is now complete on `feat/k5-completion`: measured audit completeness,
-the funded load fixture, and full HC4 acceptance all have passing evidence. The
-earlier PR #33 blocker cleared after syncing `02a25a6` (payment admission,
-dispatch and result resolution are now on `main`). K6 rollback evidence and the
-separate Surefire shutdown lifecycle issue remain outside this task. The HC4
-test/evidence edits await separate commit and push approval; the PR has not yet
-been opened.
+the funded load fixture, and full HC4 acceptance (with the biller fake held
+while both admissions are observed) all have passing evidence. The earlier
+PR #33 blocker cleared after syncing `02a25a6` (payment admission, dispatch and
+result resolution are now on `main`). The known Surefire 30-second shutdown
+timeout was diagnosed and fixed by capping the Spring test context cache, and
+the full run now exits cleanly. K6 rollback evidence remains a separate task.
+The HC4 hardening, `spring.properties`, and evidence edits await separate
+commit and push approval; the PR has not yet been opened.

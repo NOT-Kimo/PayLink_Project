@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -31,9 +32,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
@@ -106,7 +108,17 @@ class Hc4ConcurrentPaymentAcceptanceTest {
     fund(customer, "500.00", "hc4-fund-1");
     UUID quoteA = inquire(customer);
     UUID quoteB = inquire(customer);
-    when(billers.submit(any())).thenReturn(BillerResult.accepted("EL-HC4-1"));
+    CountDownLatch billerEntered = new CountDownLatch(1);
+    CountDownLatch releaseBiller = new CountDownLatch(1);
+    when(billers.submit(any()))
+        .thenAnswer(
+            invocation -> {
+              billerEntered.countDown();
+              if (!releaseBiller.await(20, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release biller fake");
+              }
+              return BillerResult.accepted("EL-HC4-1");
+            });
 
     CyclicBarrier start = new CyclicBarrier(2);
     Callable<Response> paymentA =
@@ -121,26 +133,69 @@ class Hc4ConcurrentPaymentAcceptanceTest {
         };
 
     var callers = Executors.newVirtualThreadPerTaskExecutor();
-    Response first;
-    Response second;
+    ExecutorCompletionService<Response> completion = new ExecutorCompletionService<>(callers);
+    Response winnerResponse;
+    Response loserResponse;
     try {
-      Future<Response> firstFuture = callers.submit(paymentA);
-      Future<Response> secondFuture = callers.submit(paymentB);
-      first = firstFuture.get(20, TimeUnit.SECONDS);
-      second = secondFuture.get(20, TimeUnit.SECONDS);
+      completion.submit(paymentA);
+      completion.submit(paymentB);
+      assertTrue(
+          billerEntered.await(20, TimeUnit.SECONDS),
+          "Winner should reach the biller fake after committing its hold");
+
+      // The loser completes while the winner's biller call is still held.
+      loserResponse = completion.take().get(20, TimeUnit.SECONDS);
+      assertEquals(422, loserResponse.status(), loserResponse.body());
+
+      // Both admissions are observed while the biller fake is held: one hold, one persisted
+      // Rejected, and 147.50 available / 352.50 held.
+      JsonNode rejectedWhileHeld = json.readTree(loserResponse.body());
+      String loserReferenceWhileHeld = rejectedWhileHeld.required("paymentReference").asString();
+      Map<String, Object> loserWhileHeld = payment(loserReferenceWhileHeld);
+      UUID loserIdWhileHeld = (UUID) loserWhileHeld.get("id");
+      Map<String, Object> winnerWhileHeld =
+          jdbc.queryForMap(
+              """
+              SELECT id, status FROM payments
+              WHERE customer_account_id = ? AND status = 'SentToBiller'
+              """,
+              customer.accountId());
+      UUID winnerIdWhileHeld = (UUID) winnerWhileHeld.get("id");
+      List<Map<String, Object>> holdsWhileHeld = holds(customer.walletId());
+      List<Map<String, Object>> winnerAttemptsWhileHeld = attempts(winnerIdWhileHeld);
+
+      assertAll(
+          () -> assertEquals("INSUFFICIENT_FUNDS", rejectedWhileHeld.required("code").asString()),
+          () -> assertFalse(rejectedWhileHeld.required("message").asString().isBlank()),
+          () -> assertEquals(2, paymentCount(customer.accountId())),
+          () -> assertEquals("Rejected", loserWhileHeld.get("status")),
+          () -> assertEquals("INSUFFICIENT_FUNDS", loserWhileHeld.get("failure_code")),
+          () -> assertEquals("SentToBiller", winnerWhileHeld.get("status")),
+          () -> assertEquals(1, holdsWhileHeld.size()),
+          () -> assertEquals(winnerIdWhileHeld, holdsWhileHeld.getFirst().get("payment_id")),
+          () -> assertEquals("HELD", holdsWhileHeld.getFirst().get("status")),
+          () ->
+              assertThat((BigDecimal) holdsWhileHeld.getFirst().get("amount"))
+                  .isEqualByComparingTo("352.50"),
+          () ->
+              assertThat(balance(customer.walletId(), "WALLET_AVAILABLE"))
+                  .isEqualByComparingTo("147.50"),
+          () ->
+              assertThat(balance(customer.walletId(), "WALLET_HELD"))
+                  .isEqualByComparingTo("352.50"),
+          () -> assertEquals(1, winnerAttemptsWhileHeld.size()),
+          () -> assertEquals("STARTED", winnerAttemptsWhileHeld.getFirst().get("status")),
+          () -> assertEquals(0, attempts(loserIdWhileHeld).size()),
+          () -> assertEquals(0, journalCountByKey(winnerIdWhileHeld + ":CAPTURE")),
+          () -> assertEquals(1, journalCountByKey(winnerIdWhileHeld + ":HOLD")));
+
+      releaseBiller.countDown();
+      winnerResponse = completion.take().get(20, TimeUnit.SECONDS);
+      assertEquals(202, winnerResponse.status(), winnerResponse.body());
     } finally {
+      releaseBiller.countDown();
       callers.shutdownNow();
     }
-
-    List<Response> responses = List.of(first, second);
-    assertEquals(
-        List.of(202, 422),
-        responses.stream().map(Response::status).sorted().toList(),
-        responses.toString());
-    Response winnerResponse =
-        responses.stream().filter(response -> response.status() == 202).findFirst().orElseThrow();
-    Response loserResponse =
-        responses.stream().filter(response -> response.status() == 422).findFirst().orElseThrow();
 
     JsonNode admitted = json.readTree(winnerResponse.body());
     JsonNode rejected = json.readTree(loserResponse.body());
