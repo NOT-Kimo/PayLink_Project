@@ -5,8 +5,8 @@ for the modular monolith with public ports and selective event evolution
 ([ADR 0002](../adr/0002-architecture-style.md),
 [ADR 0003](../adr/0003-module-communication.md),
 [ADR 0005](../adr/0005-broker-evolution.md)). **Date:** 2026-12-18.
-**Baseline:** `origin/main` at `5f2c032` (PR #33 merged on 2026-12-18; its
-merge tree is identical to the tested PR head `7874c85`).
+**Baseline:** `origin/main` at `ead4a00` (PR #33 merged as `5f2c032`; PR #52
+E6 docs merged as `ead4a00`). Dispatch work is on `feat/payment-dispatch`.
 
 ## Performance
 
@@ -30,9 +30,9 @@ Facts that do exist:
 
 **Missing measurement:** a funded load test of admission through
 `POST /api/v1/payments`, hold/capture and concurrent requests. The full HC4
-concurrency proof and load fixtures are still follow-ups; after E4 dispatch
-lands, measure request latency, throughput and contention before quoting
-numbers in the final report.
+concurrency proof and load fixtures are still follow-ups; after E4 result
+resolution lands, measure request latency, throughput and contention before
+quoting numbers in the final report.
 
 ## Availability
 
@@ -40,10 +40,17 @@ numbers in the final report.
   normalized ElectroCo, AquaCo and TopUpNet adapters against a local HTTP stub,
   including refusal mapping and timeouts. The bill-inquiry fixture (merged via
   PR #33) returns `503 BILLER_UNAVAILABLE` when disabled or unavailable, and
-  admission rejects fraud/insufficient-funds cases before any biller call. However, no
-  production payment dispatch exists yet, so timeout-to-`Unknown` with money
-  still held (HC2) and refusal-to-`Failed`/`Refunded` with receipt (HC3) are
-  **not yet end-to-end proven**.
+  admission rejects fraud/insufficient-funds cases before any biller call. On
+  `feat/payment-dispatch`, admission claims `SentToBiller` with a configured
+  deadline and a started `SUBMIT` attempt before calling the biller outside the
+  transaction; an ambiguous submit (`NO_FINAL_RESULT` or thrown exception)
+  makes one status query using the original payment reference and never a
+  second submit, and `resumePending()` recovers a crash before claim. However,
+  no production result resolver or timeout worker exists yet, so
+  timeout-to-`Unknown` with money still held (HC2) and refusal-to-`Failed`/
+  `Refunded` with receipt (HC3) are **not yet end-to-end proven**. Immediate
+  provider outcomes are recorded on the attempt while the payment stays
+  `SentToBiller` until E4 resolves it.
 - **Broker outage:** the Compose stack has a healthy RabbitMQ service
   (healthcheck, management endpoint, `rabbitmq-diagnostics -q ping`
   succeeded), and tests pass with no broker reachable because the connection
@@ -93,5 +100,5 @@ numbers in the final report.
 |---|---|---|
 | Performance | Not measured | No latency/throughput benchmark; build and startup timings only |
 | Availability — money consistency | Proven in integration tests | K5 audit rollback 5/5; wallet reserve/capture/release tests |
-| Availability — biller/broker end-to-end | Partial / pending | Adapter and fixture tests, Compose broker health; E4/E5 flows missing |
+| Availability — biller/broker end-to-end | Partial / pending | Dispatch with deadline, ambiguous query and resume tests; adapter/fixture tests and Compose broker health; E4/E5 flows missing |
 | Modifiability | Demonstrated for ElectroCo v2 | `057043e` touched only integration, config, mock, docs and tests |

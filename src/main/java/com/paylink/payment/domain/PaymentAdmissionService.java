@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
@@ -60,6 +61,7 @@ public class PaymentAdmissionService {
   private final IdempotencyPort idempotency;
   private final PaymentStore payments;
   private final ObjectMapper json;
+  private final ApplicationEventPublisher events;
   private final Clock clock;
 
   public PaymentAdmissionService(
@@ -72,6 +74,7 @@ public class PaymentAdmissionService {
       IdempotencyPort idempotency,
       PaymentStore payments,
       ObjectMapper json,
+      ApplicationEventPublisher events,
       Clock clock) {
     this.inquiries = Objects.requireNonNull(inquiries);
     this.catalog = Objects.requireNonNull(catalog);
@@ -82,6 +85,7 @@ public class PaymentAdmissionService {
     this.idempotency = Objects.requireNonNull(idempotency);
     this.payments = Objects.requireNonNull(payments);
     this.json = Objects.requireNonNull(json);
+    this.events = Objects.requireNonNull(events);
     this.clock = Objects.requireNonNull(clock);
   }
 
@@ -206,6 +210,7 @@ public class PaymentAdmissionService {
           claimId,
           new SavedResponse(202, body),
           Optional.of(new FinancialSubject(PAYMENT_SUBJECT, paymentId)));
+      events.publishEvent(new PaymentAdmittedEvent(paymentId));
       return new AdmissionOutcome(202, body);
     }
     if (reservation.status() == ReserveResult.Status.INSUFFICIENT_FUNDS) {

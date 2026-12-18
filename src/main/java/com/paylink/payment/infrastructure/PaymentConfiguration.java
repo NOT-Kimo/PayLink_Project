@@ -3,10 +3,12 @@ package com.paylink.payment.infrastructure;
 import com.paylink.biller.api.CatalogPort;
 import com.paylink.fee.api.FeeQuotePort;
 import com.paylink.fraud.domain.FraudAdmissionService;
+import com.paylink.integration.api.BillerPort;
 import com.paylink.payment.domain.BillInquiryService;
 import com.paylink.payment.domain.BillInquiryStore;
 import com.paylink.payment.domain.BillerInquiryPort;
 import com.paylink.payment.domain.PaymentAdmissionService;
+import com.paylink.payment.domain.PaymentDispatchService;
 import com.paylink.payment.domain.PaymentStatusService;
 import com.paylink.payment.domain.PaymentStore;
 import com.paylink.wallet.api.AccountAccessPort;
@@ -16,9 +18,11 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.ObjectMapper;
@@ -66,6 +70,7 @@ class PaymentConfiguration {
       IdempotencyPort idempotency,
       PaymentStore payments,
       ObjectMapper json,
+      ApplicationEventPublisher events,
       ObjectProvider<Clock> clock) {
     return new PaymentAdmissionService(
         inquiries,
@@ -77,11 +82,45 @@ class PaymentConfiguration {
         idempotency,
         payments,
         json,
+        events,
         clock.getIfAvailable(Clock::systemUTC));
   }
 
   @Bean
   PaymentStatusService paymentStatusService(PaymentStore payments) {
     return new PaymentStatusService(payments);
+  }
+
+  @Bean
+  PaymentDispatchService paymentDispatchService(
+      CatalogPort catalog,
+      BillerPort billers,
+      PaymentStore payments,
+      PaymentProperties properties,
+      ObjectProvider<Clock> clock) {
+    return new PaymentDispatchService(
+        catalog,
+        billers,
+        payments,
+        properties.dispatchDeadline(),
+        clock.getIfAvailable(Clock::systemUTC));
+  }
+
+  @Bean
+  @ConditionalOnProperty(
+      name = "paylink.payments.dispatch-enabled",
+      havingValue = "true",
+      matchIfMissing = true)
+  PaymentAdmittedListener paymentAdmittedListener(PaymentDispatchService dispatch) {
+    return new PaymentAdmittedListener(dispatch);
+  }
+
+  @Bean
+  @ConditionalOnProperty(
+      name = "paylink.payments.dispatch-enabled",
+      havingValue = "true",
+      matchIfMissing = true)
+  ApplicationRunner paymentDispatchRecoveryRunner(PaymentDispatchService dispatch) {
+    return args -> dispatch.resumePending();
   }
 }

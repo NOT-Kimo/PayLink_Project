@@ -2338,3 +2338,55 @@ Validation on the working tree before commit:
 - Whitespace/trailing-space check on new and edited docs: clean.
 - Documentation-only task: no Java tests were invented or claimed; hosted CI
   will run on the PR as usual.
+
+## E3 - Dispatch after hold commit, ambiguous send and crash resume
+
+On 2026-12-18, branch `feat/payment-dispatch` from `origin/main` at `ead4a00`
+added dispatch after the admission transaction commits, without changing the
+V7/V9 schema or adding a migration.
+
+The red commit `c1c00c0` added `PaymentDispatchApiTest` (four cases) and
+`PaymentDispatchRecoveryTest` (two cases) with a compiling no-op
+`PaymentDispatchService` stub and temporary bean wiring. Focused
+`.\mvnw.cmd "-Dtest=PaymentDispatchApiTest,PaymentDispatchRecoveryTest" test -B`
+ran **6 tests: 4 failures, 1 error, 0 skipped**. The success case errored
+because no deadline was stored (`next_query_at` was null); the ambiguous and
+throwing cases failed because the biller was never called; the recovery cases
+failed because `resumePending()` returned `0`; the rejected-admission case
+passed because nothing should be dispatched for a rejection.
+
+The green step:
+
+- publishes `PaymentAdmittedEvent` inside the admission transaction after the
+  `FundsHeld` response is saved; `PaymentAdmittedListener` catches the event
+  only in `AFTER_COMMIT` phase, so rejected or rolled-back work never dispatches;
+- claims a `FundsHeld` payment in a short transaction: locks the row, moves it
+  to `SentToBiller` through `PaymentStateMachine`, stores the configured
+  deadline in `payments.next_query_at`, appends history row 3
+  (`FundsHeld -> SentToBiller`, event `SENT_TO_BILLER`, system actor), and
+  inserts a started `biller_attempts` row (`operation=SUBMIT`);
+- calls `BillerPort.submit` outside any database transaction using the stable
+  `payments.reference`, records the normalized outcome, provider reference and
+  response JSON on the attempt, and copies a returned provider reference to
+  `payments.biller_reference`;
+- on `NO_FINAL_RESULT` or a thrown provider exception, records the submit
+  attempt and makes one `queryStatus` call (`operation=STATUS_QUERY`) with the
+  original payment reference; it never submits that send a second time;
+- leaves the payment in `SentToBiller` after recording immediate
+  `CONFIRMED`/`REFUSED`/`ACCEPTED` outcomes; E4's resolver, timeout-to-`Unknown`
+  and capture/release/commission remain separate work;
+- exposes `resumePending()` scanning only `FundsHeld` payments for a crash
+  before any dispatch claim, and wires a startup `ApplicationRunner` to call it
+  when dispatch is enabled; concurrent resume claims the row once;
+- adds `paylink.payments.dispatch-deadline` (default `10s`) and
+  `paylink.payments.dispatch-enabled` (default `true`) configuration. Existing
+  admission, status-read and replay tests set `dispatch-enabled=false` so they
+  keep testing admission in isolation without real HTTP calls.
+
+Focused green run:
+`.\mvnw.cmd "-Dtest=PaymentDispatchApiTest,PaymentDispatchRecoveryTest,PaymentAdmissionApiTest,PaymentStatusApiTest,PaymentReplayTest" test -B`
+passed **24/24** (dispatch API 4, recovery 2, admission 11, replay 1, status 6).
+Full `.\mvnw.cmd verify -B` on the working tree passed **338 tests, 0 failures,
+0 errors, 0 skipped**, Spotless and domain coverage checks passed and
+`target/app.jar` was built; the known end-of-suite Surefire shutdown warning
+still printed while Maven reported `BUILD SUCCESS` (exit 0, 4m43s).
