@@ -313,8 +313,8 @@ class JdbcPaymentStore implements PaymentStore {
     List<ResolutionPayment> rows =
         jdbc.query(
             """
-            SELECT id, reference, service_id, status, bill_amount, fee_amount, total_amount,
-                   commission_agent_account_id, commission_amount
+            SELECT id, reference, service_id, customer_account_id, status, bill_amount, fee_amount,
+                   total_amount, commission_agent_account_id, commission_amount
             FROM payments
             WHERE reference = ?
             FOR UPDATE
@@ -324,6 +324,7 @@ class JdbcPaymentStore implements PaymentStore {
                     rs.getObject("id", UUID.class),
                     rs.getString("reference"),
                     rs.getObject("service_id", UUID.class),
+                    rs.getObject("customer_account_id", UUID.class),
                     PaymentStateMachine.fromStored(rs.getString("status")),
                     rs.getBigDecimal("bill_amount").setScale(2, RoundingMode.HALF_UP),
                     rs.getBigDecimal("fee_amount").setScale(2, RoundingMode.HALF_UP),

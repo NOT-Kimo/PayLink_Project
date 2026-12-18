@@ -60,6 +60,7 @@ paylink:
     retry-count: ${PAYLINK_NOTIFICATIONS_RETRY_COUNT:3}
     retry-delay: ${PAYLINK_NOTIFICATIONS_RETRY_DELAY:1m}
     poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
+    simulated-sms-failures: ${PAYLINK_NOTIFICATIONS_SIMULATED_SMS_FAILURES:0}
   reconciliation:
     # V11 stays outside the default Flyway scan until V7-V10 land.
     persistence-enabled: ${PAYLINK_RECONCILIATION_PERSISTENCE_ENABLED:false}
@@ -69,9 +70,8 @@ paylink:
     # Live biller calls stop at this deadline and become NO_FINAL_RESULT.
     deadline: ${PAYLINK_BILLER_DEADLINE:10s}
     callbacks:
-      # Enabled once Payments exposes a live PaymentResultPort implementation.
-      enabled: ${PAYLINK_INTEGRATION_CALLBACKS_ENABLED:false}
-      topupnet-token: ${PAYLINK_TOPUPNET_CALLBACK_TOKEN:}
+      enabled: ${PAYLINK_INTEGRATION_CALLBACKS_ENABLED:true}
+      topupnet-token: ${PAYLINK_TOPUPNET_CALLBACK_TOKEN:local-topupnet-callback-token}
     adapters:
       electroco:
         biller-code: ${PAYLINK_ELECTROCO_BILLER_CODE:ELECTROCO}
