@@ -1443,6 +1443,46 @@ execution and the TopUpNet callback route are not on main yet, so no payment or
 receipt flow was exercised. Stage B (RabbitMQ, V12 outbox and the two consumers)
 remains blocked on the publisher and broker work.
 
+## Z3 - Broker service in the Compose stack (Stage B prep)
+
+On 2026-12-17 the stacked `feat/compose-broker` branch (based on
+`feat/compose-mocks` `72700ac`, so its PR opens only after that branch merges)
+adds the Stage B broker infrastructure from the Z3 ticket without any event
+producer or consumer behavior:
+
+- `docker-compose.yml` gains a `rabbitmq` service
+  (`rabbitmq:4-management-alpine`, AMQP 5672 and management 15672 on
+  configurable host ports, `rabbitmq-data` volume, `rabbitmq-diagnostics -q
+  ping` healthcheck). The app now also waits for `rabbitmq: service_healthy`
+  and receives `PAYLINK_RABBITMQ_HOST/PORT/USERNAME/PASSWORD/VIRTUAL_HOST`.
+- `pom.xml` gains `spring-boot-starter-amqp`; `application.yml` gains the
+  matching `spring.rabbitmq` block (host default `rabbitmq` for Compose).
+  No `@RabbitListener`, publisher, exchange or queue declaration exists yet:
+  the connection factory is lazy, so tests still start without a broker.
+- `.env.example` documents the local-demo broker defaults
+  (`RABBITMQ_USER=paylink`, `RABBITMQ_PASSWORD=changeme`); no real secret.
+
+Validation:
+
+- `docker compose --env-file .env.example config --quiet` passed.
+- `.\mvnw.cmd verify -B` passed 219 tests, 0 failures/errors/skipped, with the
+  AMQP starter on the classpath and no broker reachable from the test JVM.
+- `docker compose --env-file .env.example up -d --build --wait --wait-timeout 600`
+  reported all six services healthy (db, app, three mocks, rabbitmq).
+- `rabbitmq-diagnostics -q ping` inside the broker printed "Ping succeeded";
+  the management healthcheck returned `{"status":"ok"}` both from the host
+  (`paylink:changeme` from `.env.example`) and from inside the app container
+  against `http://rabbitmq:15672/...`, proving service-name reachability.
+- `/actuator/health` returned UP. The smoke stack was removed with
+  `down --volumes --remove-orphans` (smoke cleanup only; normal runs keep the
+  `rabbitmq-data` volume).
+
+Still blocked, unchanged: ElSayed's V12 outbox publisher is the producer these
+consumers will bind to (`paylink.events` exchange, `payment.outcome.v1` and
+`settlement.file-ready.v1` routing keys per `docs/phase-2/contracts.md`), and
+the in-app Stage A listeners stay enabled until the broker bindings pass.
+This branch also predates the Z4 coverage/OpenAPI gates, so it must be
+rebased onto `main` after both prerequisite PRs merge and revalidated there.
 ## E3 - V7 payments migration (payments schema prerequisite)
 
 On 2026-12-17, the V7 schema from PR #33 was extracted onto a small branch from
@@ -1844,3 +1884,413 @@ initiated it may read it. Focused `PaymentStatusApiTest`,
 `PaymentAdmissionApiTest` and `PaymentReplayTest` passed 18/18; full
 `.\mvnw.cmd verify -B` passed 310/310 with 0 failures, 0 errors, 0 skipped,
 Spotless and the domain coverage check passed, and `target/app.jar` was built.
+
+## K5 - audit-insert failure rollback: initial regression proof
+
+[WalletAuditRollbackIntegrationTest](../../src/test/java/com/paylink/wallet/WalletAuditRollbackIntegrationTest.java)
+adds two PostgreSQL 16 regression cases on `feat/wallet-audit-proof`, based on
+merged K4 `ca382ce20da3fb22d595cb2f6e4a6a4da90aeba8`. Production code and
+Flyway migrations are unchanged. The real `TopUpService` funds synthetic
+customers with `500.00`; real V7 payment parents satisfy the V8 foreign keys.
+The tests call the real wallet port, store and audit adapter in caller-owned
+transactions, without a fake payment-admission implementation.
+
+A test-only `BEFORE INSERT` trigger rejects the selected payment audit. Its
+switches use PostgreSQL transaction-local settings, so rollback disables the
+fault before the retry. Before raising the distinct SQLSTATE `P9991`, the
+trigger verifies that the journal and entries already exist in that same
+transaction. The commission fault additionally verifies the captured hold,
+capture entries and earlier persisted `PAYMENT_CAPTURED` audit. A missing
+precondition raises `P9992`, which cannot satisfy the expected-fault assertion.
+
+- Reserve audit failure: no hold, journal, entry or audit survives; available
+  stays `500.00` and held stays `0.00`. A successful retry then leaves one hold,
+  one two-line journal and one audit, at `147.50` available / `352.50` held.
+- Commission audit failure: capture, commission and the earlier capture audit
+  all roll back. The original hold and hold audit retain their IDs; available
+  stays `147.50`, held stays `352.50` and the agent remains at `0.00`.
+  A successful retry captures once and credits the agent `1.00`.
+- Both cases compare complete row snapshots of ledger accounts, holds,
+  journals, entries and audits before/after failure, including preexisting
+  top-up ledger and audit records. Replaying the successful retry returns
+  identical result IDs and leaves those snapshots unchanged.
+
+The initial focused run compiled but produced two setup errors because the
+new customer fixture omitted V2's required mobile number. The helper now
+supplies distinct synthetic numbers. This was a test-fixture correction, not
+a production defect or a meaningful TDD red result. After that correction,
+the existing implementation passed both cases without production changes;
+no artificial green or refactor step was introduced. The class uses
+`@DirtiesContext(AFTER_CLASS)` to release its own cached context, not to claim
+the existing suite-wide shutdown problem is fixed.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `ca382ce` plus local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Java 25.0.2; first setup run) | 2 tests, 0 failures, 2 fixture errors, 0 skipped; missing customer mobile number. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Java 25.0.2) | **2 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed; the class's Hikari pool closed normally. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd verify -B` (Java 25.0.2) | **271 tests, 0 failures, 0 errors, 0 skipped**. Spotless and domain coverage passed; `target/app.jar` built. Existing suite-wide Surefire 30-second shutdown timeout reproduced; Maven still reported `BUILD SUCCESS` and exit code 0. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Temurin Java 21.0.13.1) | **2 tests, 0 failures, 0 errors, 0 skipped**. Spotless passed; the class's Hikari pool closed normally without the Surefire shutdown timeout. |
+| 2026-12-17 | `ca382ce` plus corrected local test edits (uncommitted) | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **271 tests, 0 failures, 0 errors, 0 skipped**, independently totaled from 42 Surefire XML reports, all reporting Java 21.0.13.1. Spotless and domain coverage passed (**1193/1277 domain lines, 93.42%**); `target/app.jar` built. Existing suite-wide Surefire 30-second shutdown timeout reproduced; Maven reported `BUILD SUCCESS`, exit code 0. |
+
+The Java 21 runs select a checksum-verified portable Temurin JDK through
+process-local `JAVA_HOME` and `PATH`; system Java and repository build settings
+are unchanged. The JDK is under
+`C:\Users\PC\AppData\Local\Temp\opencode\paylink-jdk21\jdk-21.0.13.1+2`.
+Focused and full Java 21 logs are under the same OpenCode temp directory as
+`k5-audit-focused-java21.log` and `k5-audit-clean-verify-java21.log`. The full
+suite timeout also occurs on Java 21, so changing Java alone does not fix it.
+Test/container lifecycle cleanup remains a separate test-infrastructure task;
+this regression proof does not claim clean shutdown for the whole suite.
+
+These two cases do not establish full HC4,
+suite-wide audit completeness, top-up/release audit-failure coverage, funded
+load fixtures, or K6 rollback evidence. Those remain separate work; payment
+admission and PR #33 are unchanged.
+
+## K5 - top-up and release audit-insert failure regression proof
+
+The next local step extends
+[WalletAuditRollbackIntegrationTest](../../src/test/java/com/paylink/wallet/WalletAuditRollbackIntegrationTest.java)
+from the initial proof commit `8003b756cd8b8fca69c48262a0a1caf2f0b690f1` on
+`feat/wallet-audit-proof`. It adds a parameterized card/agent-cash top-up test
+(two cases) and a release test, for five cases in the class. No production
+code, Flyway migration, build configuration or payment-admission code changed.
+
+The test-only fault control is now a disposable `k5_audit_faults` table keyed
+by correlation ID and audit action, with the expected idempotency key for a
+top-up. This replaces the first step's transaction-local settings. Fault
+controls are committed before the operation and removed in `finally`, so the
+top-up tests call the real `TopUpService` without an outer test transaction.
+The tests therefore exercise the service's own transaction boundary rather
+than supplying one that could conceal a missing service transaction.
+
+The real audit adapter still reaches a test-only `BEFORE INSERT` trigger.
+Before faulting `TOPUP_COMPLETED`, the trigger verifies a completed top-up,
+its two-line journal and the matching still-`CLAIMED` idempotency record. The
+release fault verifies its two-line journal and a resolved `RELEASED` hold.
+As before, only the intended post-write fault raises `P9991`; failed
+preconditions raise `P9992` and fail the expected-fault assertion. Snapshots
+now include `wallet_topups` and `idempotency_records` as well as all ledger,
+hold and audit rows. The instrumentation table is not business state and is
+excluded from those snapshots.
+
+- Card and agent cash: start with `500.00` in the customer wallet, attempt
+  `100.00` and reject its audit insert. Every business snapshot must match
+  the baseline, including no surviving new claim or top-up. Retry the same
+  key and correlation after disarming: one completed top-up, two journal
+  lines, a linked completed claim and saved `201` body, and one real audit.
+  Available becomes `600.00`; replay returns the identical outcome/body and
+  leaves every snapshot unchanged. Agent available/held remain `0.00` for
+  the cash case, and the top-up/audit record the agent as initiator/actor.
+- Release: reject `HOLD_RELEASED` after the resolution writes. The original
+  hold and hold audit keep their IDs, no release rows survive, and balances
+  remain `147.50` available / `352.50` held. Retry releases once to
+  `500.00` / `0.00`; replay keeps the same journal ID and changes no rows.
+- The original reserve and commission cases also run against the new
+  correlation-scoped fault controls and stricter snapshots.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `8003b75` plus local test edits (uncommitted) | `.\mvnw.cmd spotless:apply -B` (Temurin Java 21.0.13.1) | Passed; only the edited test required formatting. |
+| 2026-12-17 | `8003b75` plus local test edits (uncommitted) | `.\mvnw.cmd "-Dtest=WalletAuditRollbackIntegrationTest" test -B` (Temurin Java 21.0.13.1) | **5 tests, 0 failures, 0 errors, 0 skipped**. The new cases passed against the existing implementation without a production fix; the class's database pool closed normally. |
+| 2026-12-17 | `8003b75` plus local test edits (uncommitted) | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **274 tests, 0 failures, 0 errors, 0 skipped** across 42 Surefire XML reports, all reporting Java 21.0.13.1. All five audit-failure cases passed. Spotless and domain coverage passed (**1193/1277 domain lines, 93.42%**); `target/app.jar` built and repackaged successfully. The known suite-wide Surefire 30-second shutdown timeout reproduced; Maven reported `BUILD SUCCESS`, exit code 0. |
+
+Both runs selected the portable Temurin JDK listed above through process-local
+`JAVA_HOME` and `PATH`. The focused and full logs are in
+`C:\Users\PC\AppData\Local\Temp\opencode\` as
+`k5-audit-topup-release-focused-java21.log` and
+`k5-audit-topup-release-clean-verify-java21.log`.
+
+The full run again logged: "Surefire is going to kill self fork JVM. The exit
+has elapsed 30 seconds after System.exit(0)." The separate lifecycle issue
+remains open despite the successful verification and packaging result.
+This is regression proof of existing behavior; no production fix or artificial
+red/green sequence was needed. It does not establish full HC4, suite-wide
+audit completeness, funded load fixtures, full K5 completion or K6 evidence.
+After this proof is approved and integrated, measure audit completeness, then
+prepare funded load fixtures. Full HC4 still awaits real payment admission;
+payment-admission work and PR #33 remain untouched.
+
+### Synchronization with merged A3 callbacks before first push
+
+The extension edits and exact commit message were separately approved and saved
+locally as `b2aad615658b0327f7e1d8d9c73f5a66557a8493`. Before the first push,
+`origin/main` advanced to `cc43c5386c73b650019244520f6d79008102c64d` through
+PR #42 (TopUpNet callbacks and V9 attempt/event tables). A local
+`git merge --no-commit --no-ff origin/main` prepares that synchronization without
+automatically writing a merge commit. The sole conflict was in the prompt log;
+both wallet-proof rows and Alaa's callback row were preserved exactly once.
+All other incoming source, configuration, migration and test files match the
+merged main commit; the wallet audit test itself is unchanged.
+
+| Date | Tested base | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | `b2aad61` plus the uncommitted merge of `cc43c53` | `.\mvnw.cmd clean verify -B` (Temurin Java 21.0.13.1) | **286 tests, 0 failures, 0 errors, 0 skipped** across 43 Surefire XML reports, all reporting Java 21.0.13.1. All five wallet audit-failure cases passed. Spotless and domain coverage passed (**1289/1380 domain lines, 93.41%**); `target/app.jar` built and repackaged. The known suite-wide Surefire 30-second shutdown timeout reproduced; Maven reported `BUILD SUCCESS`, exit code 0. |
+| 2026-12-17 | `b2aad61` plus the uncommitted merge of `cc43c53` | `.\mvnw.cmd -f mock-billers/topupnet/pom.xml verify -B` (Temurin Java 21.0.13.1) | **6 tests, 0 failures, 0 errors, 0 skipped**. The mock's `target/app.jar` built and repackaged; `BUILD SUCCESS`, exit code 0. The log contains one asynchronous callback-delivery warning (`HTTP/1.1 header parser received no bytes`). |
+
+Both runs use the same portable JDK through process-local `JAVA_HOME` and `PATH`.
+The known application shutdown issue remains separate from this task; the mock
+callback warning is recorded without claiming all asynchronous cleanup is fixed.
+The synchronization logs are in `C:\Users\PC\AppData\Local\Temp\opencode\` as
+`k5-audit-sync-main-cc43c53-clean-verify-java21.log` and
+`k5-audit-sync-main-cc43c53-topupnet-verify-java21.log`. Merge edits and the exact
+merge commit still require separate approval; no push or PR has been made.
+
+## Z5 - Deploy from main and prove rollback (draft, execution blocked)
+
+On 2026-12-17 the `feat/local-deployment` branch, based on `9d04d00`, implements
+the Z5 deploy path as a draft. **No deployment has executed**: there is no
+registered self-hosted runner yet, so this section records design and local
+validation only — hosted deploy/rollback evidence remains to be captured after
+the blockers below clear.
+
+- `.github/workflows/ci.yml`: the existing `build` job (the required check,
+  unchanged) gains a main-push-only packaging step that builds the app and
+  three mock images tagged by commit SHA via the new
+  `docker-compose.deploy.yml` override, saves them to a 7-day artifact
+  (`deploy-images-<sha>.tar`), and prints their image IDs. A new `deploy` job
+  `needs: build` and runs only on `push` to `main` (branch/PR/tag pushes and
+  failed builds can never deploy), on `[self-hosted, paylink-local]`,
+  serialized with `cancel-in-progress: false`. It snapshots the previous
+  manifest, loads the exact tested images (`docker load`, no rebuild), brings
+  up Compose project `paylink-local` with the persistent host env
+  (`$HOME/paylink-local-deployment/.env`) plus a generated `.release.env`
+  selecting the candidate SHA tag, probes health/OpenAPI, and records the new
+  manifest (SHA, run URL, image IDs). The ElectroCo v2 payment probe step is
+  gated off (`PAYLINK_DEPLOY_PROBE_V2_PAYMENT=false`) and fails loudly if
+  enabled before the v2 adapter and payments flow exist.
+- `docker-compose.deploy.yml`: deploy-only override pinning
+  `paylink-app/electroco/aquaco/topupnet:${PAYLINK_IMAGE_TAG:-local}`.
+  Normal local development still uses `docker-compose.yml` alone.
+- `docs/deployment/local-runbook.md`: host prerequisites (runner labels,
+  persistent host `.env`, ports), the manual rehearsal commands mirroring the
+  job, the rollback drill (redeploy previous SHA tag on the same
+  project/volume, repeat probes and wallet/ledger data checks, never
+  `down -v`), the backward-compatible-migrations rule, and the evidence each
+  real deployment must capture.
+
+Local validation on this branch:
+
+- `ci.yml` parsed as YAML in a throwaway container and structurally asserted:
+  jobs are exactly `build` + `deploy`; `deploy.needs == build`; deploy and
+  packaging steps carry `github.event_name == 'push' && github.ref ==
+  'refs/heads/main'`; `runs-on == [self-hosted, paylink-local]`;
+  `cancel-in-progress == false`; required `build` job unchanged/hosted.
+- `docker compose --env-file .env.example -f docker-compose.yml
+  -f docker-compose.deploy.yml config` resolved image tags
+  `paylink-*:local` by default and `paylink-*:deadbeefcafe` with
+  `PAYLINK_IMAGE_TAG=deadbeefcafe` (app/electroco/aquaco/topupnet), with
+  postgres/rabbitmq keeping their pinned upstream tags.
+- Full smoke with the override (`up -d --build --wait`): all six services
+  healthy using `paylink-*:local` images, `/actuator/health` UP; stack
+  removed with `down --volumes --remove-orphans` (disposable smoke project
+  only — the deploy project `paylink-local` and its volumes are never
+  recreated by these checks).
+
+Blocked before any real deploy evidence: (1) no `self-hosted`/`paylink-local`
+runner is registered on the team host yet — deploy jobs queue by design until
+one is; (2) the ElectroCo v2 payment probe needs Alaa's v2 adapter/mock and
+ElSayed's merged payments flow, neither of which exists on `main`; (3) the
+rollback drill needs its paired rehearsal with Karim (before/after
+wallet/ledger checks on synthetic data); (4) the host
+`$HOME/paylink-local-deployment/.env` must be prepared by the operator. The
+runbook lists these as preconditions rather than claiming a deployment.
+## Z2 - V10 activation in the default Flyway path
+
+On 2026-12-17 the `feat/notifications-v10-activation` branch, based on `9d04d00`
+(PR #44), removes the temporary Z2 persistence gate now that V9 has landed
+(PR #42). The switch existed only while V10 stayed outside Flyway's default
+scan; the Z2 section above required removing it once V9 and V10 were part of
+the default path:
+
+- `V10__notifications.sql` moved unchanged from `db/notification` to
+  `db/migration`, so a fresh database now applies V1-V10 in order.
+- `@ConditionalOnProperty(...persistence-enabled...)` removed from
+  `NotificationPersistenceConfiguration`, and the
+  `paylink.notifications.persistence-enabled` property removed from
+  `application.yml`. The store, scheduler, poller, notifier, and after-commit
+  listener are now always registered at default startup. V11 reconciliation
+  keeps its own gate (Alaa to activate with her module).
+- Tests updated to the through-V10 default: migration-version expectations in
+  `FeeAdminApiTest`, `LimitPolicyMigrationTest`, `PaymentMigrationTest`, and
+  `LedgerPaymentForeignKeyMigrationTest` (lists and current versions 9 -> 10);
+  `NotificationStoreIntegrationTest` no longer sets the property or a custom
+  Flyway location; `PaylinkApplicationTests` now asserts V10 applied and the
+  notification beans present at default startup instead of absent.
+
+Red/green evidence: with only the production move/switch removal applied, the
+targeted run (`FeeAdminApiTest, LimitPolicyMigrationTest, PaymentMigrationTest,
+LedgerPaymentForeignKeyMigrationTest, NotificationStoreIntegrationTest`) failed
+as expected — 46 run, 7 failures, all migration-expectation mismatches
+(`expected "9" but was "10"` / unexpected element "10"). After the test
+updates the same targeted run passed 46/46. A first full run then exposed one
+more obsolete expectation (`defaultStartupLeavesNotificationPersistenceDisabledBeforeV9`,
+286 run, 1 failure), which the flipped startup test above resolves.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-17 | working tree (red, production only) | `.\mvnw.cmd "-Dtest=FeeAdminApiTest,LimitPolicyMigrationTest,PaymentMigrationTest,LedgerPaymentForeignKeyMigrationTest,NotificationStoreIntegrationTest" test -B` | 46 run, 7 failures, 0 errors/skipped — migration lists/current version expected through V9, Flyway now at V10. |
+| 2026-12-17 | working tree (green targeted) | same command | 46 passed, 0 failures/errors/skipped; BUILD SUCCESS (after `spotless:apply` for one formatting fix). |
+| 2026-12-17 | working tree (full) | `.\mvnw.cmd verify -B` | 286 passed, 0 failures, 0 errors, 0 skipped; JaCoCo domain-coverage check met; BUILD SUCCESS. |
+| 2026-12-17 | working tree (Compose smoke) | `docker compose --env-file .env.example up -d --build --wait` | All six services healthy; `/actuator/health` UP; fresh database `flyway_schema_history` ends at version 10; stack removed with `down --volumes --remove-orphans`. |
+
+Still blocked, unchanged: end-to-end HC5 against a production
+`PaymentOutcome` publisher (ElSayed's payment flow is unmerged and publishes
+no outcome event yet) and the broker switch of the same handler (V12 outbox).
+Push-device destinations still have no `AccountContact` push-token field, so
+push remains fixture-only in the real-port test.
+
+## A5 - ElectroCo v2 isolated change (change request, section 4.2)
+
+On `feat/electroco-v2` from green `main` at `e9c6c50` (saved v1 baseline),
+`ElectroCoAdapter` and the ElectroCo mock moved to the signed v2 wire while
+every other module stayed untouched:
+
+- v1 baseline at `e9c6c50`: `BillerContractTest` 6/6 and
+  `ElectroCoV1ContractTest` 3/3 passed. Baseline v1 trace: inquiry
+  `POST /v1/inquiries {"meterNumber":"1000000001"}` returned
+  `{"amountEgp":"350.00","invoiceRef":"EL-INV-1000000001"}` (normalized
+  `CONFIRMED`), payment
+  `POST /v1/payments {"reference":"PL-001","meterNumber":"1000000001","amountEgp":"350.00"}`
+  returned `{"status":"CONFIRMED","providerRef":"EL-PL-001"}`, and
+  `GET /v1/payments/PL-001` returned the same receipt.
+- v2 wire: `POST /v2/inquiries {meterId}` returns `{amountPiasters, invoiceRef}`;
+  `POST /v2/payments {requestRef, meterId, amountPiasters}` returns
+  `{status, receiptRef}`; `GET /v2/payments/{requestRef}` is a signed empty-body
+  query. `350.00` EGP round trips to `35000` piasters; non-integer wire amounts
+  are rejected. `X-ElectroCo-Signature` carries lowercase hex HMAC-SHA256 over
+  UTF-8 `METHOD` + newline + raw path + newline + raw body; the mock rejects
+  missing, wrong or tampered signatures with `401` before handling.
+- `paylink.integration.adapters.electroco.signing-secret`
+  (`PAYLINK_ELECTROCO_SIGNING_SECRET`) and `electroco.signing-secret`
+  (`ELECTROCO_SIGNING_SECRET`) share the local synthetic default
+  `paylink-local-electroco-secret`.
+- TDD: `711ff4f` added failing `ElectroCoV2ContractTest` in the app and the
+  mock (mock 6/6 failed on missing `/v2/...` routes; app compilation failed
+  because the adapter had no signing-secret constructor). `057043e` added the
+  signed v2 adapter, the v2 mock routes and signature validation, updated the
+  existing ElectroCo stubs to v2 with unchanged normalized assertions, and
+  documented the wire in `mock-billers/README.md`.
+
+Diff scope for `e9c6c50..057043e`: only `ElectroCoAdapter`,
+`application.yml`, `mock-billers/electroco/`, `mock-billers/README.md` and the
+ElectroCo tests - no Payment, Catalog, Fees or Wallet edits.
+
+| Date | Tested SHA | Command (Windows) | Result |
+|---|---|---|---|
+| 2026-12-18 | `e9c6c50` (v1 baseline) | `.\mvnw.cmd "-Dtest=BillerContractTest" test -B`; `.\mvnw.cmd -f mock-billers\electroco\pom.xml test -B` | 6/6 and 3/3 passed; BUILD SUCCESS. |
+| 2026-12-18 | `711ff4f` (red) | `.\mvnw.cmd -f mock-billers\electroco\pom.xml "-Dtest=ElectroCoV2ContractTest" test -B`; `.\mvnw.cmd "-Dtest=ElectroCoV2ContractTest" test -B` | Mock 6 run, 6 failures (404 on `/v2` routes); app build failed on the missing adapter signing-secret constructor. |
+| 2026-12-18 | `057043e` (green targeted) | `.\mvnw.cmd "-Dtest=ElectroCoV2ContractTest,BillerContractTest" test -B`; `.\mvnw.cmd -f mock-billers\electroco\pom.xml test -B` | 10/10 and 9/9 passed (V1 3, V2 6); BUILD SUCCESS. |
+| 2026-12-18 | `057043e` (full) | `.\mvnw.cmd verify -B` | 290 passed, 0 failures, 0 errors, 0 skipped; Spotless, domain coverage and `target/app.jar` passed; BUILD SUCCESS. |
+
+## Z4 - CI Compose wait timeout raised to 300s
+
+On 2026-12-18 the `chore/ci-wait-timeout` branch, based on `9f8c8eb`, raises
+the hosted `build` job's Compose smoke `--wait-timeout` from 120s to 300s.
+Since PR #44 the stack has six first-boot services (db, app, three mock
+billers, RabbitMQ); 120s was sized for the old two-service Phase 1 stack and
+risks a flaky hosted timeout even though the same stack is locally healthy in
+~30s. The `deploy` job already used 300s. No other workflow behavior changes:
+triggers, the required `build` check name, coverage/OpenAPI gates, and the
+main-push-only packaging/deploy conditions are untouched.
+
+Validation: `ci.yml` re-parsed as YAML in a throwaway container with the Z5
+structural assertions still passing (jobs, needs, conditions, runner labels,
+concurrency); `docker compose --env-file .env.example config --quiet`
+passed. No Java/build inputs changed, so no Maven run was needed.
+
+## Z6 - Demo CLI first half, README, and deployment comparison
+
+On 2026-12-17 the `feat/demo-cli` branch, based on `e9c6c50` (PR #45), starts
+Z6 with everything that is honestly exercisable today. The payment half of
+the demo, the workload measurement, and the video remain blocked and are
+guarded/documented rather than claimed:
+
+- `scripts/demo.sh` (`success`/`refund`): health preflight, register a fresh
+  synthetic customer (unique email/phone per run), login (access token
+  captured by `sed` extraction, never printed), card top-up of `500.00` EGP
+  with `demo-approved` + a unique `Idempotency-Key`, then `GET /wallet`
+  asserting `available=500.00 held=0.00`. The inquiry → pay → poll half
+  (ElectroCo `meter_number=1000000001` for success expecting `COMPLETED` and
+  `147.50/0.00`; AquaCo `customer_number=2000000009` refusal for refund
+  expecting `REFUNDED` and `500.00/0.00`) is implemented against the
+  `feat/payment-lifecycle` shapes (`BillInquiryRequest/Response`,
+  `PaymentAdmissionRequest{quoteId}`) but guarded by
+  `PAYLINK_DEMO_PAYMENT_ENABLED=true`; by default the script prints the exact
+  missing pieces and exits 3 (blocked).
+- `README.md`: two-command run (`docker compose up --build --wait`, then
+  `./scripts/demo.sh success`, Git Bash on Windows), the
+  `PAYLINK_LOGIN_JWT_SIGNING_KEY` prerequisite for login/demo, and the
+  guarded-payment limitation stated plainly.
+- `docs/deployment/comparison.md`: local Docker host vs cloud VM vs managed
+  containers (cost assumptions, scaling, operations, reproducibility,
+  data safety, demo access) with a recommendation for the assessed demo.
+
+Live validation (Git Bash on this machine, stack started with
+`PAYLINK_LOGIN_JWT_SIGNING_KEY` set, `--env-file .env.example`):
+
+| Run | Result |
+|---|---|
+| `bash -n scripts/demo.sh` | syntax OK (shellcheck not installed on this machine) |
+| `./scripts/demo.sh success` (1st live run) | FAIL at register: generated phone had 12 digits — fixed to `010` + 8 digits (11 total) |
+| `./scripts/demo.sh success` (2nd run) | FAIL at top-up: expected HTTP 200, actual **201** — fixed to accept 200/201 |
+| `./scripts/demo.sh success` and `./scripts/demo.sh refund` (final) | Register/login/top-up/wallet passed (`available=500.00 held=0.00`), then the documented BLOCKED message, exit 3, in both modes |
+| `PAYLINK_DEMO_PAYMENT_ENABLED=true ./scripts/demo.sh success` | Clean FAIL: `POST /api/v1/bill-inquiries` returned 404 as expected pre-merge (exit 1, no hang) |
+| token-leak grep over all captured outputs | 0 matches for `eyJ`/`Bearer` — tokens never printed |
+
+No Java or configuration changed, so no Maven run was needed; the Compose
+stack stayed healthy throughout and was removed with
+`down --volumes --remove-orphans` after the checks.
+
+Still blocked for Z6 completion: the payment half end-to-end (needs
+ElSayed's payments flow merged — inquiry is fixture-only on her branch and
+there is no `GET /payments/{reference}` or outcome publisher yet), the
+100 payments/s × 60s workload (needs Karim's funded synthetic accounts plus
+that same payments flow; no numbers are quoted), and the 8-minute video
+(segments need ElectroCo v2 (Alaa) and a real Z5 deployment).
+
+## Phase 2 UI - simple customer web app and Compose startup fix
+
+Added a simple multi-page customer web app on `feat/demo-ui` (worktree
+`D:\coding\PayLink_Project_DemoUI`) without new Maven dependencies:
+
+- Static pages under `src/main/resources/static/`: `index.html` (landing),
+  `login.html`, `register.html`, `dashboard.html` (account/verification,
+  wallet balances, recent transactions), `topup.html` (card top-up with hidden
+  automatic idempotency key), `billers.html` (active billers and required
+  fields), and `pay-bill.html` (normal page stating payment/refund controls are
+  pending the payment API; no fake payments). Shared `css/app.css` and
+  `js/app.js`; the token is kept only in `sessionStorage` and never rendered.
+- TDD history: red commits `4c9a15e` and `a9298e9` added/revised
+  `DemoUiTest`; both runs failed genuinely (initial single-page test 404;
+  revised multi-page test failed on missing page links/assets). Green commit
+  `82df64b` added the pages/assets; focused Java 21 `DemoUiTest` passed 1/1
+  with 0 failures/errors/skips, `node --check` passed, and live browser smoke
+  covered register -> login -> verify -> 2000.00 top-up -> dashboard wallet
+  (`2000.00 EGP` available) -> billers (AquaCo/ElectroCo/TopUpNet; ElectroCo
+  service and required `meter_number`) -> pay-bill pending page.
+- Compose fix commit `6a5e677`: removed the RabbitMQ named volume from
+  `docker-compose.yml` (mounting it caused `.erlang.cookie: eacces` on this
+  Windows Docker setup and blocked app startup) and added local-demo defaults
+  including `PAYLINK_LOGIN_JWT_SIGNING_KEY` to `.env.example`; README now
+  documents copying `.env.example` to `.env` and running
+  `docker compose up --build --wait`. Fresh validation: all six Compose
+  services (`app`, `db`, `rabbitmq`, `electroco`, `aquaco`, `topupnet`) were
+  healthy, `http://localhost:8080/` loaded, and register/login through the
+  Compose app returned `BASIC`/`ACTIVE` with a token. Stack was stopped after
+  the check.
+- Synced with `origin/main` at `0297d57`; merge commit `84f05f6` preserved the
+  README conflict by keeping both the UI/env/Compose instructions and main's
+  `scripts/demo.sh` second command note. Full Java 21
+  `.\mvnw.cmd verify -B` on the merged tree passed **287 tests, 0 failures, 0
+  errors, 0 skipped**; Spotless, domain coverage and `target/app.jar` passed.
+  The known Surefire 30-second shutdown timeout reproduced despite
+  `BUILD SUCCESS` and exit code 0. Logs:
+  `demo-ui-pages-red-java21.log`, `demo-ui-pages-green-java21.log`,
+  `demo-ui-compose-up.log`, `demo-ui-merge-0297d57-verify-java21.log` in
+  `C:\Users\PC\AppData\Local\Temp\opencode\`.
+
+The web app satisfies the simple-UI requirement for current account, wallet,
+top-up and biller-catalog features only. Bill inquiry/payment/refund UI and
+the demo video's pay/refund segments remain blocked on the payment flow; no
+payment behavior was fabricated.

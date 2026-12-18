@@ -48,7 +48,8 @@ class AccountSecurityConfiguration {
     RequestMatcher guestRoutes =
         anyOf(
             pathPattern(HttpMethod.POST, "/api/v1/auth/register"),
-            pathPattern(HttpMethod.POST, "/api/v1/auth/login"));
+            pathPattern(HttpMethod.POST, "/api/v1/auth/login"),
+            pathPattern(HttpMethod.POST, "/api/v1/callbacks/topupnet"));
     AuthenticationEntryPoint entryPoint =
         (request, response, exception) -> rejectAuthentication(response, exception, json);
 

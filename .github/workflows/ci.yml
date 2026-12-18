@@ -76,7 +76,7 @@ jobs:
         run: docker compose --env-file .env.example build
 
       - name: Start Compose stack
-        run: docker compose --env-file .env.example up -d --no-build --wait --wait-timeout 120
+        run: docker compose --env-file .env.example up -d --no-build --wait --wait-timeout 300
 
       - name: Check application health and OpenAPI
         run: |
@@ -105,6 +105,35 @@ jobs:
           assert len(operations) >= 20, "Fewer than 20 business operations in OpenAPI"
           PY
 
+      - name: Package deploy images by SHA
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          PAYLINK_IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker compose --env-file .env.example \
+            -f docker-compose.yml -f docker-compose.deploy.yml \
+            build app electroco aquaco topupnet
+          docker save \
+            "paylink-app:${{ github.sha }}" \
+            "paylink-electroco:${{ github.sha }}" \
+            "paylink-aquaco:${{ github.sha }}" \
+            "paylink-topupnet:${{ github.sha }}" \
+            -o "deploy-images-${{ github.sha }}.tar"
+          docker image inspect \
+            --format '{{.RepoTags}} {{.Id}}' \
+            "paylink-app:${{ github.sha }}" \
+            "paylink-electroco:${{ github.sha }}" \
+            "paylink-aquaco:${{ github.sha }}" \
+            "paylink-topupnet:${{ github.sha }}"
+
+      - name: Upload deploy images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-images-${{ github.sha }}
+          path: deploy-images-${{ github.sha }}.tar
+          retention-days: 7
+
       - name: Show Compose logs on failure
         if: failure()
         run: docker compose --env-file .env.example logs --no-color
@@ -112,3 +141,116 @@ jobs:
       - name: Clean up CI stack
         if: always()
         run: docker compose --env-file .env.example down --volumes --remove-orphans
+
+  deploy:
+    name: Deploy to local host
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, paylink-local]
+    timeout-minutes: 20
+    concurrency:
+      group: paylink-local-deployment
+      cancel-in-progress: false
+    env:
+      COMPOSE_PROJECT_NAME: paylink-local
+      PAYLINK_IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download deploy images
+        uses: actions/download-artifact@v4
+        with:
+          name: deploy-images-${{ github.sha }}
+
+      - name: Record previous release and load candidate images
+        run: |
+          set -euo pipefail
+          state_dir="$HOME/paylink-local-deployment"
+          mkdir -p "$state_dir"
+          if [ ! -f "$state_dir/.env" ]; then
+            echo "::error::Missing $state_dir/.env - create it on the Docker host first (see docs/deployment/local-runbook.md)."
+            exit 1
+          fi
+          compose() {
+            docker compose --project-name paylink-local \
+              --env-file "$state_dir/.env" --env-file .release.env \
+              -f docker-compose.yml -f docker-compose.deploy.yml "$@"
+          }
+          printf 'PAYLINK_IMAGE_TAG=%s\n' "${{ github.sha }}" > .release.env
+          {
+            echo "recorded-at: $(date -u +%FT%TZ)"
+            echo "candidate-sha: ${{ github.sha }}"
+            echo "previous-manifest:"
+            cat "$state_dir/manifest.txt" 2>/dev/null || echo "(none recorded)"
+            echo "previous-stack:"
+            compose ps 2>/dev/null || echo "(stack not running)"
+          } | tee "$state_dir/previous-manifest.txt"
+          docker load -i "deploy-images-${{ github.sha }}.tar"
+          docker images --format '{{.Repository}}:{{.Tag}} {{.ID}}' 'paylink-*' \
+            | tee "$state_dir/images-${{ github.sha }}.txt"
+
+      - name: Deploy candidate images (no build)
+        run: |
+          set -euo pipefail
+          docker compose --project-name paylink-local \
+            --env-file "$HOME/paylink-local-deployment/.env" \
+            --env-file .release.env \
+            -f docker-compose.yml -f docker-compose.deploy.yml \
+            up -d --no-build --wait --wait-timeout 300
+
+      - name: Probe health and OpenAPI
+        run: |
+          set -euo pipefail
+          port="$(docker compose --project-name paylink-local \
+            --env-file "$HOME/paylink-local-deployment/.env" \
+            --env-file .release.env \
+            -f docker-compose.yml -f docker-compose.deploy.yml \
+            config --format json | \
+            python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["app"]["environment"]["SERVER_PORT"])')"
+          curl --fail --silent --show-error --retry 15 --retry-delay 2 --retry-all-errors \
+            --max-time 10 --output deploy-health.json "http://localhost:${port}/actuator/health"
+          python3 -c 'import json; assert json.load(open("deploy-health.json"))["status"] == "UP"'
+          curl --fail --silent --show-error --max-time 10 \
+            --output deploy-openapi.json "http://localhost:${port}/v3/api-docs"
+          python3 -c 'import json; assert json.load(open("deploy-openapi.json"))["openapi"].startswith("3.")'
+          echo "Health and OpenAPI probes passed for ${{ github.sha }} on port ${port}."
+
+      - name: Probe ElectroCo v2 payment
+        env:
+          # Flip to true only after the ElectroCo v2 adapter (A4) and the
+          # payments flow are merged; see docs/deployment/local-runbook.md.
+          PAYLINK_DEPLOY_PROBE_V2_PAYMENT: "false"
+        run: |
+          if [ "${PAYLINK_DEPLOY_PROBE_V2_PAYMENT}" != "true" ]; then
+            echo "Skipping ElectroCo v2 payment probe: blocked on the v2 adapter and payments flow (documented in the runbook)."
+            exit 0
+          fi
+          echo "::error::v2 payment probe is not implemented yet; do not enable blindly."
+          exit 1
+
+      - name: Record deployed manifest
+        run: |
+          set -euo pipefail
+          state_dir="$HOME/paylink-local-deployment"
+          {
+            echo "deployed-at: $(date -u +%FT%TZ)"
+            echo "sha: ${{ github.sha }}"
+            echo "run-id: ${{ github.run_id }}"
+            echo "run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "stack:"
+            docker compose --project-name paylink-local \
+              --env-file "$state_dir/.env" --env-file .release.env \
+              -f docker-compose.yml -f docker-compose.deploy.yml ps
+            echo "images:"
+            cat "$state_dir/images-${{ github.sha }}.txt"
+          } | tee "$state_dir/manifest.txt"
+
+      - name: Show deploy logs on failure
+        if: failure()
+        run: |
+          docker compose --project-name paylink-local \
+            --env-file "$HOME/paylink-local-deployment/.env" \
+            --env-file .release.env \
+            -f docker-compose.yml -f docker-compose.deploy.yml \
+            logs --no-color --tail=200
