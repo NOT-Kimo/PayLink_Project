@@ -26,7 +26,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest(properties = "paylink.billers.inquiry.fixture-enabled=false")
+@SpringBootTest(
+    properties = {
+      "paylink.billers.inquiry.fixture-enabled=false",
+      "paylink.integration.adapters.electroco.base-url=http://127.0.0.1:1"
+    })
 @Testcontainers
 class BillInquiryUnavailableApiTest {
 

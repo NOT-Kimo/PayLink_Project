@@ -17,6 +17,9 @@ spring:
 
   flyway:
     enabled: true
+    locations:
+      - classpath:db/migration
+      - classpath:db/reconciliation
     placeholders:
       feeElectricityServiceId: "${PAYLINK_FEE_ELECTRICITY_SERVICE_ID:00000000-0000-0000-0000-000000000001}"
       feeWaterServiceId: "${PAYLINK_FEE_WATER_SERVICE_ID:00000000-0000-0000-0000-000000000002}"
@@ -62,16 +65,18 @@ paylink:
     poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
     simulated-sms-failures: ${PAYLINK_NOTIFICATIONS_SIMULATED_SMS_FAILURES:0}
   reconciliation:
-    # V11 stays outside the default Flyway scan until V7-V10 land.
-    persistence-enabled: ${PAYLINK_RECONCILIATION_PERSISTENCE_ENABLED:false}
+    # V11 settlement tables run in the default Flyway scan (db/reconciliation)
+    # and the settlement lookup port is in production, so persistence is on.
+    persistence-enabled: ${PAYLINK_RECONCILIATION_PERSISTENCE_ENABLED:true}
     settlement-dir: ${PAYLINK_SETTLEMENT_DIR:}
     cron: "${PAYLINK_RECONCILIATION_CRON:0 0 1 * * *}"
   integration:
     # Live biller calls stop at this deadline and become NO_FINAL_RESULT.
     deadline: ${PAYLINK_BILLER_DEADLINE:10s}
     callbacks:
-      enabled: ${PAYLINK_INTEGRATION_CALLBACKS_ENABLED:true}
-      topupnet-token: ${PAYLINK_TOPUPNET_CALLBACK_TOKEN:local-topupnet-callback-token}
+      # Enabled once Payments exposes a live PaymentResultPort implementation.
+      enabled: ${PAYLINK_INTEGRATION_CALLBACKS_ENABLED:false}
+      topupnet-token: ${PAYLINK_TOPUPNET_CALLBACK_TOKEN:}
     adapters:
       electroco:
         biller-code: ${PAYLINK_ELECTROCO_BILLER_CODE:ELECTROCO}
