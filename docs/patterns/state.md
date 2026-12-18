@@ -74,6 +74,8 @@ tree. Links below are pinned to the commits that contain the files.
 - [PaymentAdmissionService.java](https://github.com/NOT-Kimo/PayLink_Project/blob/7874c85/src/main/java/com/paylink/payment/domain/PaymentAdmissionService.java)
 - [PaymentStatusService.java](https://github.com/NOT-Kimo/PayLink_Project/blob/0227679/src/main/java/com/paylink/payment/domain/PaymentStatusService.java)
 - [PaymentStatusApiTest.java](https://github.com/NOT-Kimo/PayLink_Project/blob/0227679/src/test/java/com/paylink/payment/PaymentStatusApiTest.java)
+- [PaymentDispatchService.java](../../src/main/java/com/paylink/payment/domain/PaymentDispatchService.java)
+- [PaymentDispatchApiTest.java](../../src/test/java/com/paylink/payment/PaymentDispatchApiTest.java)
 
 Red/green commits: `75bb0d3` (red) and `8b9a9b1` (green). The status-read slice
 at `0227679` passed focused 18/18 and full **310/310**. The merged PR #33 tree
@@ -82,9 +84,12 @@ skipped**, coverage checks met and `target/app.jar` built; hosted CI `build`
 passed on the same head (run `50190877296`).
 
 Only the `Initiated -> FundsHeld` and `Initiated -> Rejected` transitions are
-wired in production so far. The remaining legal pairs are ready for E4 dispatch
-and result resolution; they must use the same state machine rather than writing
-status strings directly. See the
+wired by admission, and `FundsHeld -> SentToBiller` is wired by dispatch
+(`PaymentDispatchService`/`JdbcPaymentStore` on `feat/payment-dispatch`). The
+remaining legal pairs (`SentToBiller -> Completed|Failed|Unknown`,
+`Unknown -> Completed|Failed`, `Failed -> Refunded`) are for E4 result
+resolution and timeout handling; they must use the same state machine rather
+than writing status strings directly. See the
 [payment state diagram](../design/application/payment-state-diagram.puml) and
 [payment lifecycle context](../context/payment-lifecycle.md) for the business
 rules.

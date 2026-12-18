@@ -36,6 +36,8 @@ paylink:
     commission-rate: "0.40"
   payments:
     quote-validity: ${PAYLINK_PAYMENT_QUOTE_VALIDITY:5m}
+    dispatch-deadline: ${PAYLINK_PAYMENT_DISPATCH_DEADLINE:10s}
+    dispatch-enabled: ${PAYLINK_PAYMENT_DISPATCH_ENABLED:true}
   billers:
     inquiry:
       fixture-enabled: ${PAYLINK_BILLER_INQUIRY_FIXTURE_ENABLED:true}
