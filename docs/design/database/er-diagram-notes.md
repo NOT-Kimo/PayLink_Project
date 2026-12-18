@@ -90,8 +90,16 @@ foreign keys. V8 attaches deferred cross-module foreign keys after V7 creates
 payments, including the links between payments and journals. Verify the migration
 chain on PostgreSQL from an empty database and from the tagged V1 schema.
 
-V12 adds the Stage B outbox. It is an infrastructure table outside this
-24-table business design; record it in the event-evolution ADR.
+V12 adds the Stage B outbox infrastructure table `outbox_events` outside the
+24-table business design. Its columns are `id` (UUID primary key, stable event
+ID across retries), unique logical `event_key`, `type`, `schema_version`,
+`routing_key`, `occurred_at`, `correlation_id`, JSONB `payload`,
+`attempt_count`, `next_attempt_at`, `published_at` and `created_at`. A partial
+index `outbox_events_pending_idx` on `(next_attempt_at, occurred_at, id)`
+covers pending rows (`WHERE published_at IS NULL`) for relay claiming. Business
+modules append through `com.paylink.events.api.OutboxPort` in their own
+transactions; the events infrastructure owns the table. See
+[ADR 0005](../../adr/0005-broker-evolution.md).
 
 ## Accounts and payment ownership
 

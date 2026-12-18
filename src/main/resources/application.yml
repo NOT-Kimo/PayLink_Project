@@ -25,14 +25,16 @@ spring:
       feeWaterServiceId: "${PAYLINK_FEE_WATER_SERVICE_ID:00000000-0000-0000-0000-000000000002}"
       feeMobileServiceId: "${PAYLINK_FEE_MOBILE_SERVICE_ID:00000000-0000-0000-0000-000000000003}"
 
-  # Stage B broker connection. No producer or consumer uses it yet; the V12
-  # outbox publisher (ElSayed) and the consumer bindings (Z3) come next.
+  # Stage B broker connection. The V12 outbox relay publishes with correlated
+  # confirms; consumers are enabled per module by the flags below (Compose
+  # enables them; tests keep safe local defaults).
   rabbitmq:
     host: ${PAYLINK_RABBITMQ_HOST:rabbitmq}
     port: ${PAYLINK_RABBITMQ_PORT:5672}
     username: ${PAYLINK_RABBITMQ_USERNAME:paylink}
     password: ${PAYLINK_RABBITMQ_PASSWORD:paylink}
     virtual-host: ${PAYLINK_RABBITMQ_VIRTUAL_HOST:/}
+    publisher-confirm-type: ${PAYLINK_RABBITMQ_PUBLISHER_CONFIRM_TYPE:correlated}
     listener:
       simple:
         # Bounded retry for the Stage B consumer, then reject to the DLQ
@@ -75,15 +77,28 @@ paylink:
     retry-delay: ${PAYLINK_NOTIFICATIONS_RETRY_DELAY:1m}
     poll-interval: ${PAYLINK_NOTIFICATIONS_POLL_INTERVAL:30s}
     simulated-sms-failures: ${PAYLINK_NOTIFICATIONS_SIMULATED_SMS_FAILURES:0}
-    # Stage B broker consumer (Z3 prep). Enable only after the V12 outbox
-    # publisher lands; Stage A in-app intake stays active until then.
+    # Stage B broker consumer: when true, notifications are created only from
+    # RabbitMQ messages and the Stage A in-app listeners are disabled. Compose
+    # enables it; tests keep the safe Stage A default.
     broker-enabled: ${PAYLINK_NOTIFICATIONS_BROKER_ENABLED:false}
   reconciliation:
     # V11 settlement tables run in the default Flyway scan (db/reconciliation)
     # and the settlement lookup port is in production, so persistence is on.
     persistence-enabled: ${PAYLINK_RECONCILIATION_PERSISTENCE_ENABLED:true}
+    # Stage B reconciliation broker consumer for SettlementFileReady.v1.
+    broker-enabled: ${PAYLINK_RECONCILIATION_BROKER_ENABLED:false}
     settlement-dir: ${PAYLINK_SETTLEMENT_DIR:}
     cron: "${PAYLINK_RECONCILIATION_CRON:0 0 1 * * *}"
+  events:
+    relay:
+      # V12 transactional outbox relay. Compose enables it; tests set it
+      # explicitly so default contexts never poll a missing broker.
+      enabled: ${PAYLINK_EVENTS_RELAY_ENABLED:false}
+      poll-interval: ${PAYLINK_EVENTS_RELAY_POLL_INTERVAL:2s}
+      retry-delay: ${PAYLINK_EVENTS_RELAY_RETRY_DELAY:1s}
+      claim-lease: ${PAYLINK_EVENTS_RELAY_CLAIM_LEASE:30s}
+      batch-size: ${PAYLINK_EVENTS_RELAY_BATCH_SIZE:20}
+      confirm-timeout: ${PAYLINK_EVENTS_RELAY_CONFIRM_TIMEOUT:5s}
   integration:
     # Live biller calls stop at this deadline and become NO_FINAL_RESULT.
     deadline: ${PAYLINK_BILLER_DEADLINE:10s}
@@ -107,8 +122,8 @@ paylink:
 management:
   health:
     rabbit:
-      # Only meaningful once the Stage B broker consumer is enabled (V12);
-      # keeps /actuator/health about the app itself until then.
+      # Keep /actuator/health about the app itself while the broker is off by
+      # default in tests; Compose runs the broker for the Stage B app.
       enabled: ${PAYLINK_RABBITMQ_HEALTH_ENABLED:false}
   endpoints:
     web:

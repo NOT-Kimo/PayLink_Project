@@ -3797,3 +3797,168 @@ Not done in this slice: the K2 later migration (drop redundant `idempotency_reco
 
 This slice adds the agent-assisted payment endpoint only: no V12 outbox/relay
 (E5) or notification broker activation is included.
+
+## E5 — Transactional outbox, relay and broker cutover
+
+**Snapshot:** 2026-12-18. Branch `feat/payment-event-outbox` (worktree
+`PayLink-e5-outbox`), red commit `b5491df` (based on `origin/main` `e7302b7`),
+green commit `ee6b189`, synced with `origin/main` `61dc73b` (PR #70 demo
+heredoc repair, PR #71 agent-assisted payment) as merge commit `5269f18`.
+Not yet merged; this section records the slice before PR approval. This slice
+changes no dependency versions and no consumer repositories: both consumers
+read through existing module ports.
+
+### TDD and implementation
+
+- **Red `b5491df`** (`test: add E5 outbox delivery acceptance test (OpenCode)`):
+  added `src/test/java/com/paylink/outbox/OutboxDeliveryTest.java` with five
+  PostgreSQL 16 + RabbitMQ 4 Testcontainers cases.
+  `.\mvnw.cmd "-Dtest=OutboxDeliveryTest" test -B` ran **5 tests: 5 failures,
+  0 errors, 0 skipped** — every case failed because `outbox_events` did not
+  exist yet (V12 missing).
+- **Green `ee6b189`** (`feat: add V12 transactional outbox, relay and Stage B broker consumers (OpenCode)`):
+  - `src/main/resources/db/migration/V12__outbox_events.sql` — `outbox_events`
+    with UUID primary key `id`, unique non-blank `event_key`, `type`,
+    `schema_version` (positive), `routing_key`, `occurred_at`,
+    `correlation_id`, JSONB `payload`, `attempt_count` (non-negative, default
+    0), `next_attempt_at`, `published_at`, `created_at`, plus partial pending
+    index `outbox_events_pending_idx (next_attempt_at, occurred_at, id)`.
+  - `com.paylink.events.api.OutboxEvent` / `OutboxPort` — immutable event record
+    and public `append(OutboxEvent)` port.
+  - `com.paylink.events.infrastructure.JdbcOutboxAdapter` — validates JSON
+    object payloads and inserts in the caller's transaction; claims ready rows
+    with `FOR UPDATE SKIP LOCKED`, increments `attempt_count`, sets a lease,
+    marks published only when `published_at IS NULL`, or schedules retry.
+  - `OutboxRelay`, `OutboxRelayJob`, `RabbitOutboxPublisher`,
+    `OutboxConfiguration`, `OutboxProperties` — scheduled relay gated by
+    `paylink.events.relay.enabled`; publishes the stable envelope to
+    `paylink.events` through `RabbitTemplate.invoke` and waits for correlated
+    publisher confirms before marking published; failures schedule
+    `next_attempt_at = now + retry-delay`. `EventBrokerConfiguration` owns the
+    shared durable `paylink.events` topic exchange so either consumer can be
+    enabled independently.
+  - `PaymentResolutionService` / `PaymentConfiguration` — appends
+    `PaymentOutcome` (type `PaymentOutcome`, routing key
+    `payment.outcome.v1`, logical key
+    `payment.outcome.v1:<paymentReference>`) in the resolution transaction
+    before commit; preserves the Stage A in-app event for fallback.
+  - `SettlementReconciliationService` / `ReconciliationConfiguration` /
+    `SettlementStore` / `JdbcSettlementStore` — appends `SettlementFileReady`
+    (type `SettlementFileReady`, routing key `settlement.file-ready.v1`,
+    logical key `settlement.file-ready.v1:<fileId>`) in the import transaction;
+    adds `findFileById` for consumer validation; preserves the Stage A event.
+  - `NotificationPersistenceConfiguration` / `NotificationBrokerConfiguration` —
+    Stage A listeners are conditional and disabled when
+    `paylink.notifications.broker-enabled=true`, leaving the RabbitMQ consumer
+    as the only notification intake path; shared exchange declaration moved to
+    the events module.
+  - `ReconciliationBrokerConfiguration` / `SettlementFileReadyBrokerListener` —
+    declares `paylink.reconciliation`, `paylink.reconciliation.dlq`, and the
+    `settlement.file-ready.v1` binding; validates envelope type/version,
+    required `eventId`/`occurredAt`/`correlationId`, payload fields, known
+    biller, and a matching stored `PROCESSED` file; malformed or mismatched
+    messages reject to the DLQ and replays add no report rows.
+  - `SettlementFileReadyBrokerListenerTest` (7 cases) and
+    `ReconciliationBrokerConfigurationTest` (2 cases) — added in the green
+    commit to cover listener validation/topology (9 tests).
+  - `application.yml`, `docker-compose.yml`, `.env.example` — relay and
+    consumer properties; Compose sets `PAYLINK_NOTIFICATIONS_BROKER_ENABLED`,
+    `PAYLINK_RECONCILIATION_BROKER_ENABLED` and `PAYLINK_EVENTS_RELAY_ENABLED`
+    to `true` by default, while tests keep them off.
+  - Five pinned migration tests (`FeeAdminApiTest`, `LimitPolicyMigrationTest`,
+    `NotificationStoreIntegrationTest`, `PaymentMigrationTest`,
+    `LedgerPaymentForeignKeyMigrationTest`) now expect V12 as the latest
+    migration. `docs/adr/0005-broker-evolution.md`,
+    `docs/design/database/er-diagram-notes.md`,
+    `docs/design/quality-analysis.md`, `docs/release/demo.md` and this
+    evidence/index/prompt-log set record the implementation.
+
+### Observed Stage B traces (`OutboxDeliveryTest`)
+
+- `v12OutboxTableHasRequiredColumnsAndUniqueLogicalEventKey`: the V12 table has
+  all eleven tested columns and exactly one UNIQUE constraint on `event_key`.
+- `rolledBackResolutionLeavesNoOutboxRowOrNotification`: resolving inside a
+  rolled-back `TransactionTemplate` leaves the payment `SentToBiller`, hold
+  `HELD`, one journal, `0` outbox rows and `0` notification rows.
+- `brokerOutageKeepsPaymentCompletedWithPendingOutboxRowAndDeliversAfterRestart`:
+  after `rabbitmqctl stop_app`, resolving a funded payment applies
+  `Completed`/`CAPTURED` with two journals and no notification; the outbox row
+  has `published_at` null and `attempt_count >= 1`. After `start_app`, the relay
+  publishes it (`published_at` not null) and exactly one notification row
+  appears.
+- `replayedPaymentOutcomeDoesNotDuplicateNotificationOrPosting`: after the
+  relayed outcome creates one notification, publishing the same envelope twice
+  directly to `paylink.events` / `payment.outcome.v1` keeps one notification
+  and two journals.
+- `settlementFileReadyIsStoredInOutboxAndReplayDoesNotDuplicateReportRows`:
+  importing a valid CSV stores one `PROCESSED` file and its outbox row; after
+  relay delivery, replaying the envelope twice on
+  `settlement.file-ready.v1` keeps one file, one record and one discrepancy.
+
+### Live Compose smoke (local, disposable)
+
+Built the green working tree into a disposable Compose project
+`paylink-e5-smoke` with overridden host ports (`SERVER_PORT=18080`, mock ports
+`18081`–`18083`, RabbitMQ `15673`/management `25672`) and the default Compose
+Stage B flags (`PAYLINK_NOTIFICATIONS_BROKER_ENABLED`,
+`PAYLINK_RECONCILIATION_BROKER_ENABLED`, `PAYLINK_EVENTS_RELAY_ENABLED=true`).
+`docker compose -p paylink-e5-smoke up -d --build --wait --wait-timeout 300`
+reported all six containers healthy (`app`, `db`, `rabbitmq`, `electroco`,
+`aquaco`, `topupnet`).
+
+- RabbitMQ topology observed with `rabbitmqctl list_queues` and `list_bindings`:
+  `paylink.notifications` (1 consumer), `paylink.reconciliation` (1 consumer),
+  both DLQs present, and `paylink.events` bound to
+  `payment.outcome.v1 -> paylink.notifications` and
+  `settlement.file-ready.v1 -> paylink.reconciliation`.
+- A synthetic customer registered, logged in, topped up `500.00`,
+  inquired ElectroCo (`350.00` + `2.50` = `352.50`) and paid a fast meter; the
+  payment reached `Completed` with wallet `147.50` available / `0.00` held.
+  Payment reference `PL-FED42CFC639E47C3A232E6DB8C906E90`.
+- PostgreSQL after the flow: one `outbox_events` row
+  (`PaymentOutcome`, routing key `payment.outcome.v1`, event key
+  `payment.outcome.v1:PL-FED42CFC639E47C3A232E6DB8C906E90`, `attempt_count = 1`,
+  `published_at` set) and one notification row
+  (`payment.outcome.v1:<generated event UUID>`, SMS, same payment reference,
+  status `SENT`).
+- Cleanup: `docker compose -p paylink-e5-smoke down -v --remove-orphans`
+  removed all containers, the disposable volume and network. No real or
+  personal data was used.
+
+### Stage A v1 baseline and handoff
+
+- **Stage A v1 SHA:** `fb246f2` (`feat: publish payment outcomes to notifications
+  and enable TopUpNet callbacks (OpenCode)`, merged as `d529857` in PR #67).
+  Its in-process after-commit `PaymentOutcomeEvent` publisher feeds
+  `PaymentOutcomeEventAdapter` -> `PaymentOutcomeNotifier`; HC3
+  (`Hc3RefusalSmsAcceptanceTest`) and HC5 (`Hc5SmsOutageAcceptanceTest`) pass
+  in the 412-test merged run below.
+- **Stage B wire examples:** the contract sample envelopes remain in
+  [contracts.md](contracts.md#events-and-fixtures); exchange `paylink.events`,
+  routing keys `payment.outcome.v1` and `settlement.file-ready.v1`; logical
+  outbox keys `payment.outcome.v1:<paymentReference>` and
+  `settlement.file-ready.v1:<fileId>`; event ID equals the outbox UUID and is
+  preserved across retries. Handoff for Azzam/Alaa: V12 red `b5491df`, green
+  `ee6b189`, sync merge `5269f18`; restart/replay proofs are the tests linked
+  above.
+- **Cutover:** when the notification broker flag is true the non-broker
+  `PaymentOutcomeEventAdapter`/`PaymentOutcomeListener` beans are not created;
+  Compose enables both consumers and the relay by default. Non-Compose tests
+  keep the broker flags off and continue to exercise the Stage A fallback.
+
+### Validation actually run
+
+| Validation | Result |
+|---|---|
+| `.\mvnw.cmd "-Dtest=OutboxDeliveryTest" test -B` (green tree) | **5 passed**, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS (Surefire printed a post-exit self-kill warning for lingering test/broker threads after all 5 tests passed) |
+| `.\mvnw.cmd "-Dtest=SettlementFileReadyBrokerListenerTest,ReconciliationBrokerConfigurationTest" test -B` | **9 passed** (7 listener + 2 topology), 0 failures, 0 errors, 0 skipped; BUILD SUCCESS |
+| Focused merged set on `5269f18`: `OutboxDeliveryTest,AgentPaymentApiTest,SettlementFileReadyBrokerListenerTest,ReconciliationBrokerConfigurationTest` | **19 passed** (5 + 5 + 2 + 7), 0 failures, 0 errors, 0 skipped; BUILD SUCCESS in 1m46s |
+| Full `.\mvnw.cmd verify -B` on merged tree `5269f18` (Java 25.0.2, Docker/Testcontainers) | **412 tests, 0 failures, 0 errors, 0 skipped** across 78 Surefire XML reports; Spotless 326 files clean; JaCoCo domain LINE **1,939 / 2,094 = 92.60%**; coverage gate met; `target/app.jar` built (71,337,559 bytes); BUILD SUCCESS in 7m01s (earlier green-tree run `ee6b189` before sync: 407 tests across 77 XML reports, 325 files clean, BUILD SUCCESS in 6m22s) |
+| `docker compose config --quiet` | Passed |
+| Disposable Compose smoke `docker compose -p paylink-e5-smoke up -d --build --wait --wait-timeout 300` + HTTP payment + DB/RabbitMQ checks | All six containers healthy; both queues have 1 consumer and both `paylink.events` bindings present; payment `PL-FED42CFC639E47C3A232E6DB8C906E90` `Completed` (wallet `147.50`/`0.00`); `outbox_events` row published (`attempt_count = 1`); SMS notification row `SENT`; stack removed with `down -v --remove-orphans` |
+
+### Remaining
+
+Push `feat/payment-event-outbox` and open the PR against `main`; hosted
+deployment remains a separate release action; push destinations stay
+fixture-only until `AccountContact` carries a device token.

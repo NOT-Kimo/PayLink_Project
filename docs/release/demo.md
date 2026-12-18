@@ -185,12 +185,16 @@ rollback.
    `paylink-local` (`9c3abd6` -> `61dc73b`) kept data counts unchanged. See
    `docs/phase-2/evidence.md` (Z5); the rollback drill was completed by Mariam
    Azzam.
-3. Payment outcomes are published in-process after commit (PR #67, Stage A),
-   so completion/failure SMS rows are real and retried to `UNDELIVERED` on
-   outage (HC3/HC5 acceptance tests); the RabbitMQ broker consumer stays gated
-   off (`paylink.notifications.broker-enabled=false`) and V12 outbox/broker
-   delivery is not implemented. Do not claim broker/RabbitMQ delivery, and the
-   demo script asserts wallet/status only.
+3. Payment outcomes are published in-process after commit by default (PR #67,
+   Stage A), so HC3/HC5 acceptance tests and non-Compose runs keep the
+   after-commit SMS path. Inside Compose, the E5/V12 outbox relay and both
+   RabbitMQ consumers are enabled by default (`PAYLINK_EVENTS_RELAY_ENABLED`,
+   `PAYLINK_NOTIFICATIONS_BROKER_ENABLED`,
+   `PAYLINK_RECONCILIATION_BROKER_ENABLED=true`): payment outcomes are stored
+   in `outbox_events` in the resolution transaction, published to RabbitMQ
+   with confirms, and the notification consumer creates the SMS row with
+   replay dedupe, while the Stage A listeners are off. The demo script still
+   asserts wallet/status only and does not assert SMS rows.
 4. Payment resolution in the happy/refund demo uses the default timeout/retry
    worker, so expect a short wait while explaining the hold state.
 5. Bill inquiry uses the real mock billers by default; there is no fixture

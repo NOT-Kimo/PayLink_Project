@@ -1,6 +1,8 @@
 package com.paylink.reconciliation.domain;
 
 import com.paylink.biller.api.CatalogPort;
+import com.paylink.events.api.OutboxEvent;
+import com.paylink.events.api.OutboxPort;
 import com.paylink.payment.api.FailureReason;
 import com.paylink.payment.api.FinalOutcome;
 import com.paylink.payment.api.PaymentLookupPort;
@@ -18,6 +20,7 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 /** Validates, stores, compares and resolves one complete settlement file. */
 public class SettlementReconciliationService {
@@ -42,6 +46,8 @@ public class SettlementReconciliationService {
   private final PaymentResultPort results;
   private final SettlementStore store;
   private final SettlementFileReadyPublisher events;
+  private final OutboxPort outbox;
+  private final ObjectMapper json;
   private final Clock clock;
 
   public SettlementReconciliationService(
@@ -50,12 +56,16 @@ public class SettlementReconciliationService {
       PaymentResultPort results,
       SettlementStore store,
       SettlementFileReadyPublisher events,
+      OutboxPort outbox,
+      ObjectMapper json,
       Clock clock) {
     this.catalog = Objects.requireNonNull(catalog, "catalog");
     this.payments = Objects.requireNonNull(payments, "payments");
     this.results = Objects.requireNonNull(results, "results");
     this.store = Objects.requireNonNull(store, "store");
     this.events = Objects.requireNonNull(events, "events");
+    this.outbox = Objects.requireNonNull(outbox, "outbox");
+    this.json = Objects.requireNonNull(json, "json");
     this.clock = Objects.requireNonNull(clock, "clock");
   }
 
@@ -225,8 +235,26 @@ public class SettlementReconciliationService {
       }
     }
 
+    outbox.append(settlementFileReadyOutboxEvent(fileId, billerCode, settlementDate, now));
     events.publishAfterCommit(fileId, billerCode, settlementDate, now);
     return new SettlementImportResult(fileId, SettlementFileStatus.PROCESSED, null, true);
+  }
+
+  private OutboxEvent settlementFileReadyOutboxEvent(
+      UUID fileId, String billerCode, LocalDate settlementDate, Instant occurredAt) {
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("fileId", fileId.toString());
+    payload.put("billerCode", billerCode);
+    payload.put("settlementDate", settlementDate.toString());
+    return new OutboxEvent(
+        UUID.randomUUID(),
+        "settlement.file-ready.v1:" + fileId,
+        "SettlementFileReady",
+        1,
+        "settlement.file-ready.v1",
+        occurredAt,
+        "settlement-" + billerCode + "-" + settlementDate,
+        json.writeValueAsString(payload));
   }
 
   private void compareMatchedRow(
