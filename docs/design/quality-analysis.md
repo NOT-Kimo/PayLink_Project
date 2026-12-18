@@ -5,10 +5,10 @@ for the modular monolith with public ports and selective event evolution
 ([ADR 0002](../adr/0002-architecture-style.md),
 [ADR 0003](../adr/0003-module-communication.md),
 [ADR 0005](../adr/0005-broker-evolution.md)). **Date:** 2026-12-18.
-**Baseline:** `origin/main` at `39ead82` (PR #72 Z5 deployment evidence, after
-PR #71, PR #70, PR #69, PR #68, PR #67, PR #66, PR #65 and PR #64) plus the E5
-outbox branch `feat/payment-event-outbox` (green `ee6b189`, docs `6054289`,
-sync merges `5269f18` and current PR #72 docs-sync merge; pending PR).
+**Baseline:** `origin/main` at `b77ea93` (PR #73 merge of E5 V12 outbox, relay
+and Stage B broker consumers; red `b5491df`, green `ee6b189`, docs `6054289`),
+after PR #72 Z5 real deployment evidence (`39ead82`) and PR #71
+agent-assisted payment (`61dc73b`).
 
 ## Performance
 
@@ -65,8 +65,8 @@ backlog). Do not quote the local Z6 numbers as a capacity claim.
 - **Broker outage:** the Compose stack has a healthy RabbitMQ service
   (healthcheck, management endpoint, `rabbitmq-diagnostics -q ping`
   succeeded), and tests pass with no broker reachable because the connection
-  factory is lazy. On `feat/payment-event-outbox`, V12 `outbox_events`, the
-  relay and both broker consumers are implemented.
+  factory is lazy. V12 `outbox_events`, the relay and both broker consumers
+  are merged in PR #73 (`b77ea93`); Compose enables them by default.
   `OutboxDeliveryTest.brokerOutageKeepsPaymentCompletedWithPendingOutboxRowAndDeliversAfterRestart`
   stops the RabbitMQ app after a funded payment, resolves the payment, and
   observes `Completed`, `CAPTURED` hold and two ledger journals while the outbox
@@ -142,5 +142,5 @@ backlog). Do not quote the local Z6 numbers as a capacity claim.
 |---|---|---|
 | Performance | Local workload measured; no hosted capacity claim | Z6 local stack: 6,000 admitted / 0 errors in 60.7s, strict every-second target not met (19/60 buckets below 95), p95 1,677.6ms at concurrency 100; build/startup timings only otherwise; V12 relay throughput not benchmarked |
 | Availability — money consistency | Proven in integration tests | K5 audit rollback 5/5; audit completeness 7/7 money movements and 5/5 admin samples; HC4 acceptance 1/1; wallet reserve/capture/release tests |
-| Availability — biller/broker end-to-end | Proven locally (HC1–HC8 on `d529857`/`7a7e24c`; E5 broker path on branch) | Dispatch with deadline, ambiguous query and resume tests; timeout/retry worker tests with fake biller/clock; resolver capture/refund tests; production settlement lookup tests (real PostgreSQL rows) with V11/V12 enabled by default; adapter/fixture tests and Compose broker health; `OutboxDeliveryTest` proves payment completion during broker outage, pending outbox row, confirm-then-resume delivery, rollback-leaves-no-row and replay dedupe; HC3/HC5 pass on main (Stage A) and listener/config tests cover Stage B validation |
+| Availability — biller/broker end-to-end | Proven (HC1–HC8 on `d529857`/`7a7e24c`; E5 broker path merged in PR #73, verified on Testcontainers and disposable Compose; no hosted load claim) | Dispatch with deadline, ambiguous query and resume tests; timeout/retry worker tests with fake biller/clock; resolver capture/refund tests; production settlement lookup tests (real PostgreSQL rows) with V11/V12 enabled by default; adapter/fixture tests and Compose broker health; `OutboxDeliveryTest` proves payment completion during broker outage, pending outbox row, confirm-then-resume delivery, rollback-leaves-no-row and replay dedupe; HC3/HC5 pass on main (Stage A) and listener/config tests cover Stage B validation |
 | Modifiability | Demonstrated for ElectroCo v2 | `057043e` touched only integration, config, mock, docs and tests; HC8 new-biller onboarding acceptance test 1/1 |
