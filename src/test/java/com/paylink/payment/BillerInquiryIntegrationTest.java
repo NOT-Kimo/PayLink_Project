@@ -144,6 +144,11 @@ class BillerInquiryIntegrationTest {
 
   @Test
   void billerFailureOrMissingAmountReturns503WithoutPersisting() throws Exception {
+    int before =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM bill_inquiries WHERE customer_account_id = ?",
+            Integer.class,
+            customerAccountId);
     when(billers.inquire(any()))
         .thenReturn(
             BillerInquiryResult.failed(
@@ -170,7 +175,7 @@ class BillerInquiryIntegrationTest {
                 "SELECT count(*) FROM bill_inquiries WHERE customer_account_id = ?",
                 Integer.class,
                 customerAccountId))
-        .isZero();
+        .isEqualTo(before);
   }
 
   private JsonNode inquire(String meterNumber, int expectedStatus) throws Exception {

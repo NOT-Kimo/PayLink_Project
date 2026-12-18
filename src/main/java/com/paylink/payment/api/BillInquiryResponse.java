@@ -11,4 +11,5 @@ public record BillInquiryResponse(
     String billAmount,
     String fee,
     String total,
+    String currency,
     Instant expiresAt) {}

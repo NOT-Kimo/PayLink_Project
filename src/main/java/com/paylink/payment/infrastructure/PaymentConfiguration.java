@@ -38,10 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 class PaymentConfiguration {
 
   @Bean
-  @ConditionalOnProperty(
-      name = "paylink.billers.inquiry.fixture-enabled",
-      havingValue = "true",
-      matchIfMissing = true)
+  @ConditionalOnProperty(name = "paylink.billers.inquiry.fixture-enabled", havingValue = "true")
   @ConditionalOnMissingBean(BillerInquiryPort.class)
   BillerInquiryPort fixtureBillerInquiryPort(
       @Value("${paylink.billers.fixture.bill-amount:350.00}") BigDecimal billAmount) {
@@ -49,10 +46,21 @@ class PaymentConfiguration {
   }
 
   @Bean
+  @ConditionalOnProperty(
+      name = "paylink.billers.inquiry.fixture-enabled",
+      havingValue = "false",
+      matchIfMissing = true)
+  @ConditionalOnMissingBean(BillerInquiryPort.class)
+  BillerInquiryPort billerPortInquiryPort(BillerPort billers) {
+    return new BillerPortInquiryAdapter(billers);
+  }
+
+  @Bean
   BillInquiryService billInquiryService(
       CatalogPort catalog,
       FeeQuotePort feeQuotes,
       BillInquiryStore store,
+      AccountAccessPort accounts,
       ObjectProvider<BillerInquiryPort> billerInquiries,
       ObjectProvider<Clock> clock,
       PaymentProperties properties) {
@@ -60,6 +68,7 @@ class PaymentConfiguration {
         catalog,
         feeQuotes,
         store,
+        accounts,
         billerInquiries,
         clock.getIfAvailable(Clock::systemUTC),
         properties.quoteValidity());
