@@ -1,6 +1,10 @@
 # Phase 2 Evidence Index
 
 **Snapshot:** 2026-12-18. `origin/main` is `02a25a6`, the merge commit for PR
+#54 (E4 resolution; includes PR #53 dispatch and PR #33 payment admission).
+The K5 branch `feat/k5-completion` is synced with `02a25a6` and adds K5
+acceptance evidence. Commit links below are immutable GitHub links; local file
+links point to files present on the branch/main.
 #54 (E4 result resolution, head `bd894dc`; merge tree identical to the tested
 head); PR #53 (E3 dispatch) merged as `c2a2fce`, PR #52 (E6 docs) as
 `ead4a00`, and PR #33 (`feat/payment-lifecycle`) earlier as `5f2c032`
@@ -18,6 +22,7 @@ to files present on the branch/main.
 | `7874c85` | PR #33 hosted CI | GitHub Actions `build` (`pull_request`, run `50190877296`) | **PASS** in 3m42s; deploy skipped | [PR #33](https://github.com/NOT-Kimo/PayLink_Project/pull/33) |
 | `5f2c032` | PR #33 merge commit on `main` | Tree equality checked against tested head `7874c85` (`ccc32ba`); no separate local test run claimed on the merge commit | Same tree as the 332-test/CI-passed head | GitHub PR #33 |
 | working tree on `feat/payment-dispatch` | E3 dispatch after hold commit (base `ead4a00`) | Focused dispatch + admission + status + replay; full `verify -B` | 24/24 focused; **338/338** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Dispatch evidence](evidence.md) / prompt log |
+| working tree on `feat/k5-completion` (`524cc7b` plus HC4 biller-latch hardening and `spring.properties`, synced with `02a25a6`) | K5 audit completeness, funded load fixture, HC4 acceptance, Surefire exit fix | Focused `Hc4ConcurrentPaymentAcceptanceTest`; full `verify -B` (Java 21.0.13.1; Linux `./mvnw clean verify -B`) | 1/1 focused; **348/348** full, 0 failures/errors/skips; Spotless clean; domain coverage 1746/1879 (92.92%); `target/app.jar` built; BUILD SUCCESS in 7m01s with no Surefire kill warning/dump | [K5 evidence](evidence.md) / prompt log |
 | working tree on `feat/payment-resolution` | E4 payment result resolution (base `698f3c3`) | Focused `PaymentResolutionTest`; full `verify -B` | 6/6 focused; **344/344** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Resolution evidence](evidence.md) / prompt log |
 | working tree on `feat/payment-unknown-retry` | E4 timeout to `Unknown` + status-query retry (base `bd894dc`, red `9aaf992`) | Focused `UnknownRetryTest,PaymentResolutionTest,PaymentDispatchApiTest,PaymentDispatchRecoveryTest`; full `verify -B` | 17/17 focused; **349/349** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Timeout/retry evidence](evidence.md) / prompt log |
 | `0227679` | PR #33 status read | Focused `PaymentStatusApiTest` + admission + replay; full `verify -B` | 18/18 focused; **310/310** full; coverage met; JAR built | PR #33 evidence / prompt log |
@@ -37,7 +42,7 @@ required flow is not implemented yet.
 | HC1 | Same payment twice -> one payment, one charge, second returns first result | **Partial** | Concurrent same-key POST `PaymentReplayTest` (1 case) and saved-response replay/rejections in `PaymentAdmissionApiTest` (11 cases) merged via PR #33 (head `7874c85`, merge `5f2c032`); red `3646a36`/green `a826c66`. "After completion" replay through admission is not yet explicitly tested; completion now exists on `feat/payment-resolution`. |
 | HC2 | ElectroCo takes 12s -> `Unknown`, money stays held, retried later | **Partial** | `UnknownRetryTest` (5 cases) on `feat/payment-unknown-retry` proves, with a fake `BillerPort` and adjustable clock: at the 10s deadline the payment becomes `Unknown` with the hold kept, status queries run at +1/+5/+15 minutes with the original reference, a final answer resolves once, and after three non-final answers querying stops with the hold kept. The literal ElectroCo 12s delayed-mock end-to-end scenario is not yet run, so HC2 is not fully proven. |
 | HC3 | AquaCo refuses -> `Failed`, hold released, customer SMS with reason | **Partial** | AquaCo `OVER_BILL` fixture and `WalletPort.release` tests exist; `PaymentResolutionTest` on `feat/payment-resolution` proves `Failed -> Refunded` once with failure reason retained in payment, history and release audit. The refusal-to-SMS path and production `PaymentOutcome.v1` publisher are still missing. |
-| HC4 | Two payments same wallet at once, balance covers one -> one succeeds, other Rejected, balance never negative | **Partial** | Wallet reserve port test includes two concurrent payments (`WalletReservePortIntegrationTest`, 8 cases on `main`); admission same-key concurrency is covered. Two different-key concurrent admissions through real `POST /api/v1/payments` are not yet added. |
+| HC4 | Two payments same wallet at once, balance covers one -> one succeeds, other Rejected, balance never negative | **Proven** | `Hc4ConcurrentPaymentAcceptanceTest` (1 case on `feat/k5-completion`, synced with `02a25a6`): funded `500.00`, two simultaneous `352.50` admissions through `POST /api/v1/payments`, one `202` hold plus one persisted `422` `Rejected`, `147.50` available / `352.50` held while pending, single `CONFIRMED` capture with replay `DUPLICATE`, balanced journals and no negative balance. Lower-layer concurrency remains covered by `WalletReservePortIntegrationTest`. |
 | HC5 | SMS provider down when payment completes -> payment completes, SMS retried then undelivered | **Partial** | Notification templates, retries, outage/`UNDELIVERED`, intake dedupe and after-commit listener tests pass on `main`; full payment-completion-to-SMS path is blocked on the production `PaymentOutcome.v1` publisher. |
 | HC6 | TopUpNet calls success callback twice -> completes once, second ignored/logged | **Partial** | TopUpNet mock sends the double callback; `TopUpCallbackTest` (12/12 on `main`, fake marked `@Primary` after the production bean landed on the resolution branch) proves validation, dedupe, conflict and single `PaymentResultPort.resolve` call. Production callbacks remain disabled (`paylink.integration.callbacks.enabled=false`) and are not yet wired end-to-end to the real resolver. |
 | HC7 | Settlement lists a payment PayLink has as Failed -> discrepancy flagged for support | **Partial** | `SettlementReportTest` (16/16 on `main`, fake marked `@Primary` after the production bean landed on the resolution branch) proves `STATUS_MISMATCH` reporting without resolving; V11 remains gated off (`paylink.reconciliation.persistence-enabled=false`) and production `PaymentLookupPort` is absent. |
@@ -84,8 +89,8 @@ required flow is not implemented yet.
    end-to-end scenario pending) and HC3/HC5 end-to-end proof is pending.
 2. E5 V12 outbox, relay, RabbitMQ consumers and broker restart/replay tests
    are not implemented; only broker infrastructure exists.
-3. Full HC4 concurrency proof through real admission and a complete new-biller
-   acceptance test are missing.
+3. A complete new-biller acceptance test is still missing; ElectroCo v2 proves
+   the integration-and-config-only change scope but not full onboarding.
 4. Velocity block updates account block fields but does not append an
    `audit_events` row; an audited block remains follow-up.
 5. No latency or throughput benchmark has been measured; do not infer

@@ -29,11 +29,12 @@ Facts that do exist:
   is configured as `10s` in `application.yml`. Neither fact is a measured
   latency figure.
 
-**Missing measurement:** a funded load test of admission through
-`POST /api/v1/payments`, hold/capture and concurrent requests. The full HC4
-concurrency proof and load fixtures are still follow-ups; after E4 result
-resolution lands, measure request latency, throughput and contention before
-quoting numbers in the final report.
+**Remaining measurement:** request latency, throughput and contention under a
+sustained funded load test of admission through `POST /api/v1/payments`.
+HC4 concurrency proof (two simultaneous payments, one hold, one rejection) and
+the 1,500-customer funded load fixture now exist on `feat/k5-completion`, but no
+100 payments/sec benchmark has been measured; do not quote throughput or latency
+numbers until measured.
 
 ## Availability
 
@@ -111,6 +112,8 @@ quoting numbers in the final report.
 | Quality | Status | Evidence |
 |---|---|---|
 | Performance | Not measured | No latency/throughput benchmark; build and startup timings only |
+| Availability — money consistency | Proven in integration tests | K5 audit rollback 5/5; audit completeness 7/7 money movements and 5/5 admin samples; HC4 acceptance 1/1; wallet reserve/capture/release tests |
+| Availability — biller/broker end-to-end | Partial / pending | Dispatch with deadline, ambiguous query and resume tests; adapter/fixture tests and Compose broker health; E4/E5 flows missing |
 | Availability — money consistency | Proven in integration tests | K5 audit rollback 5/5; wallet reserve/capture/release tests |
 | Availability — biller/broker end-to-end | Partial / pending | Dispatch with deadline, ambiguous query and resume tests; timeout/retry worker tests with fake biller/clock; resolver capture/refund tests; adapter/fixture tests and Compose broker health; literal HC2 ElectroCo end-to-end, HC3 refusal-to-SMS end-to-end and E5 flows missing |
 | Modifiability | Demonstrated for ElectroCo v2 | `057043e` touched only integration, config, mock, docs and tests |
