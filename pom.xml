@@ -59,7 +59,7 @@
             <scope>runtime</scope>
         </dependency>
 
-        <!-- Messaging (Stage B broker; producer/consumers land with V12) -->
+        <!-- Messaging (Stage B broker; V12 outbox relay and consumers) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-rabbitmq</artifactId>

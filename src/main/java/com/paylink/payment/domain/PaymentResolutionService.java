@@ -2,6 +2,8 @@ package com.paylink.payment.domain;
 
 import com.paylink.biller.api.CatalogPort;
 import com.paylink.biller.api.ServiceIdentity;
+import com.paylink.events.api.OutboxEvent;
+import com.paylink.events.api.OutboxPort;
 import com.paylink.payment.api.FailureReason;
 import com.paylink.payment.api.FinalOutcome;
 import com.paylink.payment.api.PaymentOutcome;
@@ -15,8 +17,11 @@ import com.paylink.wallet.api.AuditContext;
 import com.paylink.wallet.api.CaptureResult;
 import com.paylink.wallet.api.ReleaseResult;
 import com.paylink.wallet.api.WalletPort;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,6 +29,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Applies one final biller result through a serialized payment transaction. The payment row is
@@ -41,6 +47,8 @@ public class PaymentResolutionService implements PaymentResultPort {
   private final WalletPort wallets;
   private final CatalogPort catalog;
   private final ApplicationEventPublisher events;
+  private final OutboxPort outbox;
+  private final ObjectMapper json;
   private final TransactionTemplate transactions;
   private final Clock clock;
 
@@ -49,12 +57,16 @@ public class PaymentResolutionService implements PaymentResultPort {
       WalletPort wallets,
       CatalogPort catalog,
       ApplicationEventPublisher events,
+      OutboxPort outbox,
+      ObjectMapper json,
       PlatformTransactionManager transactionManager,
       Clock clock) {
     this.payments = Objects.requireNonNull(payments, "payments");
     this.wallets = Objects.requireNonNull(wallets, "wallets");
     this.catalog = Objects.requireNonNull(catalog, "catalog");
     this.events = Objects.requireNonNull(events, "events");
+    this.outbox = Objects.requireNonNull(outbox, "outbox");
+    this.json = Objects.requireNonNull(json, "json");
     this.transactions =
         new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager"));
     this.clock = Objects.requireNonNull(clock, "clock");
@@ -176,7 +188,7 @@ public class PaymentResolutionService implements PaymentResultPort {
     }
     payments.recordResolution(
         payment.id(), source.name(), sourceKey, FinalOutcome.CONFIRMED.name(), null, null, now);
-    events.publishEvent(outcomeEvent(payment, service, PaymentOutcome.COMPLETED, null, null, now));
+    publishOutcome(payment, service, PaymentOutcome.COMPLETED, null, null, now);
     return ResolutionResult.APPLIED;
   }
 
@@ -211,8 +223,45 @@ public class PaymentResolutionService implements PaymentResultPort {
     payments.markRefunded(payment.id(), message, now);
     payments.recordResolution(
         payment.id(), source.name(), sourceKey, FinalOutcome.REFUSED.name(), code, message, now);
-    events.publishEvent(outcomeEvent(payment, service, PaymentOutcome.FAILED, code, message, now));
+    publishOutcome(payment, service, PaymentOutcome.FAILED, code, message, now);
     return ResolutionResult.APPLIED;
+  }
+
+  private void publishOutcome(
+      ResolutionPayment payment,
+      ServiceIdentity service,
+      PaymentOutcome outcome,
+      String reasonCode,
+      String message,
+      Instant occurredAt) {
+    PaymentOutcomeEvent event =
+        outcomeEvent(payment, service, outcome, reasonCode, message, occurredAt);
+    outbox.append(outboxEvent(event));
+    events.publishEvent(event);
+  }
+
+  private OutboxEvent outboxEvent(PaymentOutcomeEvent event) {
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("paymentReference", event.paymentReference());
+    payload.put("recipientAccountId", event.recipientAccountId().toString());
+    payload.put("billerCode", event.billerCode());
+    payload.put("billAmount", event.billAmount().setScale(2, RoundingMode.HALF_UP).toPlainString());
+    payload.put("outcome", event.outcome().name());
+    if (event.reasonCode() != null) {
+      payload.put("reasonCode", event.reasonCode());
+    }
+    if (event.message() != null) {
+      payload.put("message", event.message());
+    }
+    return new OutboxEvent(
+        UUID.fromString(event.eventId()),
+        "payment.outcome.v1:" + event.paymentReference(),
+        "PaymentOutcome",
+        1,
+        "payment.outcome.v1",
+        event.occurredAt(),
+        event.correlationId(),
+        json.writeValueAsString(payload));
   }
 
   private PaymentOutcomeEvent outcomeEvent(

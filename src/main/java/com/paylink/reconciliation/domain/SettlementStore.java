@@ -12,6 +12,8 @@ public interface SettlementStore {
 
   Optional<StoredFile> findFile(UUID billerId, String contentHash);
 
+  Optional<StoredFile> findFileById(UUID fileId);
+
   boolean hasProcessedFileForDifferentHash(
       UUID billerId, LocalDate settlementDate, String contentHash);
 

@@ -13,12 +13,12 @@ import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Stage B broker topology for payment-outcome notifications (Z3 prep): the durable {@code
- * paylink.events} exchange, the {@code paylink.notifications} queue bound to {@code
- * payment.outcome.v1}, and its dead-letter queue. Registered only when {@code
- * paylink.notifications.broker-enabled=true}; enable it once the V12 outbox publisher (ElSayed)
- * lands, then retire the Stage A in-app listener. The reconciliation queue/binding is declared by
- * the reconciliation module with its own consumer.
+ * Stage B broker topology for payment-outcome notifications: the {@code paylink.notifications}
+ * queue bound to {@code payment.outcome.v1} on the shared {@code paylink.events} exchange declared
+ * by the events module, plus its dead-letter queue. Registered only when {@code
+ * paylink.notifications.broker-enabled=true}; the Stage A in-app listeners in {@link
+ * NotificationPersistenceConfiguration} are disabled when this flag is on. Compose enables it by
+ * default; tests keep the safe Stage A default.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableRabbit
@@ -29,11 +29,6 @@ class NotificationBrokerConfiguration {
   static final String NOTIFICATIONS_QUEUE = "paylink.notifications";
   static final String NOTIFICATIONS_DLQ = "paylink.notifications.dlq";
   static final String PAYMENT_OUTCOME_ROUTING_KEY = "payment.outcome.v1";
-
-  @Bean
-  TopicExchange paylinkEventsExchange() {
-    return new TopicExchange(EXCHANGE, true, false);
-  }
 
   @Bean
   Queue notificationsQueue() {
