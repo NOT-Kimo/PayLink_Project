@@ -69,15 +69,35 @@ numbers until measured.
 - **Broker outage:** the Compose stack has a healthy RabbitMQ service
   (healthcheck, management endpoint, `rabbitmq-diagnostics -q ping`
   succeeded), and tests pass with no broker reachable because the connection
-  factory is lazy. This is infrastructure readiness only: there is no V12
-  outbox, relay, producer or consumer yet, so "payment still completes while
-  the broker is down and resumes after restart" is **not yet proven**.
-  [ADR 0005](../adr/0005-broker-evolution.md) keeps this gap explicit.
+  factory is lazy. On `feat/payment-event-outbox`, V12 `outbox_events`, the
+  relay and both broker consumers are implemented.
+  `OutboxDeliveryTest.brokerOutageKeepsPaymentCompletedWithPendingOutboxRowAndDeliversAfterRestart`
+  stops the RabbitMQ app after a funded payment, resolves the payment, and
+  observes `Completed`, `CAPTURED` hold and two ledger journals while the outbox
+  row stays pending (`published_at` null, `attempt_count >= 1`) and no
+  notification exists; after `start_app`, the relay confirms the publish and
+  exactly one SMS row appears. `rolledBackResolutionLeavesNoOutboxRowOrNotification`,
+  `replayedPaymentOutcomeDoesNotDuplicateNotificationOrPosting` and
+  `settlementFileReadyIsStoredInOutboxAndReplayDoesNotDuplicateReportRows` prove
+  rollback and replay safety. A disposable Compose stack with the broker flags
+  enabled (project `paylink-e5-smoke`) ran one live ElectroCo payment to
+  `Completed`; RabbitMQ showed one consumer on each of `paylink.notifications`
+  and `paylink.reconciliation` with both `paylink.events` bindings, the outbox
+  row was published with `attempt_count = 1`, and one SMS notification row
+  reached `SENT`. This is local Testcontainers/Compose evidence, not a hosted
+  broker capacity claim. See
+  [ADR 0005](../adr/0005-broker-evolution.md).
 - **Notification outage:** simulated transport failures are converted to
   `TRANSPORT_ERROR`; configured retries end in `UNDELIVERED` and cannot roll
-  back a committed payment. The Stage A after-commit listener logs intake
-  failure rather than escaping to the caller. Full HC5 with a real completed
-  payment still awaits the production `PaymentOutcome.v1` publisher.
+  back a committed payment. Stage A after-commit intake logs failure rather
+  than escaping to the caller and HC3/HC5 acceptance tests pass on `main`
+  (`fb246f2`, merged `d529857`). In Stage B, `PaymentOutcomeBrokerListener`
+  consumes `PaymentOutcome.v1` from RabbitMQ and delegates to the same notifier;
+  the notification store deduplicates by event ID, and enabling
+  `paylink.notifications.broker-enabled=true` disables the Stage A listeners so
+  the broker is the only intake path. Compose enables the relay and consumers by
+  default; push-token destinations remain fixture-only because `AccountContact`
+  has no push token.
 - **Money consistency:** `WalletAuditRollbackIntegrationTest` (5/5 on `main`)
   injects audit-insert failures and proves that reserve, top-up and release
   attempts roll back completely and can be retried safely. This is direct
@@ -86,21 +106,13 @@ numbers until measured.
   `ACCOUNT_VELOCITY_BLOCKED` audit row in the same transaction, and a
   concurrent daily-limit acceptance test proves two same-day payments cannot
   both exceed the daily limit on one wallet.
-- **Disabled integrations:** live callback processing is still off by default
-  pending its own wiring slice. V11 reconciliation is no longer off: on
-  `feat/settlement-lookup` a production `PaymentLookupPort`
-  (`JdbcPaymentLookup`) exists and both the Flyway scan
-  (`classpath:db/reconciliation`) and `paylink.reconciliation.persistence-enabled`
-  default to on, so a fresh database ends at V11 with the settlement tables
-  ready. The Support payment view (`GET /api/v1/support/payments/{reference}`)
-  on `feat/support-payment-view` joins stored payment, journal and
-  notification state for support reads; it is not counted as proven HC3/HC5
-  availability either, because it produces no notification and the HC3/HC5
-  end-to-end publisher is still pending. That wiring is not counted as
-  proven availability either: the HC7
-  end-to-end run (a real settlement file against real payment rows flagging
-  the discrepancy) is still pending, and a consumer test with fakes is not
-  counted as production availability.
+- **Disabled integrations:** live TopUpNet callbacks are enabled by default
+  (PR #61) and V11 reconciliation persistence is on; fresh databases now migrate
+  through V12. The Stage B reconciliation consumer
+  (`SettlementFileReadyBrokerListener`) validates the stored processed file from
+  the `paylink.reconciliation` queue, rejects poison envelopes to its DLQ, and
+  adds no report rows on replay (`OutboxDeliveryTest` and the listener/config
+  unit tests). Push destinations remain fixture-only as noted above.
 
 ## Modifiability
 
@@ -131,5 +143,5 @@ numbers until measured.
 |---|---|---|
 | Performance | Not measured | No latency/throughput benchmark; build and startup timings only |
 | Availability — money consistency | Proven in integration tests | K5 audit rollback 5/5; audit completeness 7/7 money movements and 5/5 admin samples; HC4 acceptance 1/1; wallet reserve/capture/release tests |
-| Availability — biller/broker end-to-end | Partial / pending | Dispatch with deadline, ambiguous query and resume tests; timeout/retry worker tests with fake biller/clock; resolver capture/refund tests; production settlement lookup tests (real PostgreSQL rows) with V11 enabled by default; adapter/fixture tests and Compose broker health; literal HC2 ElectroCo end-to-end, HC3 refusal-to-SMS end-to-end, HC7 real-file end-to-end and E5 flows missing |
+| Availability — biller/broker end-to-end | Proven locally for E5 broker path; other slices partly proven | Dispatch with deadline, ambiguous query and resume tests; timeout/retry worker tests with fake biller/clock; resolver capture/refund tests; production settlement lookup tests (real PostgreSQL rows) with V11/V12 enabled by default; adapter/fixture tests and Compose broker health; `OutboxDeliveryTest` proves payment completion during broker outage, pending outbox row, confirm-then-resume delivery, rollback-leaves-no-row and replay dedupe; HC3/HC5 pass on main (Stage A) and listener/config tests cover Stage B validation |
 | Modifiability | Demonstrated for ElectroCo v2 | `057043e` touched only integration, config, mock, docs and tests |

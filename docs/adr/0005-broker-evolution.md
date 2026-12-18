@@ -1,11 +1,13 @@
 # ADR 0005: Evolve Notifications and Reconciliation Through an Outbox and RabbitMQ
 
-- **Status:** Accepted for Stage B evolution; implementation pending E4/E5
-- **Date:** 2026-12-18
+- **Status:** Accepted; Stage B implemented on `feat/payment-event-outbox` (V12), pending merge
+- **Date:** 2026-12-18 (implementation update)
 - **Decision source:** Event decision in
   [contracts.md](../phase-2/contracts.md) ("Event transport") and the Phase 2
   [brief](../brief.md) architecture requirement. Stage A is implemented on
-  `main` at `5f2c032`; V12, the relay and broker consumers are not.
+  `main` at `fb246f2` (merged as `d529857`, PR #67); V12, the relay and both
+  broker consumers are implemented on `feat/payment-event-outbox` after red
+  test `b5491df`.
 
 ## Context
 
@@ -16,7 +18,7 @@ stable envelope: `eventId`, `type`, `schemaVersion: 1`, `occurredAt`,
 database transaction commits. Stage B must make delivery durable and move
 Notifications and Reconciliation to broker consumers.
 
-What exists on `main` at `5f2c032`:
+What existed on `main` at `5f2c032` (Stage A baseline):
 
 - Notifications listens to `PaymentOutcomeEvent` with
   `@TransactionalEventListener(phase = AFTER_COMMIT, fallbackExecution = true)`
@@ -60,24 +62,44 @@ retry from.
 
 Choose option 3, staged so Stage A stays usable until Stage B is proven.
 
-Planned V12 table `outbox_events` (not created yet) will hold: ID, unique
-logical event key, type/version, `occurredAt`, correlation, JSON payload,
-attempt count, `nextAttemptAt` and `publishedAt`. The ER notes will be updated
-with this infrastructure table when V12 is added.
+V12 table `outbox_events` holds: `id` (UUID primary key and stable event ID
+across retries), unique logical `event_key`, `type`, `schema_version`,
+`routing_key`, `occurred_at`, `correlation_id`, JSONB `payload`,
+`attempt_count`, `next_attempt_at`, `published_at` and `created_at`. A partial
+index on pending rows (`next_attempt_at, occurred_at, id`) supports relay
+claiming. The ER notes record this infrastructure table outside the 24 business
+tables.
 
-Planned delivery path:
+Implemented delivery path:
 
-1. Payment Processing enqueues `PaymentOutcome.v1` in the payment/ledger
-   transaction; Reconciliation enqueues `SettlementFileReady.v1` in the
-   transaction storing its validated rows. A rolled-back transaction leaves no
-   outbox row.
-2. A relay claims ready rows safely, publishes to exchange `paylink.events`
-   with routing keys `payment.outcome.v1` and `settlement.file-ready.v1`, and
-   marks a row published only on confirmation. Failed attempts remain
-   retryable; a restart resumes outstanding rows.
-3. Consumers read through module ports, keep the event envelope stable, and
-   deduplicate before acknowledging. The in-app path for those events is
-   switched off only after broker delivery, restart and replay tests pass.
+1. `OutboxPort.append(OutboxEvent)` writes through `JdbcOutboxAdapter` in the
+   caller's active database transaction. Payment Processing enqueues
+   `PaymentOutcome.v1` (logical key `payment.outcome.v1:<paymentReference>`) in
+   the resolution transaction; Reconciliation enqueues `SettlementFileReady.v1`
+   (`settlement.file-ready.v1:<fileId>`) in the file-import transaction. A
+   rolled-back transaction leaves no outbox row, and one logical event keeps
+   the same row ID across retries.
+2. `OutboxRelay` claims ready rows with `FOR UPDATE SKIP LOCKED`, increments
+   `attempt_count` and sets a lease in `next_attempt_at`.
+   `RabbitOutboxPublisher` publishes the contract envelope to exchange
+   `paylink.events` with routing keys `payment.outcome.v1` and
+   `settlement.file-ready.v1`, waiting for correlated publisher confirms.
+   `OutboxRelay` marks a row published only after confirmation; a failed
+   publish schedules `next_attempt_at = now + retry-delay`. The scheduled
+   `OutboxRelayJob` is gated by `paylink.events.relay.enabled`; Compose enables
+   it and ordinary tests leave it off.
+3. Consumers read through module ports and keep the event envelope stable.
+   `NotificationBrokerConfiguration` declares `paylink.notifications` plus its
+   DLQ and `PaymentOutcomeBrokerListener` delegates to the same notifier, whose
+   `(event_key, recipient, channel)` identity deduplicates replays; the Stage A
+   listeners are conditional and disabled when
+   `paylink.notifications.broker-enabled=true`.
+   `ReconciliationBrokerConfiguration` declares `paylink.reconciliation` plus
+   its DLQ bound to `settlement.file-ready.v1`; `SettlementFileReadyBrokerListener`
+   validates the envelope and stored processed file and rejects poison messages
+   to the DLQ without adding report rows. Compose sets both consumer flags and
+   the relay flag to `true`; the safe default outside Compose and tests is
+   `false`.
 
 ## Before and after traces
 
@@ -91,10 +113,14 @@ Planned delivery path:
   moves that call after commit. The observer note
   ([observer.md](../patterns/observer.md)) records the implemented retry and
   intake behaviour.
-- **After (Stage B planned):** the same transaction also stores an outbox row;
-  after commit, the relay sends it to RabbitMQ; independent consumers
-  deduplicate and apply effects, then acknowledge. A consumer or broker restart
-  retries from the outbox rather than losing the event.
+- **After (Stage B implemented on `feat/payment-event-outbox`):** the same
+  transaction also stores an outbox row; after commit, the relay sends it to
+  RabbitMQ with confirms; independent consumers deduplicate and apply effects,
+  then acknowledge. A broker stop leaves the payment completed and the row
+  pending (`published_at` null, `attempt_count >= 1`); restarting the broker
+  publishes the same event ID and the notification consumer creates exactly one
+  SMS row. A consumer or broker restart retries from the outbox rather than
+  losing the event.
 
 ## Consequences and limits
 
@@ -104,8 +130,18 @@ Planned delivery path:
 - **Negative:** duplicate delivery must be expected, so consumer deduplication
   is mandatory; the relay needs safe claiming and retry scheduling; an extra
   table and broker configuration add operational work.
-- **Not yet proven:** rollback-leaves-no-event, broker-stop/restart recovery,
-  redelivery-without-duplicate-effects, production `PaymentOutcome.v1`
-  publishing and the consumer cutover. These are E5 acceptance tests
-  (`OutboxDeliveryTest`) and remain open. Callback and reconciliation flags
-  stay disabled by default until the production payment ports exist.
+- **Proven locally on the branch (not yet merged):** `OutboxDeliveryTest`
+  covers the V12 columns/unique key, rollback-leaves-no-row, broker
+  stop/restart recovery, notification replay deduplication, and settlement
+  replay without duplicate report rows. `SettlementFileReadyBrokerListenerTest`
+  (7 cases) and `ReconciliationBrokerConfigurationTest` (2 cases) cover the
+  reconciliation consumer validation and topology. A disposable Compose stack
+  with the new flags enabled came up healthy with one consumer on each queue,
+  both `paylink.events` bindings, and one live payment whose outbox row was
+  published and whose SMS row reached `SENT`. Results, commands and the trace
+  are in [evidence.md](../phase-2/evidence.md#e5--transactional-outbox-relay-and-broker-cutover).
+- **Remaining limits:** push-token destinations are still fixture-only because
+  the frozen `AccountContact` has no push token; non-Compose tests keep the
+  broker flags off by default and exercise Stage A fallback; the relay relies on
+  the PostgreSQL outbox for durability (the RabbitMQ container has no named
+  data volume); hosted deployment remains a separate release check.
