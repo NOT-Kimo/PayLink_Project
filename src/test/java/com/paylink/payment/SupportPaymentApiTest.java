@@ -91,7 +91,7 @@ class SupportPaymentApiTest {
             "cb-support-confirm-1",
             Optional.empty());
     assertEquals(ResolutionResult.APPLIED, resolved);
-    insertNotification(fixture, "SENT", 0, "support-completed-sms-1");
+    updateNotification(fixture, "SENT", 0);
 
     Response response = getSupportPayment(fixture.reference());
 
@@ -171,7 +171,7 @@ class SupportPaymentApiTest {
             "cb-support-refuse-1",
             Optional.of(REFUSAL));
     assertEquals(ResolutionResult.APPLIED, resolved);
-    insertNotification(fixture, "UNDELIVERED", 3, "support-refused-sms-1");
+    updateNotification(fixture, "UNDELIVERED", 3);
 
     Response response = getSupportPayment(fixture.reference());
 
@@ -288,37 +288,23 @@ class SupportPaymentApiTest {
     return new PaymentFixture(customer, (UUID) row.get("id"), reference);
   }
 
-  private void insertNotification(
-      PaymentFixture fixture, String status, int retryCount, String eventKey) {
-    if ("SENT".equals(status)) {
-      jdbc.update(
-          """
-          INSERT INTO notifications (
-              template_code, recipient_account_id, payment_reference, event_key, channel,
-              destination, rendered_body, status, retry_count, last_attempt_at, sent_at)
-          VALUES ('PAYMENT_COMPLETED_SMS', ?, ?, ?, 'SMS', '+201000000000',
-                  'Your payment completed', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-          """,
-          fixture.customer().accountId(),
-          fixture.reference(),
-          eventKey,
-          status,
-          retryCount);
-    } else {
-      jdbc.update(
-          """
-          INSERT INTO notifications (
-              template_code, recipient_account_id, payment_reference, event_key, channel,
-              destination, rendered_body, status, retry_count, last_attempt_at, sent_at)
-          VALUES ('PAYMENT_FAILED_SMS', ?, ?, ?, 'SMS', '+201000000000',
-                  'Your payment failed', ?, ?, CURRENT_TIMESTAMP, NULL)
-          """,
-          fixture.customer().accountId(),
-          fixture.reference(),
-          eventKey,
-          status,
-          retryCount);
-    }
+  private void updateNotification(PaymentFixture fixture, String status, int retryCount) {
+    int updated =
+        jdbc.update(
+            """
+            UPDATE notifications
+            SET status = ?,
+                retry_count = ?,
+                last_attempt_at = CURRENT_TIMESTAMP,
+                sent_at = CASE WHEN ? = 'SENT' THEN CURRENT_TIMESTAMP ELSE NULL END
+            WHERE payment_reference = ? AND channel = 'SMS'
+            """,
+            status,
+            retryCount,
+            status,
+            fixture.reference());
+    assertEquals(
+        1, updated, "The production PaymentOutcome event must create one SMS notification");
   }
 
   private Response getSupportPayment(String reference) throws Exception {
