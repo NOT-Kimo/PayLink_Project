@@ -86,7 +86,12 @@ numbers until measured.
   (`JdbcPaymentLookup`) exists and both the Flyway scan
   (`classpath:db/reconciliation`) and `paylink.reconciliation.persistence-enabled`
   default to on, so a fresh database ends at V11 with the settlement tables
-  ready. That wiring is not counted as proven availability either: the HC7
+  ready. The Support payment view (`GET /api/v1/support/payments/{reference}`)
+  on `feat/support-payment-view` joins stored payment, journal and
+  notification state for support reads; it is not counted as proven HC3/HC5
+  availability either, because it produces no notification and the HC3/HC5
+  end-to-end publisher is still pending. That wiring is not counted as
+  proven availability either: the HC7
   end-to-end run (a real settlement file against real payment rows flagging
   the discrepancy) is still pending, and a consumer test with fakes is not
   counted as production availability.

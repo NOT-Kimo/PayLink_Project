@@ -2847,9 +2847,10 @@ still pending (`SettlementReportTest` drives reconciliation through its
 `@Primary` fake lookup), so HC7 remains Partial in the evidence index.
 The production pieces are now in place for that run: a live
 `PaymentLookupPort`, V11 tables in the default Flyway scan and
-reconciliation persistence on by default. Remaining E4 work: the
-Support read endpoint, the `PaymentOutcome.v1` after-commit publisher,
-and enabling live callbacks by default.
+reconciliation persistence on by default. Remaining E4 work at that
+point: the Support read endpoint (the next E4 slice, below), the
+`PaymentOutcome.v1` after-commit publisher, and enabling live callbacks
+by default.
 
 ## K6 - data ownership and rollback evidence
 
@@ -3049,6 +3050,65 @@ AI session did not claim a live human pairing session):
   human practice with ElSayed/Alaa remains to be signed off separately.
 - No payment/demo/notification code, CI workflow, shared Compose/YAML hotspot,
   README or Flyway migration was edited.
+
+## E4 - Support payment view (history, journals, notifications)
+
+On 2026-12-18, local branch `feat/support-payment-view` from `27d6649`
+(PR #58 merge), synced with `6c303eb` (PR #60 merge) as merge commit
+`1c7cc2f`, implemented `GET /api/v1/support/payments/{reference}`
+(SUPPORT only): one JSON view joining the stored payment, its status
+history, its wallet ledger journals and its notification delivery rows.
+
+Red commit `f0648f6` added `SupportPaymentApiTest` (5 real-PostgreSQL
+cases, mock `BillerPort` returning ACCEPTED): SUPPORT views a
+`Completed` payment built through the real flow (register, top-up
+`500.00`, inquiry `350.00` + `2.50` fee, admit, dispatch, resolve
+CONFIRMED) with one directly inserted SENT SMS notification row;
+SUPPORT views a `Refunded` payment (resolve REFUSED,
+`AMOUNT_EXCEEDS_BILL`) with an UNDELIVERED SMS row; the owning CUSTOMER
+gets 403; an unknown reference gets 404 `NOT_FOUND` for SUPPORT; an
+unauthenticated request gets 401. Focused run: **5 tests, 5 failures,
+0 errors, 0 skipped** — the Completed and Refunded cases expected `200`
+but got `404` because no endpoint existed yet, and the 401/403/404-code
+cases failed on Spring's default 404 body. Spotless passed.
+
+The green step (`95a12b4`):
+
+- `PaymentStore.findSupportPayment` returns a new `SupportPayment`
+  snapshot (stored status name, biller code/reference, scale-2 bill,
+  fee and total, failure code/reason, created/finalized times) with
+  ordered `HistoryEntry` rows; `JdbcPaymentStore` implements it with a
+  `payments` to `biller_services` to `billers` join plus a
+  `payment_status_history` query ordered by sequence;
+- new `SupportPaymentService` joins that snapshot with
+  `WalletPort.ledgerByPayment(paymentId)` (HOLD/CAPTURE/RELEASE journals
+  in posting order) and `NotificationReadPort.byPayment(reference)` in a
+  read-only transaction, reusing `PaymentNotFoundException`;
+- new `SupportPaymentController` checks the SUPPORT role before any
+  query (401 `UNAUTHENTICATED`, 403 `FORBIDDEN`, following
+  `ReconciliationReportController`), returns amounts as scale-2 strings
+  with currency `EGP`, omits null biller reference/failure/finalized
+  fields, and maps unknown references to 404 `NOT_FOUND`;
+- `PaymentConfiguration` registers the `SupportPaymentService` bean.
+  No wallet, notification or migration files changed: both reads go
+  through the existing public ports.
+
+Observed validation: Spotless BUILD SUCCESS; `SupportPaymentApiTest`
+**5/5**; `SupportPaymentApiTest,PaymentStatusApiTest,SettlementReportTest`
+**27/27**; full `.\mvnw.cmd verify -B` **362 tests, 0 failures,
+0 errors, 0 skipped**, BUILD SUCCESS on the green tree, and re-run
+green (**362/362**, BUILD SUCCESS) on the tree synced with `6c303eb`
+(PR #60 touched no Java: README, evidence, prompt-log and `demo.sh`
+only). After merging `1920037` (PR #61, which adds
+`TopUpCallbackEndToEndTest`), the merged tree was re-run green:
+**363 tests, 0 failures, 0 errors, 0 skipped**, BUILD SUCCESS.
+
+Not yet proven: this view only reads notification rows that already
+exist, so it proves no new hard case by itself. HC3 (refusal-to-SMS)
+and HC5 (completion-to-SMS) remain Partial in the evidence index until
+the production `PaymentOutcome.v1` after-commit publisher lands.
+Remaining E4 work: that publisher. Live TopUpNet callbacks were enabled by
+the A3 slice below.
 
 ## A3 - TopUpNet callback activation and HC6 end-to-end proof
 
