@@ -15,6 +15,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -177,6 +178,54 @@ class AccountAccessPortIntegrationTest {
         () -> assertEquals("Velocity limit", audit.get("reason")),
         () -> assertEquals(null, audit.get("correlation_id")),
         () -> assertTrue(((String) audit.get("metadata")).contains("\"source\": \"VELOCITY\"")));
+  }
+
+  @Test
+  void applyVelocityBlockAppendsAnAuditRowOnlyWhenTheBlockIsApplied() {
+    Fixture customer = createAccount("CUSTOMER", "BASIC", "ACTIVE");
+    Instant blockedUntil = blockExpiry();
+    AuditContext audit =
+        new AuditContext(
+            "CUSTOMER",
+            Optional.of(customer.accountId()),
+            Optional.of("Velocity block applied"),
+            Optional.of("velocity-audit-1"));
+
+    accountAccess().applyVelocityBlock(customer.accountId(), blockedUntil, audit);
+
+    List<Map<String, Object>> rows =
+        jdbc.queryForList(
+            """
+            SELECT actor_type, actor_account_id, action, subject_type, subject_id, reason,
+                   correlation_id, metadata->>'source' AS source,
+                   metadata->>'reasonCode' AS reason_code,
+                   metadata->>'blockedUntil' AS blocked_until
+            FROM audit_events
+            WHERE action = 'ACCOUNT_VELOCITY_BLOCKED' AND subject_id = ?
+            """,
+            customer.accountId());
+    assertEquals(1, rows.size());
+    Map<String, Object> row = rows.getFirst();
+
+    Fixture manual = createAccount("CUSTOMER", "BASIC", "ACTIVE");
+    Fixture support = createAccount("SUPPORT", "BASIC", "ACTIVE");
+    setManualBlock(manual.accountId(), support.accountId());
+    accountAccess().applyVelocityBlock(manual.accountId(), blockedUntil, audit);
+    Fixture disabled = createAccount("CUSTOMER", "BASIC", "DISABLED");
+    accountAccess().applyVelocityBlock(disabled.accountId(), blockedUntil, audit);
+
+    assertAll(
+        () -> assertEquals("CUSTOMER", row.get("actor_type")),
+        () -> assertEquals(customer.accountId(), row.get("actor_account_id")),
+        () -> assertEquals("ACCOUNT_VELOCITY_BLOCKED", row.get("action")),
+        () -> assertEquals("ACCOUNT", row.get("subject_type")),
+        () -> assertEquals("Velocity block applied", row.get("reason")),
+        () -> assertEquals("velocity-audit-1", row.get("correlation_id")),
+        () -> assertEquals("VELOCITY", row.get("source")),
+        () -> assertEquals("VELOCITY_LIMIT", row.get("reason_code")),
+        () -> assertEquals(blockedUntil.toString(), row.get("blocked_until")),
+        () -> assertEquals(0, velocityAuditCount(manual.accountId())),
+        () -> assertEquals(0, velocityAuditCount(disabled.accountId())));
   }
 
   @Test
@@ -346,6 +395,16 @@ class AccountAccessPortIntegrationTest {
 
   private Instant blockExpiry() {
     return Instant.now().plus(Duration.ofHours(1)).truncatedTo(ChronoUnit.MICROS);
+  }
+
+  private int velocityAuditCount(UUID accountId) {
+    return jdbc.queryForObject(
+        """
+        SELECT count(*) FROM audit_events
+        WHERE action = 'ACCOUNT_VELOCITY_BLOCKED' AND subject_id = ?
+        """,
+        Integer.class,
+        accountId);
   }
 
   private AuditContext systemAuditContext() {

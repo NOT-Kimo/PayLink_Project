@@ -42,7 +42,8 @@ import tools.jackson.databind.ObjectMapper;
     properties = {
       "paylink.payments.dispatch-enabled=true",
       "paylink.integration.callbacks.enabled=true",
-      "paylink.integration.callbacks.topupnet-token=test-topupnet-callback-token"
+      "paylink.integration.callbacks.topupnet-token=test-topupnet-callback-token",
+      "paylink.billers.inquiry.fixture-enabled=true"
     })
 @Testcontainers
 class Hc6TopUpCallbackResolutionTest {

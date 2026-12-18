@@ -57,7 +57,11 @@ import tools.jackson.databind.ObjectMapper;
  * dispatch deadline is 10 seconds. The real adapter, real dispatch, real retry worker and real
  * PostgreSQL are exercised.
  */
-@SpringBootTest(properties = {"paylink.payments.retry-worker-enabled=false"})
+@SpringBootTest(
+    properties = {
+      "paylink.payments.retry-worker-enabled=false",
+      "paylink.billers.inquiry.fixture-enabled=true"
+    })
 @Import(Hc2DelayedElectroCoAcceptanceTest.ClockConfig.class)
 @Testcontainers
 class Hc2DelayedElectroCoAcceptanceTest {

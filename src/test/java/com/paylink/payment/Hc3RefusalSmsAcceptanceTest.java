@@ -47,7 +47,8 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest(
     properties = {
       "paylink.payments.dispatch-enabled=true",
-      "paylink.notifications.poll-interval=1h"
+      "paylink.notifications.poll-interval=1h",
+      "paylink.billers.inquiry.fixture-enabled=true"
     })
 @Testcontainers
 class Hc3RefusalSmsAcceptanceTest {

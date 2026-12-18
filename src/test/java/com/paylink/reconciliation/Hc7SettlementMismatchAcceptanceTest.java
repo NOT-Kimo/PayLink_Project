@@ -60,7 +60,11 @@ import tools.jackson.databind.ObjectMapper;
  * HC7: real Failed/Refunded payment vs settlement SUCCESS produces a Support discrepancy, no
  * reversal.
  */
-@SpringBootTest(properties = {"paylink.reconciliation.cron=0 0 0 1 1 *"})
+@SpringBootTest(
+    properties = {
+      "paylink.reconciliation.cron=0 0 0 1 1 *",
+      "paylink.billers.inquiry.fixture-enabled=true"
+    })
 @Testcontainers
 class Hc7SettlementMismatchAcceptanceTest {
 

@@ -4,27 +4,29 @@ import com.paylink.integration.api.BillerInquiryResult;
 import com.paylink.integration.api.BillerOutcome;
 import com.paylink.integration.api.BillerPort;
 import com.paylink.payment.domain.BillerInquiryPort;
+import java.util.Objects;
 import java.util.Optional;
 
-/** Production bill inquiry adapter that delegates to the registered biller integration adapters. */
-class IntegrationBillerInquiryAdapter implements BillerInquiryPort {
+/** Delegates bill inquiries to the integration module's normalized biller port. */
+class BillerPortInquiryAdapter implements BillerInquiryPort {
 
   private final BillerPort billers;
 
-  IntegrationBillerInquiryAdapter(BillerPort billers) {
-    this.billers = billers;
+  BillerPortInquiryAdapter(BillerPort billers) {
+    this.billers = Objects.requireNonNull(billers);
   }
 
   @Override
-  public Optional<QuotedBill> inquire(BillerInquiry inquiry) {
+  public Optional<QuotedBill> inquire(BillerInquiryPort.BillerInquiry inquiry) {
     BillerInquiryResult result =
         billers.inquire(
             new com.paylink.integration.api.BillerInquiry(
                 inquiry.billerCode(), inquiry.serviceCode(), inquiry.normalizedInputs()));
-    if (result.outcome() != BillerOutcome.CONFIRMED || result.billAmount().isEmpty()) {
+    if (result == null || result.outcome() != BillerOutcome.CONFIRMED) {
       return Optional.empty();
     }
-    return Optional.of(
-        new QuotedBill(result.billAmount().get(), result.billerReference().orElse(null)));
+    return result
+        .billAmount()
+        .map(amount -> new QuotedBill(amount, result.billerReference().orElse(null)));
   }
 }

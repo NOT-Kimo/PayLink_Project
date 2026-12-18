@@ -13,7 +13,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AccountAccessService implements AccountAccessPort {
@@ -42,26 +41,26 @@ public class AccountAccessService implements AccountAccessPort {
   }
 
   @Override
-  @Transactional
-  public void applyVelocityBlock(UUID customerId, Instant blockedUntil, AuditContext audit) {
+  public void applyVelocityBlock(UUID customerId, Instant blockedUntil, AuditContext auditContext) {
     Objects.requireNonNull(customerId);
     Objects.requireNonNull(blockedUntil);
-    Objects.requireNonNull(audit);
-    VelocityBlockResult result = accounts.applyVelocityBlock(customerId, blockedUntil, audit);
+    Objects.requireNonNull(auditContext);
+    VelocityBlockResult result =
+        accounts.applyVelocityBlock(customerId, blockedUntil, auditContext);
     if (result == VelocityBlockResult.INVALID_TARGET) {
       throw new IllegalStateException("Velocity blocks can only be applied to customer accounts");
     }
     if (result == VelocityBlockResult.APPLIED) {
-      this.audit.append(
+      audit.append(
           new AuditEvent(
-              audit.actorType(),
-              audit.actorAccountId(),
+              auditContext.actorType(),
+              auditContext.actorAccountId(),
               "ACCOUNT_VELOCITY_BLOCKED",
               "ACCOUNT",
               customerId,
               Optional.empty(),
-              audit.reason(),
-              audit.correlationId(),
+              auditContext.reason(),
+              auditContext.correlationId(),
               Map.of(
                   "source",
                   "VELOCITY",

@@ -52,7 +52,8 @@ import tools.jackson.databind.ObjectMapper;
       "paylink.payments.dispatch-enabled=true",
       "paylink.notifications.poll-interval=1h",
       "paylink.notifications.retry-delay=1m",
-      "paylink.notifications.simulated-sms-failures=4"
+      "paylink.notifications.simulated-sms-failures=4",
+      "paylink.billers.inquiry.fixture-enabled=true"
     })
 @Testcontainers
 class Hc5SmsOutageAcceptanceTest {

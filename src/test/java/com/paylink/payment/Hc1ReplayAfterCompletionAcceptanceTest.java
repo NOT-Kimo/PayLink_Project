@@ -42,7 +42,7 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * HC1: replaying the same payment after completion returns the original result with no new effects.
  */
-@SpringBootTest
+@SpringBootTest(properties = {"paylink.billers.inquiry.fixture-enabled=true"})
 @Testcontainers
 class Hc1ReplayAfterCompletionAcceptanceTest {
 
