@@ -85,6 +85,7 @@ class NotificationStoreIntegrationTest {
         ON CONFLICT (id) DO NOTHING
         """,
         ACCOUNT_ID);
+    jdbc.update("UPDATE accounts SET push_token = NULL WHERE id = ?", ACCOUNT_ID);
   }
 
   @Test
@@ -213,6 +214,33 @@ class NotificationStoreIntegrationTest {
   }
 
   @Test
+  void publishedOutcomeCreatesSmsAndPushThroughTheRealContactAdapterWhenTokenExists() {
+    jdbc.update("UPDATE accounts SET push_token = ? WHERE id = ?", "fcm-real-token-1", ACCOUNT_ID);
+
+    publisher.publishEvent(
+        new PaymentOutcomeEvent(
+            "event-intake-push",
+            NOW,
+            "corr-intake-push",
+            "PL-INTAKE-PUSH",
+            ACCOUNT_ID,
+            "AQUACO",
+            new BigDecimal("350.00"),
+            PaymentOutcome.COMPLETED,
+            null,
+            null));
+
+    List<NotificationSummary> history = readPort.byPayment("PL-INTAKE-PUSH");
+    assertEquals(2, history.size());
+    assertThat(history)
+        .extracting(NotificationSummary::channel)
+        .containsExactlyInAnyOrder(SMS, PUSH);
+    Notification push =
+        store.find("payment.outcome.v1:event-intake-push", ACCOUNT_ID, PUSH).orElseThrow();
+    assertEquals("fcm-real-token-1", push.destination());
+  }
+
+  @Test
   void schedulerDeliversDueRowsThroughTheStore() {
     Notification pending =
         pending("payment.outcome.v1:scheduled", SMS, "01000000009", "PL-SCHEDULED");
@@ -238,7 +266,7 @@ class NotificationStoreIntegrationTest {
   }
 
   @Test
-  void upgradesAnExistingV1ThroughV13() {
+  void upgradesAnExistingV1ThroughV14() {
     var config = flyway.getConfiguration();
     String schema = "z2_upgrade";
     var baseline =
@@ -258,7 +286,7 @@ class NotificationStoreIntegrationTest {
             .load();
     assertThat(upgraded.migrate().migrations)
         .extracting(migration -> migration.version)
-        .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
+        .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14");
     upgraded.validate();
     assertEquals(0, upgraded.migrate().migrationsExecuted);
   }

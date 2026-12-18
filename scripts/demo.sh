@@ -19,9 +19,11 @@
 # The payments flow merged to main (inquiry, admission/dispatch, resolution,
 # status read). Bill inquiry uses the real mock billers by default (the fixture
 # is opt-in, 350.00 EGP fixture bill for ElectroCo). Payment outcome
-# notifications are produced in-process after commit (Stage A, PR #67); the
-# broker consumer stays gated off, and this script asserts payment status and
-# wallet balances only — not SMS/push receipts.
+# notifications are stored in the V12 outbox in Compose (Stage B broker relay
+# and consumers enabled by default; Stage A in-process fallback outside
+# Compose), and this script asserts payment status and wallet balances only —
+# not SMS/push receipts. Customers can register a real push destination with
+# PUT /api/v1/me/push-token.
 
 set -euo pipefail
 

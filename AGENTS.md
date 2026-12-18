@@ -45,9 +45,10 @@ digital wallet. The system charges service fees and pays agent commissions.
   infrastructure table. Start with `docs/design/database/README.md`;
   `docs/design/database/er-diagram-notes.md` records ownership, constraints
   and deferred features. See `docs/adr/0001-database-table-consolidation.md`
-  for the approved consolidations. Implemented migrations V1–V12 run by
+  for the approved consolidations. Implemented migrations V1–V14 run by
   default (`src/main/resources/db/migration`, plus V11 in
-  `db/reconciliation`).
+  `db/reconciliation`): V12 adds `outbox_events`, V13 adds the K2 audit
+  indexes, and V14 adds the optional customer push token on `accounts`.
 
 ## Context files
 

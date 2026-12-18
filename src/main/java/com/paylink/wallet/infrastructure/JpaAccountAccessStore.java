@@ -50,7 +50,10 @@ class JpaAccountAccessStore implements AccountAccessStore {
         .map(
             account ->
                 new AccountContact(
-                    account.id(), account.email(), Optional.ofNullable(account.phone())));
+                    account.id(),
+                    account.email(),
+                    Optional.ofNullable(account.phone()),
+                    Optional.ofNullable(account.pushToken())));
   }
 
   @Override
