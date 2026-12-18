@@ -78,14 +78,15 @@ adapter may call another module's public port, but never its repository.
 - **Negative:** every boundary call needs an explicit DTO and adapter; port
   changes require coordinated updates; a transaction that spans ports must
   follow the documented lock order to avoid deadlocks.
-- **Current status:** Payment Processing now supplies production
-  `PaymentResultPort` and `PaymentLookupPort` implementations on `main`. The
-  TopUpNet callback route (`paylink.integration.callbacks.enabled=true`) and
-  V11 reconciliation (`paylink.reconciliation.persistence-enabled=true`) are
-  active by default. `TopUpCallbackEndToEndTest` proves the callback path
-  with production wiring and PostgreSQL. The Support read and
-  `PaymentOutcome.v1` publisher remain follow-up gaps; test-only fakes still
-  prove individual consumer contracts in isolation.
+- **Current status:** Payment Processing supplies production
+  `PaymentResultPort` and `PaymentLookupPort` implementations. The TopUpNet
+  callback route (`paylink.integration.callbacks.enabled=true`) and V11
+  reconciliation (`paylink.reconciliation.persistence-enabled=true`) are active
+  by default. `TopUpCallbackEndToEndTest` proves the callback path with
+  production wiring and PostgreSQL. Support reads (PR #63) and the production
+  `PaymentOutcome.v1` publisher (PR #67) are merged; the Stage B outbox relay
+  and broker consumers are implemented on `feat/payment-event-outbox` (pending
+  merge; see [ADR 0005](0005-broker-evolution.md)).
 - Events are the asynchronous extension of this rule: consumers receive an
   immutable event envelope and call public ports for any effects. Stage B
   delivery is described in [ADR 0005](0005-broker-evolution.md).
