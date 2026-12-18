@@ -2052,3 +2052,47 @@ The web app satisfies the simple-UI requirement for current account, wallet,
 top-up and biller-catalog features only. Bill inquiry/payment/refund UI and
 the demo video's pay/refund segments remain blocked on the payment flow; no
 payment behavior was fabricated.
+
+## E6 - architecture, quality analysis, pattern notes and evidence index
+
+On 2026-12-18, branch `docs/phase-2-architecture` from `origin/main` added the
+E6 documentation package. PR #33 (`feat/payment-lifecycle`) merged to `main`
+as `5f2c032` (head `7874c85`, same tree `ccc32ba`) while the docs were being
+drafted:
+
+- `docs/adr/0002-architecture-style.md` compares a service split from the
+  start, an in-process-only modular monolith and the chosen modular monolith
+  with selective event-driven evolution.
+- `docs/adr/0003-module-communication.md` compares public ports and immutable
+  DTOs with shared repositories/direct table access and in-monolith RPC, using
+  real repository examples and the remaining production port gaps.
+- `docs/adr/0005-broker-evolution.md` compares in-app events, direct publish
+  and a transactional outbox with a relay and RabbitMQ consumers/planned V12,
+  and records the existing Compose broker proof and before/after traces.
+- `docs/patterns/state.md` records the payment state machine problem, red
+  commit `75bb0d3`, actual prompt/answer, critique and green commit `8b9a9b1`
+  (PR #33, not yet on `main`).
+- `docs/patterns/chain-of-responsibility.md` records the fraud chain's red and
+  green commits, boundary outcomes, critique and final code/tests on `main`.
+- `docs/design/quality-analysis.md` covers performance, availability and
+  modifiability using only existing measured data; it states explicitly that
+  no latency or throughput benchmark exists and marks E4/E5 end-to-end gaps.
+- `docs/phase-2/evidence-index.md` indexes tested SHAs, HC1-HC8 status,
+  red/green commit links, architecture/pattern notes and known gaps.
+
+No Java, configuration or migration files changed on this branch. References
+to PR #33 files use immutable GitHub commit/blob links; the same files are now
+on `main` at `5f2c032`.
+
+Validation on the working tree before commit:
+
+- Markdown link check across the seven new docs: **82 links checked, 0 broken**
+  (relative repository files plus GitHub commit and commit-file links; commit
+  SHAs and blob paths verified through `git cat-file`).
+- Commit SHAs, test counts and HC statuses were cross-checked against
+  `docs/phase-2/evidence.md`, `docs/prompt-log.md` and git history. Where
+  evidence was absent (HC2, HC3, full HC4, end-to-end HC5, E4, E5, latency/
+  throughput), the documents say so rather than inferring results.
+- Whitespace/trailing-space check on new and edited docs: clean.
+- Documentation-only task: no Java tests were invented or claimed; hosted CI
+  will run on the PR as usual.
