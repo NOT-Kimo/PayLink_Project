@@ -1,13 +1,14 @@
 # Phase 2 Evidence Index
 
-**Snapshot:** 2026-12-18. `origin/main` is `8220f38`, the merge commit for PR
-#56 (K5 completion / HC4 acceptance; includes PR #55 (E4 timeout/retry
-worker) as `f64ad9d`, PR #54 (E4 result resolution) as `02a25a6`, PR #53 (E3
-dispatch) as `c2a2fce`, PR #52 (E6 docs) as `ead4a00`, and PR #33
-(`feat/payment-lifecycle`) earlier as `5f2c032`). The E4 production settlement
-lookup (`JdbcPaymentLookup`) enabling V11 reconciliation by default is on
+**Snapshot:** 2026-12-18. `origin/main` is `55d3fa0`, the merge commit for PR
+#57 (K6 data ownership ADR and rollback evidence); PR #56 (K5 completion /
+HC4 acceptance) merged as `8220f38` after PR #55 (E4 timeout/retry worker) as
+`f64ad9d`, PR #54 (E4 result resolution) as `02a25a6`, PR #53 (E3 dispatch) as
+`c2a2fce`, PR #52 (E6 docs) as `ead4a00`, and PR #33 (`feat/payment-lifecycle`)
+earlier as `5f2c032`. The E4 production settlement lookup
+(`JdbcPaymentLookup`) enabling V11 reconciliation by default is on
 `feat/settlement-lookup` from `f64ad9d` (red `d22db76`; PR #58 open, being
-synced with `8220f38`). Commit links below are immutable GitHub links; local
+synced with `55d3fa0`). Commit links below are immutable GitHub links; local
 file links point to files present on the branch/main.
 
 ## Tested heads and validation
@@ -19,6 +20,7 @@ file links point to files present on the branch/main.
 | `5f2c032` | PR #33 merge commit on `main` | Tree equality checked against tested head `7874c85` (`ccc32ba`); no separate local test run claimed on the merge commit | Same tree as the 332-test/CI-passed head | GitHub PR #33 |
 | working tree on `feat/payment-dispatch` | E3 dispatch after hold commit (base `ead4a00`) | Focused dispatch + admission + status + replay; full `verify -B` | 24/24 focused; **338/338** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Dispatch evidence](evidence.md) / prompt log |
 | working tree on `feat/k5-completion` (`524cc7b` plus HC4 biller-latch hardening and `spring.properties`, synced with `02a25a6`) | K5 audit completeness, funded load fixture, HC4 acceptance, Surefire exit fix | Focused `Hc4ConcurrentPaymentAcceptanceTest`; full `verify -B` (Java 21.0.13.1; Linux `./mvnw clean verify -B`) | 1/1 focused; **348/348** full, 0 failures/errors/skips; Spotless clean; domain coverage 1746/1879 (92.92%); `target/app.jar` built; BUILD SUCCESS in 7m01s with no Surefire kill warning/dump | [K5 evidence](evidence.md) / prompt log |
+| working tree on `docs/k6-ownership` (base `8220f38`) | K6 ADR 0004, migration checks, local rollback rehearsal | Java 21 targeted `LedgerPaymentForeignKeyMigrationTest,PaymentMigrationTest,FeeAdminApiTest,NotificationStoreIntegrationTest`; local Compose project `paylink-k6-rehearsal` with previous `f64ad9d` and candidate `8220f38` images | **42/42** migration tests passed; fresh V1–V10 and saved V1 upgrade validated with no migration edits; local rollback health/business checks passed with identical before/after snapshot; **no hosted deploy claimed** | [K6 evidence](evidence.md) / [ADR 0004](../adr/0004-data-ownership.md) / prompt log |
 | working tree on `feat/payment-resolution` | E4 payment result resolution (base `698f3c3`) | Focused `PaymentResolutionTest`; full `verify -B` | 6/6 focused; **344/344** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Resolution evidence](evidence.md) / prompt log |
 | working tree on `feat/payment-unknown-retry` | E4 timeout to `Unknown` + status-query retry (base `bd894dc`, red `9aaf992`) | Focused `UnknownRetryTest,PaymentResolutionTest,PaymentDispatchApiTest,PaymentDispatchRecoveryTest`; full `verify -B` | 17/17 focused; **349/349** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Timeout/retry evidence](evidence.md) / prompt log |
 | working tree on `feat/settlement-lookup` | E4 settlement lookup + V11 enabled by default (base `f64ad9d`, red `d22db76`) | Focused `SettlementLookupTest,SettlementReportTest`; full `verify -B` | 20/20 focused; **353/353** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Settlement lookup evidence](evidence.md) / prompt log |
@@ -69,6 +71,7 @@ required flow is not implemented yet.
 - [ADR 0001 — database table consolidation](../adr/0001-database-table-consolidation.md)
 - [ADR 0002 — architecture style](../adr/0002-architecture-style.md)
 - [ADR 0003 — module communication](../adr/0003-module-communication.md)
+- [ADR 0004 — data ownership](../adr/0004-data-ownership.md)
 - [ADR 0005 — broker evolution](../adr/0005-broker-evolution.md)
 - [Quality analysis](../design/quality-analysis.md)
 - [State pattern note](../patterns/state.md)
@@ -95,3 +98,10 @@ required flow is not implemented yet.
    `audit_events` row; an audited block remains follow-up.
 5. No latency or throughput benchmark has been measured; do not infer
    performance numbers from test durations.
+6. Hosted deployment/rollback is still not executed: no self-hosted
+   `paylink-local` runner, host `.env` or hosted previous manifest exists. K6
+   provides only a local disposable rehearsal (project `paylink-k6-rehearsal`);
+   hosted deploy/rollback evidence and human K6 pair-work sign-off remain open.
+7. K6 ADR 0004 records two existing data-ownership boundary exceptions for
+   follow-up: `JdbcPaymentStore` writes `biller_attempts` and
+   `JdbcSettlementStore` joins `billers` for report reads.
