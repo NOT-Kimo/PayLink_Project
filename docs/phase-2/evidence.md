@@ -2912,6 +2912,57 @@ against the disposable Compose/mock stack.
   Existing unrelated old containers/volumes were left untouched.
 and enabling live callbacks by default.
 
+## Z3 - Notification broker consumer prep (Stage B, gated)
+
+On 2026-12-18 the `feat/notification-broker-consumer` branch, based on
+`8220f38`, builds the notification side of Stage B event delivery while the
+producer does not exist yet. This is prep, not activation: every new bean is
+gated behind `paylink.notifications.broker-enabled` (default `false`), the
+Stage A in-app listener remains the only active intake, and the
+reconciliation queue/consumer stays with Alaa's module.
+
+- `NotificationBrokerConfiguration` declares the durable topic exchange
+  `paylink.events`, durable queue `paylink.notifications` bound with
+  `payment.outcome.v1` and dead-lettering (default exchange) to
+  `paylink.notifications.dlq`, plus the DLQ itself.
+- `PaymentOutcomeBrokerListener` parses the versioned contract envelope
+  (`eventId/type/schemaVersion/occurredAt/correlationId/payload`) into the
+  existing `PaymentOutcomeEvent` and calls the same `PaymentOutcomeNotifier`
+  handler as Stage A; the store's `(event_key, recipient, channel)` identity
+  deduplicates replays. Malformed JSON, unsupported type/version, or missing
+  required payload fields reject straight to the DLQ
+  (`AmqpRejectAndDontRequeueException`); handler failures go through the
+  configured container retry (3 attempts, 1s→10s backoff,
+  `default-requeue-rejected=false`) and then to the DLQ.
+- `application.yml`: `paylink.notifications.broker-enabled` (default false,
+  flip only after ElSayed's V12 outbox publisher lands, together with
+  retiring the in-app listener), listener retry settings, and
+  `management.health.rabbit.enabled=false` by default — with the RabbitMQ
+  starter on the classpath the actuator Rabbit indicator otherwise reports
+  `DOWN` whenever no broker is reachable, which broke the default-startup
+  health test and would misreport app health before Stage B is enabled.
+- **Dependency correction:** PR #44 added `spring-boot-starter-amqp`, which in
+  Spring Boot 4 is the generic **AMQP 1.0** starter (no RabbitMQ classes at
+  all — verified against the downloaded jars, zero `RabbitListener`/
+  `RabbitTemplate` hits). It was inert because nothing referenced it. This
+  branch replaces it with `spring-boot-starter-rabbitmq` (spring-rabbit +
+  `amqp-client`), the Boot 4 RabbitMQ starter.
+
+Red/green evidence (test-first):
+
+| Date | Command | Result |
+|---|---|---|
+| 2026-12-18 | `.\mvnw.cmd "-Dtest=PaymentOutcomeBrokerListenerTest" test -B` (tests only) | Compilation failure as expected: `PaymentOutcomeBrokerListener` did not exist yet. |
+| 2026-12-18 | same + `NotificationBrokerIntegrationTest` after implementing | 8 run, 0 failures — 6 unit (COMPLETED→SMS+push rows, FAILED reason in rendered content, malformed/wrong-version/missing-recipient rejected to DLQ, replay deduped) and 2 container (real RabbitMQ + PostgreSQL: published contract event creates the receipt row, replay stays 1 row, malformed message received from the DLQ). |
+| 2026-12-18 | `.\mvnw.cmd verify -B` | First run: 361 run, **1 failure** — `healthEndpointIsAvailable` saw `DOWN` from the new Rabbit health indicator (fixed by the `management.health.rabbit.enabled=false` default above). Re-run: **361 passed, 0 failures/errors/skipped**, JaCoCo domain-coverage check met, BUILD SUCCESS. |
+
+`testcontainers-rabbitmq` added as a test dependency for the container test.
+Still blocked for activation: ElSayed's V12 outbox publisher and the
+`PaymentOutcome.v1` after-commit publisher (her remaining E4 work, per the
+section above), at which point this consumer flips on and the Stage A
+listener retires; the reconciliation-side queue/binding is Alaa's follow-up
+in her module.
+
 ## K6 - data ownership and rollback evidence
 
 On 2026-12-18, branch `docs/k6-ownership` (from `origin/main` at
