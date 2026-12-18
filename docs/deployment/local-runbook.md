@@ -14,9 +14,12 @@ the operator procedure behind it and the manual rehearsal checklist.
 > green on `main` `61dc73b` (run
 > [50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454))
 > and the rollback drill passed on the same `paylink-local` project and
-> volume. See `docs/phase-2/evidence.md` (Z5) for the recorded evidence,
-> completed by Mariam Azzam; keep the runner host online for future `main`
-> pushes.
+> volume. Later main pushes auto-deployed `39ead82` (run 50328439706) and
+> `b77ea93` (run
+> [50337132652](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50337132652)),
+> the current manifest. See `docs/phase-2/evidence.md` (Z5) for the recorded
+> evidence, completed by Mariam Azzam; keep the runner host online for future
+> `main` pushes.
 
 ## How deployment works
 
@@ -175,3 +178,7 @@ Append to `docs/phase-2/evidence.md` (Z5 section) and keep the job URL:
 4. **Follow-up:** keep the WSL distro, Docker Desktop and the runner service
    running so future `main` pushes deploy automatically, and never remove the
    `paylink-local` volumes during deploy/rollback.
+5. **Recent main deployments:** after the first deployment, `39ead82` (run
+   50328439706) and `b77ea93` (run 50337132652) deployed automatically on
+   `paylink-local-wsl`. The current manifest is `b77ea93` with V12/Stage B
+   broker flags enabled by Compose.
