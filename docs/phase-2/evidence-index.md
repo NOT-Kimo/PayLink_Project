@@ -1,16 +1,18 @@
 # Phase 2 Evidence Index
 
-**Snapshot:** 2026-12-18. `origin/main` is `6c303eb`, the merge commit for PR
-#60 (demo payment flip); PR #58 (E4 settlement lookup + V11 enabled) merged as
-`27d6649` after PR #57 (K6 data ownership ADR and rollback evidence) as
-`55d3fa0`, PR #56 (K5 completion / HC4 acceptance) as `8220f38`, PR #55 (E4
-timeout/retry worker) as `f64ad9d`, PR #54 (E4 result resolution) as
-`02a25a6`, PR #53 (E3 dispatch) as `c2a2fce`, PR #52 (E6 docs) as `ead4a00`,
-and PR #33 (`feat/payment-lifecycle`) earlier as `5f2c032`. The E4 Support
-payment view is on `feat/support-payment-view` (red `f0648f6`, green
-`95a12b4`, synced with `6c303eb` as `1c7cc2f`). Commit links below are
-immutable GitHub links; local file links point to files present on the
-branch/main.
+**Snapshot:** 2026-12-18. `origin/main` is `1920037`, the merge commit for PR
+#61 (`feat/a3-callback-activation`, TopUpNet callback route active by default
+with HC6 end-to-end evidence), after PR #60 (`feat/demo-payment-flip`,
+`6c303eb`) and PR #58 (`feat/settlement-lookup`, production
+`JdbcPaymentLookup` with V11 reconciliation enabled by default, `27d6649`),
+after PR #57 (K6 data ownership ADR and rollback evidence, `55d3fa0`), PR #56
+(K5 completion / HC4 acceptance, `8220f38`), PR #55 (E4 timeout/retry worker,
+`f64ad9d`), PR #54 (E4 result resolution, `02a25a6`), PR #53 (E3 dispatch,
+`c2a2fce`), PR #52 (E6 docs, `ead4a00`) and PR #33 (`feat/payment-lifecycle`,
+`5f2c032`). The E4 Support payment view is on `feat/support-payment-view`
+(red `f0648f6`, green `95a12b4`, docs `d9ae8a0`, synced with `6c303eb` as
+`1c7cc2f` and with `1920037` in this merge). Commit links below are immutable
+GitHub links; local file links point to files present on the branch/main.
 
 ## Tested heads and validation
 
@@ -25,11 +27,12 @@ branch/main.
 | working tree on `feat/payment-resolution` | E4 payment result resolution (base `698f3c3`) | Focused `PaymentResolutionTest`; full `verify -B` | 6/6 focused; **344/344** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Resolution evidence](evidence.md) / prompt log |
 | working tree on `feat/payment-unknown-retry` | E4 timeout to `Unknown` + status-query retry (base `bd894dc`, red `9aaf992`) | Focused `UnknownRetryTest,PaymentResolutionTest,PaymentDispatchApiTest,PaymentDispatchRecoveryTest`; full `verify -B` | 17/17 focused; **349/349** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Timeout/retry evidence](evidence.md) / prompt log |
 | working tree on `feat/settlement-lookup` | E4 settlement lookup + V11 enabled by default (base `f64ad9d`, red `d22db76`) | Focused `SettlementLookupTest,SettlementReportTest`; full `verify -B` | 20/20 focused; **353/353** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Settlement lookup evidence](evidence.md) / prompt log |
-| working tree on `feat/support-payment-view` | E4 Support payment view (base `27d6649`, red `f0648f6`, green `95a12b4`, synced with `6c303eb` as `1c7cc2f`) | Focused `SupportPaymentApiTest,PaymentStatusApiTest,SettlementReportTest`; full `verify -B` on the green tree and re-run on the synced tree | 27/27 focused set; **362/362** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS both runs | [Support payment evidence](evidence.md) / prompt log |
+| working tree on `feat/support-payment-view` | E4 Support payment view (base `27d6649`, red `f0648f6`, green `95a12b4`, docs `d9ae8a0`, synced with `6c303eb` as `1c7cc2f` and with `1920037` in the merge) | Focused `SupportPaymentApiTest,PaymentStatusApiTest,SettlementReportTest`; full `verify -B` on the green tree, re-run on the `6c303eb` tree and on the merged `1920037` tree | 27/27 focused set; **362/362** full on the pre-PR-#61 tree, 0 failures/errors/skips; **363/363** on the merged `1920037` tree (PR #61 adds `TopUpCallbackEndToEndTest`); coverage met; `target/app.jar` built; BUILD SUCCESS all runs | [Support payment evidence](evidence.md) / prompt log |
 | `0227679` | PR #33 status read | Focused `PaymentStatusApiTest` + admission + replay; full `verify -B` | 18/18 focused; **310/310** full; coverage met; JAR built | PR #33 evidence / prompt log |
 | `8b9a9b1` | PR #33 state machine | Focused state machine + admission + replay; full `verify -B` | 16/16 focused; **304/304** full; coverage met; JAR built | PR #33 evidence / prompt log |
 | `a826c66` | PR #33 customer admission | Focused admission + replay; full `verify -B` | 12/12 focused; **256/256** full; coverage met; JAR built | PR #33 evidence / prompt log |
 | `057043e` | Main, ElectroCo v2 green | `ElectroCoV2ContractTest,BillerContractTest`; mock tests; full `verify -B` | 10/10 and 9/9; **290/290** full; spotless, coverage, JAR | [A5 evidence](evidence.md) |
+| `0d59b97` | A3 callback activation (red `6b3d6f2`) on `main` `6c303eb` | Focused `TopUpCallbackEndToEndTest,TopUpCallbackTest,SettlementLookupTest`; TopUpNet mock test; `docker compose config --quiet`; full `verify -B` | 17/17 focused; mock 6/6; Compose config valid; **358 tests, 0 failures, 0 errors, 0 skipped**; Spotless and coverage met; `target/app.jar` built; BUILD SUCCESS | [A3 evidence](evidence.md) / prompt log |
 | `97b687f` | Main baseline before PR #33 merge | Evidence on main records earlier slices; E6 changes docs only | No new Java tests claimed for E6 | `evidence.md` |
 
 ## Hard cases (brief section 2.7)
@@ -45,7 +48,7 @@ required flow is not implemented yet.
 | HC3 | AquaCo refuses -> `Failed`, hold released, customer SMS with reason | **Partial** | AquaCo `OVER_BILL` fixture and `WalletPort.release` tests exist; `PaymentResolutionTest` on `feat/payment-resolution` proves `Failed -> Refunded` once with failure reason retained in payment, history and release audit. The Support view on `feat/support-payment-view` can now show support the failure reason and stored notification state, but the refusal-to-SMS path and production `PaymentOutcome.v1` publisher are still missing. |
 | HC4 | Two payments same wallet at once, balance covers one -> one succeeds, other Rejected, balance never negative | **Proven** | `Hc4ConcurrentPaymentAcceptanceTest` (1 case on `feat/k5-completion`, synced with `02a25a6`): funded `500.00`, two simultaneous `352.50` admissions through `POST /api/v1/payments`, one `202` hold plus one persisted `422` `Rejected`, `147.50` available / `352.50` held while pending, single `CONFIRMED` capture with replay `DUPLICATE`, balanced journals and no negative balance. Lower-layer concurrency remains covered by `WalletReservePortIntegrationTest`. |
 | HC5 | SMS provider down when payment completes -> payment completes, SMS retried then undelivered | **Partial** | Notification templates, retries, outage/`UNDELIVERED`, intake dedupe and after-commit listener tests pass on `main`; the Support view on `feat/support-payment-view` now exposes stored notification delivery state per payment, but the full payment-completion-to-SMS path is still blocked on the production `PaymentOutcome.v1` publisher. |
-| HC6 | TopUpNet calls success callback twice -> completes once, second ignored/logged | **Partial** | TopUpNet mock sends the double callback; `TopUpCallbackTest` (12/12 on `main`, fake marked `@Primary` after the production bean landed on the resolution branch) proves validation, dedupe, conflict and single `PaymentResultPort.resolve` call. Production callbacks remain disabled (`paylink.integration.callbacks.enabled=false`) and are not yet wired end-to-end to the real resolver. |
+| HC6 | TopUpNet calls success callback twice -> completes once, second ignored/logged | **Proven** | `TopUpCallbackEndToEndTest` (1/1 with production default config and PostgreSQL, plus `TopUpCallbackTest` 12/12) admits and dispatches a TopUpNet payment, rejects a wrong-token callback with 401 and no stored event, then accepts the success callback twice with the shared local-demo token: first `PROCESSED`/`CONFIRMED` completes once, captures one hold, posts one capture journal and one `RESOLUTION` attempt; the duplicate returns `DUPLICATE` with `duplicate_count` 1 and no second capture/resolution or balance change. TopUpNet mock contract 6/6. Commits `6b3d6f2`/`0d59b97` on `main` `6c303eb`; full 358/358. |
 | HC7 | Settlement lists a payment PayLink has as Failed -> discrepancy flagged for support | **Partial** | `SettlementReportTest` (16/16, fake lookup marked `@Primary`) proves `STATUS_MISMATCH` reporting without resolving. On `feat/settlement-lookup` the production `JdbcPaymentLookup` exists and V11 is enabled by default (Flyway scan + `paylink.reconciliation.persistence-enabled=true`), but the end-to-end run of a real settlement file against real payment rows flagging the discrepancy is not yet proven, so HC7 remains Partial. |
 | HC8 | New biller requires only integration + config; ElectroCo v2 change isolated | **Partial** | ElectroCo v2 (`711ff4f` red, `057043e` green) changed only adapter, config, mock, README and ElectroCo tests; full new-biller onboarding acceptance test is not present. |
 
@@ -66,6 +69,7 @@ required flow is not implemented yet.
 | E2 velocity | [`55e54ad`](https://github.com/NOT-Kimo/PayLink_Project/commit/55e54ad) | [`cbdc747`](https://github.com/NOT-Kimo/PayLink_Project/commit/cbdc747) | Red 8 run, 1 failed; green 8 focused, 37 full |
 | E2 restricted account | [`e21fcd6`](https://github.com/NOT-Kimo/PayLink_Project/commit/e21fcd6) | [`adeb6d7`](https://github.com/NOT-Kimo/PayLink_Project/commit/adeb6d7) | Red 10 run, 1 failed; green 10 focused, 39 full; coverage `456dba1` 12/45 |
 | ElectroCo v2 | [`711ff4f`](https://github.com/NOT-Kimo/PayLink_Project/commit/711ff4f) | [`057043e`](https://github.com/NOT-Kimo/PayLink_Project/commit/057043e) | Mock 6 failed; green targeted 10/10 + 9/9, full 290/290 |
+| A3 callback activation (HC6) | [`6b3d6f2`](https://github.com/NOT-Kimo/PayLink_Project/commit/6b3d6f2) | [`0d59b97`](https://github.com/NOT-Kimo/PayLink_Project/commit/0d59b97) | Red 1 failed (expected 401, callbacks disabled returned 404); green 17/17 focused, mock 6/6, full 358/358 |
 | TopUpNet callback + V9 | — | [`6a9420a`](https://github.com/NOT-Kimo/PayLink_Project/commit/6a9420a) | `TopUpCallbackTest` 12/12, mock 6/6, full 281/281 (prompt log) |
 | K5 audit rollback proof | regression proof | [`8003b75`](https://github.com/NOT-Kimo/PayLink_Project/commit/8003b75), [`b2aad61`](https://github.com/NOT-Kimo/PayLink_Project/commit/b2aad61) | 5/5 cases, no production fix; full 274/274 and later 286/286 |
 
@@ -86,14 +90,14 @@ required flow is not implemented yet.
 
 1. Dispatch records immediate provider results on `biller_attempts` and leaves
    the payment `SentToBiller`; the production resolver (PR #54), the
-   timeout-to-`Unknown` / +1/+5/+15 minute retry worker (PR #55) and, on
-   the production `PaymentLookupPort` with V11 reconciliation enabled by
-   default (PR #58) and, on `feat/support-payment-view`, the Support read
-   endpoint exist, but the `PaymentOutcome.v1` publisher is still missing
-   and live callbacks stay
-   disabled, HC2 remains partial (literal ElectroCo 12s end-to-end scenario
-   pending), HC7 remains partial (real-file end-to-end pending) and
-   HC3/HC5 end-to-end proof is pending.
+   timeout-to-`Unknown` / +1/+5/+15 minute retry worker (PR #55), the
+   production `PaymentLookupPort` with V11 reconciliation enabled by default
+   (PR #58), the active TopUpNet callback route (A3) and, on
+   `feat/support-payment-view`, the Support read endpoint exist, but the
+   `PaymentOutcome.v1` publisher is still missing. HC6 is proven end-to-end;
+   HC2 remains partial (literal ElectroCo 12s end-to-end scenario pending),
+   HC7 remains partial (real-file end-to-end pending), and HC3/HC5
+   end-to-end notification proof is pending.
 2. E5 V12 outbox, relay, RabbitMQ consumers and broker restart/replay tests
    are not implemented; only broker infrastructure exists.
 3. A complete new-biller acceptance test is still missing; ElectroCo v2 proves
