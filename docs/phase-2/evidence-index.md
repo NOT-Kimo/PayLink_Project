@@ -1,8 +1,14 @@
 # Phase 2 Evidence Index
 
-**Snapshot:** 2026-12-18. `origin/main` is `bff7178`, the merge commit for
-PR #64 (`feat/e1-e2-gaps`, red `966b523`, green `1d8d63e`, synced with
-`56263e0` as `fb7c2ec`, docs `ac85ca4`), after PR #62
+**Snapshot:** 2026-12-18. `origin/main` is `7a7e24c`, the merge commit for
+PR #65 (`feat/deploy-v2-probe`, ElectroCo v2 deploy probe), after PR #68
+(`docs/a6-evidence-release`, A6 docs pack: adapter pattern note, demo guide,
+final report and evidence refresh, merge `faf698a`), PR #67
+(`feat/hc-payment-events`, production in-process payment-outcome publishing,
+HC1–HC8 acceptance tests and K2 idempotency/audit hardening, merge `d529857`),
+PR #66 (`feat/demo-workload`, Z6 workload driver and measured run, merge
+`9297247`), PR #64 (`feat/e1-e2-gaps`, red `966b523`, green `1d8d63e`, synced
+with `56263e0` as `fb7c2ec`, docs `ac85ca4`, merge `bff7178`), PR #62
 (`feat/notification-broker-consumer`, merge `56263e0`), PR #59
 (`feat/demo-payment`, merge `a725b7d`), PR #63 (`feat/support-payment-view`,
 merge `b52732d`), PR #61 (`feat/a3-callback-activation`, merge `1920037`),
@@ -11,19 +17,18 @@ PR #60 (`feat/demo-payment-flip`, `6c303eb`), PR #58
 `55d3fa0`), PR #56 (K5 completion / HC4, `8220f38`), PR #55 (E4 timeout/retry,
 `f64ad9d`), PR #54 (E4 resolution, `02a25a6`), PR #53 (E3 dispatch,
 `c2a2fce`), PR #52 (E6 docs, `ead4a00`) and PR #33 (payment lifecycle,
-`5f2c032`).
-
-Branch `docs/a6-evidence-release` is fast-forwarded to `bff7178` and contains
-the uncommitted A6 documentation pack awaiting approval: Adapter pattern note,
-A6 evidence append, this index refresh, demo guide, final report PDF and prompt
-log row. No production Java, migration, Compose or workflow file is changed by
-A6. Commit links below are immutable GitHub links; local file links point to
-files in this branch.
+`5f2c032`). This refresh (`docs/evidence-index-refresh`) is docs-only. Commit
+links below are immutable GitHub links; local file links point to files on
+`main`.
 
 ## Tested heads and validation
 
 | Tested SHA | Tree / scope | Validation actually run | Result | Source |
 |---|---|---|---|---|
+| `7a7e24c` | `origin/main` merge of PR #65 (probe), after PR #68, #67, #66, #64; current main at this snapshot | Local `.\mvnw.cmd verify -B` on a fresh checkout (Java 21.0.13.1, Docker/Testcontainers) | **393 tests, 0 failures, 0 errors, 0 skipped** across 74 Surefire XML reports; JaCoCo domain LINE coverage **7,564 / 8,194 = 92.31%**; coverage gate met; `target/app.jar` built; **BUILD SUCCESS** in 6m07s | This Z4 refresh, 2026-12-18 |
+| `d529857` | PR #67 merge (`feat/hc-payment-events`): production in-process `PaymentOutcomeEvent` publishing, HC1–HC8 acceptance tests, K2 hardening (`fb246f2`, `3bbab0c`, `2613bc3`, `0fb0885`, `0d15e1e`, `264616c`) | Focused Karim set; full `verify -B` (recorded in PR #67 prompt row; re-verified as part of the `7a7e24c` run) | Focused **51/51** post-sync (47/47 pre-sync), 0 failures/errors/skips; full **393/393**, 0 failures/errors/skips; Spotless and coverage met; `target/app.jar` built; BUILD SUCCESS | PR #67 evidence / prompt log |
+| `9297247` | PR #66 merge (`feat/demo-workload`): Z6 workload driver (`scripts/workload.py`) + measured local run | Driver smoke 4/4; full run over 1,500 `PrepareWallets` customers on disposable Compose project `paylink-load-test` (app `b52732d`) | **6,000 planned / 6,000 admitted / 0 errors** in 60.7s; per-second buckets averaged 100.0/s but ranged 23–135 (19/60 below 95, strict every-second target not met); inquiry+pay latency p50 939.2ms, p95 1,677.6ms, max 3,260.8ms at concurrency 100; **all 6,000 eventually Completed** after a 213.2s outcome phase; local-machine result only | [Z6 evidence](evidence.md) / prompt log |
+| `7a7e24c` | PR #65 merge (`feat/deploy-v2-probe`): always-on ElectroCo v2 payment probe in the deploy job, runbook update | Throwaway-container YAML/structure parse of `ci.yml`; disposable deploy-override Compose project `paylink-probe-test` (all six healthy); identical probe code extracted from `ci.yml` run live | YAML parsed, probe Python compiled (109 lines), stale `PAYLINK_DEPLOY_PROBE_V2_PAYMENT` gate gone; quote 350.00/2.50/352.50, payment `PL-FBFF560B267A4EB19CF40D5C8A662628` `SentToBiller -> Unknown -> Completed`, wallet `147.50`/`0.00`, no token in output; **no hosted deployment executed** | [Z5 evidence](evidence.md) / prompt log |
 | `bff7178` | `origin/main` merge of PR #64; tree `1b95e816b57c92a57b9416c6e4f00fd34e4a4716` (identical to PR #64 head `ac85ca4`) | Local `.\mvnw.cmd verify -B` on fresh `bff7178` checkout (Java 21, Docker/Testcontainers) | **380 tests, 0 failures, 0 errors, 0 skipped** across 67 Surefire XML reports; Spotless kept 301 files clean; JaCoCo unique LINE counters: domain **1,875 / 2,021 = 92.78%**, overall **5,175 / 5,938 = 87.15%**; coverage checks met; `target/app.jar` built (71,304,779 bytes, SHA-256 prefix `6bc7a6a86113e54d`); **BUILD SUCCESS** in 5m20s | A6 local validation log |
 | `ac85ca4` | PR #64 head (`feat/e1-e2-gaps`, docs commit on `fb7c2ec`); tree equal to merge `bff7178` | GitHub Actions CI runs [50289792487](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289792487) (`pull_request`) and [50289584841](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50289584841) (`push`) | **PASS**; build, Spotless, tests, coverage >70% gate, Compose config/build/up, health and OpenAPI checks passed; deploy skipped (not main push) | Hosted CI |
 | `fb7c2ec` | PR #64 merge of `origin/main` `56263e0` into `feat/e1-e2-gaps` (pre-docs) | PR #64 recorded focused and full runs | Red `966b523` focused 28 run: 9 failures, 2 errors (daily-limit proof 1/1 passed immediately); green focused 29/29; full **367/367** pre-merge and **380/380** merged, 0 failures/errors/skips; Spotless, coverage and `target/app.jar` passed | PR #64 evidence |
@@ -53,19 +58,24 @@ with exact results in [evidence.md](evidence.md) and the prompt log.
 
 Status vocabulary: **Proven** = matching automated end-to-end evidence exists;
 **Partial** = core tests exist but the full required scenario or named
-end-to-end gap remains; **Pending** = not implemented. Only **HC4 and HC6 are
-Proven**.
+end-to-end gap remains; **Pending** = not implemented. **All eight HC1–HC8 are
+Proven on `d529857`/`7a7e24c`.** Production payment-outcome publishing is now
+in-process (PR #67): `PaymentResolutionService` publishes
+`PaymentOutcomeEvent` after a final resolution and
+`PaymentOutcomeEventAdapter` delivers it to `PaymentOutcomeNotifier` after
+commit; the broker consumer remains gated off and V12 outbox/relay is still
+missing.
 
-| HC | Required outcome | Status | Evidence / gap at `bff7178` |
+| HC | Required outcome | Status | Evidence / gap at `7a7e24c` |
 |---|---|---|---|
-| HC1 | Same payment twice -> one payment, one charge, second returns first result | **Partial** | `PaymentReplayTest` 1 (concurrent same-key POST), `PaymentAdmissionApiTest` 11 (saved-response replay and validation/concurrent rejections), `IdempotencyPortIntegrationTest` 2; merged via PR #33. Explicit after-completion replay (beyond concurrent and saved-response paths) is not separately proven. |
-| HC2 | ElectroCo takes 12s -> `Unknown`, money stays held, retried later | **Partial** | `UnknownRetryTest` 5 proves with a fake `BillerPort` and adjustable clock: at the 10s deadline the payment becomes `Unknown` with the hold kept, status-only queries run at +1/+5/+15 minutes with the original reference, a final answer resolves once, and after three non-final answers querying stops with the hold kept. The literal ElectroCo 12s delayed-mock end-to-end case has still not been run. |
-| HC3 | AquaCo refuses -> `Failed`, hold released, customer SMS with reason | **Partial** | AquaCo `OVER_BILL` fixture and adapter refusal mapping, `PaymentResolutionTest` 6 and `WalletReleasePortIntegrationTest` 7 prove `Failed -> Refunded` once with the failure reason retained. The customer SMS leg is blocked on the production `PaymentOutcome.v1` publisher/outbox; HC3 is not fully proven. |
-| HC4 | Two payments same wallet at once, balance covers one -> one succeeds, other Rejected, balance never negative | **Proven** | `Hc4ConcurrentPaymentAcceptanceTest` 1 (real PostgreSQL, secured POST, biller hold latch): funded `500.00`, simultaneous `352.50` admissions yield one `202`/`FundsHeld`/`SentToBiller` winner and one persisted `422`/`Rejected` loser; one `HELD` `352.50` hold; balances `147.50` available / `352.50` held; after release one `CONFIRMED` capture to `Completed` with `DUPLICATE` replays, balanced journals, no negative balance. Green `8220f38`, passes in the fresh 380-test `bff7178` run. |
-| HC5 | SMS provider down when payment completes -> payment completes, SMS retried then undelivered | **Partial** | Templates, retries, outage/`UNDELIVERED`, dedupe and after-commit listener tests pass; PR #62 added a gated RabbitMQ consumer (`PaymentOutcomeBrokerListener` + 8 broker tests). The production `PaymentOutcome.v1` publisher and V12 outbox are still missing, so completion-to-SMS end-to-end is not proven. |
-| HC6 | TopUpNet calls success callback twice -> completes once, second ignored/logged | **Proven** | `TopUpCallbackEndToEndTest` 1 (production default config + PostgreSQL) proves wrong-token 401/no row, then two success callbacks with the shared local-demo token: first `PROCESSED`/`CONFIRMED` completes once, captures one hold, posts one capture journal and one `RESOLUTION` attempt; duplicate `200 DUPLICATE` with `duplicate_count` 1 and no second capture/resolution/balance change. `TopUpCallbackTest` 12 and mock `TopUpNetContractTest` 6/6. Red `6b3d6f2`, green `0d59b97`, merge `1920037`; passes in fresh `bff7178` run. |
-| HC7 | Settlement lists a payment PayLink has as Failed -> discrepancy flagged for support | **Partial** | `SettlementReportTest` 16 proves `STATUS_MISMATCH` reporting; `SettlementLookupTest` 4 and production `JdbcPaymentLookup` exist with V11 enabled by default (`27d6649`). A real settlement file run against real payment rows to flag the discrepancy end-to-end is still pending. |
-| HC8 | New biller requires only integration + config; ElectroCo v2 change isolated | **Partial** | ElectroCo v2 (`711ff4f` red, `057043e` green) changed only adapter/config/mock/README/tests (8 files, no Payment/Catalog/Fees/Wallet); PR #64 adds the real default inquiry path and tests. Full new-biller onboarding acceptance test is still not present. |
+| HC1 | Same payment twice -> one payment, one charge, second returns first result | **Proven** | `Hc1ReplayAfterCompletionAcceptanceTest` 1/1 (`sameKeyReplayAfterCompletionReturnsOriginalResponseAndPostsNothingTwice`): after completion, replaying the same key through admission returns the original response and posts nothing twice; `PaymentReplayTest` 1, `PaymentAdmissionApiTest` 11 and `IdempotencyPortIntegrationTest` 2 cover concurrent/saved-response replay. PR #67, passes in the fresh 393-test `7a7e24c` run. |
+| HC2 | ElectroCo takes 12s -> `Unknown`, money stays held, retried later | **Proven** | `Hc2DelayedElectroCoAcceptanceTest` 2/2: the literal ElectroCo v2 delayed fixture (12s) against the real adapter, dispatch, retry worker and PostgreSQL with the 10s deadline becomes `Unknown` with the hold kept, then a status query completes once with the original reference; non-final answers stop after three queries keeping the hold. `UnknownRetryTest` 5 covers the clock-controlled path. PR #67, passes in the fresh 393-test `7a7e24c` run. |
+| HC3 | AquaCo refuses -> `Failed`, hold released, customer SMS with reason | **Proven** | `Hc3RefusalSmsAcceptanceTest` 1/1: refused AquaCo `OVER_BILL` payment becomes `Failed` then `Refunded`, releases once, and the SMS row contains the clear reason via the production after-commit outcome publisher and notifier; plus `PaymentResolutionTest` 6 and `WalletReleasePortIntegrationTest` 7. PR #67, passes in the fresh 393-test `7a7e24c` run. |
+| HC4 | Two payments same wallet at once, balance covers one -> one succeeds, other Rejected, balance never negative | **Proven** | `Hc4ConcurrentPaymentAcceptanceTest` 1 (real PostgreSQL, secured POST, biller hold latch): funded `500.00`, simultaneous `352.50` admissions yield one `202`/`FundsHeld`/`SentToBiller` winner and one persisted `422`/`Rejected` loser; one `HELD` `352.50` hold; balances `147.50` available / `352.50` held; after release one `CONFIRMED` capture to `Completed` with `DUPLICATE` replays, balanced journals, no negative balance. Passes in the fresh 393-test `7a7e24c` run. |
+| HC5 | SMS provider down when payment completes -> payment completes, SMS retried then undelivered | **Proven** | `Hc5SmsOutageAcceptanceTest` 1/1 (`paymentCompletesWhileSmsFailsFourAttemptsThenBecomesUndelivered`): the payment completes while the SMS provider is down; the notification retries then ends `UNDELIVERED` after the configured attempts, proving the completion-to-SMS path through the production after-commit outcome publisher (PR #67); plus templates/retries/dedupe tests. Broker consumer remains gated off. Passes in the fresh 393-test `7a7e24c` run. |
+| HC6 | TopUpNet calls success callback twice -> completes once, second ignored/logged | **Proven** | `TopUpCallbackEndToEndTest` 1 (production default config + PostgreSQL) proves wrong-token 401/no row, then two success callbacks with the shared local-demo token: first `PROCESSED`/`CONFIRMED` completes once, captures one hold, posts one capture journal and one `RESOLUTION` attempt; duplicate `200 DUPLICATE` with `duplicate_count` 1 and no second capture/resolution/balance change. `TopUpCallbackTest` 12 and mock `TopUpNetContractTest` 6/6. Red `6b3d6f2`, green `0d59b97`, merge `1920037`; passes in fresh 393-test `7a7e24c` run. |
+| HC7 | Settlement lists a payment PayLink has as Failed -> discrepancy flagged for support | **Proven** | `Hc7SettlementMismatchAcceptanceTest` 1/1 (`settlementSuccessForLocalRefundedPaymentFlagsDiscrepancyAndKeepsMoneyAsPosted`): a real `Failed`/`Refunded` payment against a settlement `SUCCESS` row flags a Support discrepancy and keeps the money as posted (no reversal); plus `SettlementReportTest` 16, `SettlementLookupTest` 4 and production `JdbcPaymentLookup` with V11 enabled by default (`27d6649`). PR #67, passes in the fresh 393-test `7a7e24c` run. |
+| HC8 | New biller requires only integration + config; ElectroCo v2 change isolated | **Proven** | `Hc8NewBillerOnboardingAcceptanceTest` 1/1 (`newBillerOnboardedWithOnlyAdapterAndConfigurationHandlesInquiryPaymentAndResolution`): a new biller is onboarded with only an adapter and configuration and handles inquiry, payment and resolution; ElectroCo v2 (`711ff4f` red, `057043e` green) changed only adapter/config/mock/README/tests (8 files, no Payment/Catalog/Fees/Wallet). PR #67, passes in the fresh 393-test `7a7e24c` run. |
 
 ## TDD and proof links
 
@@ -86,6 +96,9 @@ Proven**.
 | K5 audit rollback proof | regression proof | [`8003b75`](https://github.com/NOT-Kimo/PayLink_Project/commit/8003b75), [`b2aad61`](https://github.com/NOT-Kimo/PayLink_Project/commit/b2aad61) | 5/5 rollback cases, no production fix; full 274/274 then 286/286 |
 | K5 HC4 acceptance | [`8220f38`](https://github.com/NOT-Kimo/PayLink_Project/commit/8220f38) merged | hold-latch hardening on PR #56 | `Hc4ConcurrentPaymentAcceptanceTest` 1/1; full 348/348 |
 | PR #62 broker consumer prep | listener unit test compile failure | PR #62 head `6ca69dd` | 8 broker tests (unit + RabbitMQ Testcontainers), full tree 371/371; consumer gated off |
+| PR #67 outcome publishing + HC1–HC8 acceptance + K2 hardening | `3bbab0c`, `2613bc3` (HC acceptance tests); velocity/idempotency tests `0d15e1e` | [`fb246f2`](https://github.com/NOT-Kimo/PayLink_Project/commit/fb246f2) (publish outcomes), `0fb0885` (audit/idempotency hardening), merge `d529857` | Focused Karim set 47/47 pre-sync and 51/51 post-sync; full **393/393** (0 failures/errors/skips) on the `7a7e24c` combined tree; all HC1–HC8 Proven |
+| PR #66 Z6 workload driver + measured run | — | [`ccc5f8e`](https://github.com/NOT-Kimo/PayLink_Project/commit/ccc5f8e), merge `9297247` | Smoke 4/4 Completed; full run 6,000 planned / 6,000 admitted / 0 errors, all 6,000 eventually Completed; local disposable stack |
+| PR #65 Z5 ElectroCo v2 deploy probe | — | [`fd43648`](https://github.com/NOT-Kimo/PayLink_Project/commit/fd43648), merge `7a7e24c` | YAML/structure parse in throwaway container; identical probe code passed live on disposable deploy-override stack (wallet `147.50`/`0.00`); hosted deploy not executed |
 
 ## Architecture, patterns and release docs
 
@@ -107,44 +120,51 @@ Proven**.
 - [8-minute demo guide](../release/demo.md)
 - [Final report (PDF)](../release/final-report.pdf)
 
-## A6 release actions and known gaps
+## Known gaps and release status at `7a7e24c`
 
-1. **Notification publisher/outbox:** PR #62 provides a gated RabbitMQ
-   consumer and topology, and Stage A in-app notification tests pass, but V12
-   `outbox_events`, the relay, production `PaymentOutcome.v1` publishing and
-   end-to-end completion/failure SMS remain missing. HC3/HC5 and US #15/#23
-   stay Partial; broker consumer defaults off.
-2. **Other Must-story gaps (5 Partial of 20):** US #11 (HC1
-   after-completion replay not separately proven), US #14 (HC2 literal
-   ElectroCo 12s end-to-end run missing), US #15 (HC6 Proven but customer
-   notification leg missing), US #16 (HC8 full new-biller onboarding
-   acceptance test missing) and US #23 (HC3/HC5 publisher/SMS end-to-end).
-   US #9 (real inquiry defaults), US #19 (daily-limit race proof) and US #26
-   (velocity-block audit append) are Pass after PR #64; only HC4 and HC6 are
-   Proven.
-3. **Performance:** no request-latency or throughput benchmark has been
-   measured. Do not infer performance figures from test timings. The A6
-   outage run is a continuity check, not a load test.
-4. **Hosted deployment/rollback not executed:** `.github/workflows/ci.yml`
-   defines a main-only `deploy` job for a self-hosted `[paylink-local]`
-   runner, but no such runner, host `.env`, previous deployed manifest or
-   hosted rollback has run. K6 recorded only a local disposable Compose
-   rehearsal (`paylink-k6-rehearsal`), and the A6 outage run is a local
-   continuity check (`paylink-a6-outage`, cleaned up), not a hosted deploy.
-5. **K6 data-ownership exceptions:** ADR 0004 records two existing boundary
+1. **Notification delivery:** production in-process outcome publishing is
+   merged in PR #67 (`PaymentResolutionService` publishes `PaymentOutcomeEvent`
+   after a final resolution; `PaymentOutcomeEventAdapter` delivers it to
+   `PaymentOutcomeNotifier` after commit). HC3 and HC5 acceptance tests pass
+   end to end through this Stage A path. Still missing: V12 `outbox_events`,
+   the relay, publishing outcomes to RabbitMQ (`paylink.notifications.broker-enabled=false`;
+   the PR #62 consumer and topology are present and tested but stay off until
+   V12 lands), the reconciliation-side broker consumer/binding, and push-token
+   destinations (the frozen `AccountContact` has no push token, so push
+   remains fixture-only).
+2. **Performance measured (local, Z6):** on a disposable local stack
+   (`paylink-load-test`, app `b52732d`, 1,500 customers prepared through
+   `PrepareWallets` with up to 4 payments each), `scripts/workload.py`
+   scheduled 6,000 ElectroCo payments at 100/s for 60s: **6,000 admitted,
+   0 errors** in 60.7s. Per-second accepted buckets averaged 100.0/s but
+   ranged 23–135 (19 of 60 buckets below 95, so the strict every-second
+   target is reported as not met); inquiry+pay latency p50 939.2ms, p95
+   1,677.6ms, max 3,260.8ms at concurrency 100; all 6,000 eventually
+   `Completed` after a 213.2s outcome-polling phase through the `Unknown` →
+   +1m retry path. This is a local-machine measurement, not a hosted capacity
+   claim.
+3. **Hosted deployment/rollback not executed:** `.github/workflows/ci.yml`
+   defines a main-only `deploy` job on `[self-hosted, paylink-local]` and now
+   includes the always-on ElectroCo v2 payment probe (PR #65; locally
+   validated on a disposable deploy-override stack ending at wallet
+   `147.50`/`0.00`). Still missing: a registered `self-hosted`/`paylink-local`
+   runner, host `$HOME/paylink-local-deployment/.env` with a valid
+   `PAYLINK_LOGIN_JWT_SIGNING_KEY`, a hosted previous manifest, and the hosted
+   rollback rehearsal paired with Karim. K6's local disposable rehearsal
+   (`paylink-k6-rehearsal`) is the only rollback rehearsal; no hosted deploy
+   is claimed.
+4. **K6 data-ownership exceptions:** ADR 0004 records two existing boundary
    exceptions for follow-up (`JdbcPaymentStore` writes `biller_attempts`;
    `JdbcSettlementStore` joins `billers` for report reads).
-6. **Documentation/evidence defects found in A6:** `README.md` contains
-   duplicated merge paragraphs around the demo/Web app text; `scripts/demo.sh`
-   at `bff7178` fails `bash -n` (exit 2) because the `BLOCKED` heredoc at line
-   125 is unterminated and swallows later heredocs before EOF;
-   `docs/design/quality-analysis.md` retains older branch-scoped wording
-   (e.g. live callbacks off / E1-E2 on branch); and the CI domain-coverage
-   shell step sums nested package counters, printing 7,512/8,106 = 92.67%
-   compared with JaCoCo's unique package-level 1,875/2,021 = 92.78% (both
-   pass the >70% gate). All were outside the approved A6 edit list and left
-   untouched; the demo guide uses the working web UI.
-7. **Final tag/submission:** the `final` tag, tag CI verification, course
+5. **Documentation defects at `7a7e24c`:** `scripts/demo.sh` still fails
+   `bash -n` (exit 2) because the PR #59 merge left `cat <<'BLOCKED'`
+   without its closing delimiter and mixed it with `cat <<'SKIPPED'`
+   (lines 125–131); a separate small fix branch follows. `docs/release/demo.md`
+   caveats and `docs/design/quality-analysis.md` retain older branch-scoped
+   wording (e.g. publisher missing / live callbacks off) that predates PR #67.
+   The CI domain-coverage step sums package counters and passed the >70% gate
+   at 92.31% in this refresh run (7,564/8,194 domain lines).
+6. **Final tag/submission:** the `final` tag, tag CI verification, course
    PDF upload and receipt have not been done. They require separate explicit
    user approval after review/merge and must point at the approved tagged
    commit containing this evidence pack.
