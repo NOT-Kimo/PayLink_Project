@@ -39,7 +39,11 @@ void applyVelocityBlock(UUID customerId, Instant blockedUntil, AuditContext audi
 Each customer or agent wallet has one `WALLET_AVAILABLE` and one `WALLET_HELD`
 ledger account; staff need no wallet by default. `lockCustomer` returns the
 current customer snapshot and holds the lock until the caller's transaction ends.
-`AccountContact` supplies available delivery addresses to Notifications.
+`AccountContact` supplies available delivery addresses to Notifications:
+account ID, email, optional phone, and optional push token registered through
+`PUT /api/v1/me/push-token` (CUSTOMER only; the token is write-only, never
+echoed, and stored in `accounts.push_token` from V14). Notifications map the
+phone to SMS and the token to push.
 K1 uses normalized, unique login email addresses and stores BCrypt hashes in
 `accounts.password_hash`. Supply JWT signing keys and provisioned staff and
 agent credentials through local configuration.
@@ -350,6 +354,8 @@ PostgreSQL both from an empty database and from one with V1 applied.
 | V10 | Mariam Azzam | Notifications. |
 | V11 | Alaa | Settlement files, rows, and discrepancies. |
 | V12 | Mariam ElSayed | Stage B outbox after the in-app baseline. |
+| V13 | Karim | K2 audit indexes and removal of the redundant idempotency lookup index. |
+| V14 | Mariam Azzam | Optional customer push token for real push destinations. |
 
 The contracts and fixtures come first. K1 delivers V2 before Alaa's V3;
 coordinate Security/JWT dependencies with Mariam Azzam. K1's audited

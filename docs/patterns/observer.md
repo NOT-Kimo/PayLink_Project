@@ -61,8 +61,12 @@ Live check on the deployed `paylink-local` stack at `b77ea93` (run 50337132652):
 probe payment `PL-612F68B4CE314A1BA5BDD6DDCE9FC5F1` produced one published
 outbox row (`attempt_count=1`), SMS `payment.outcome.v1.COMPLETED.SMS` reached
 `SENT`, and both `paylink.notifications` and `paylink.reconciliation` queues
-had one consumer with their `paylink.events` bindings present. Push-token
-destinations remain fixture-only until `AccountContact` carries a device token.
+had one consumer with their `paylink.events` bindings present. Real push
+destinations are now wired too: V14 adds `accounts.push_token`, customers
+register it through `PUT /api/v1/me/push-token`, and
+`AccountAccessNotificationContacts` maps the stored token into
+`NotificationContact` so a Completed/Failed outcome creates a `PUSH` row
+alongside SMS when the token exists; a missing token still creates the SMS.
 
 ## Final code and tests
 

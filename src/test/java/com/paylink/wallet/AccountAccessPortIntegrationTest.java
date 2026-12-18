@@ -90,7 +90,8 @@ class AccountAccessPortIntegrationTest {
     assertAll(
         () -> assertEquals(customer.accountId(), contact.accountId()),
         () -> assertEquals(customer.email(), contact.email()),
-        () -> assertEquals(Optional.of(customer.phone()), contact.phone()));
+        () -> assertEquals(Optional.of(customer.phone()), contact.phone()),
+        () -> assertEquals(Optional.empty(), contact.pushToken()));
   }
 
   @Test
