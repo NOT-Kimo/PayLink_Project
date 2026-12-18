@@ -9,6 +9,7 @@ import com.paylink.payment.api.BillInquiryRequest;
 import com.paylink.payment.api.BillInquiryResponse;
 import com.paylink.payment.domain.BillerInquiryPort.BillerInquiry;
 import com.paylink.payment.domain.BillerInquiryPort.QuotedBill;
+import com.paylink.wallet.api.AccountAccessPort;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -21,9 +22,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 public class BillInquiryService {
 
+  private static final String CURRENCY = "EGP";
+
   private final CatalogPort catalog;
   private final FeeQuotePort feeQuotes;
   private final BillInquiryStore store;
+  private final AccountAccessPort accounts;
   private final ObjectProvider<BillerInquiryPort> billerInquiries;
   private final Clock clock;
   private final Duration quoteValidity;
@@ -32,12 +36,14 @@ public class BillInquiryService {
       CatalogPort catalog,
       FeeQuotePort feeQuotes,
       BillInquiryStore store,
+      AccountAccessPort accounts,
       ObjectProvider<BillerInquiryPort> billerInquiries,
       Clock clock,
       Duration quoteValidity) {
     this.catalog = Objects.requireNonNull(catalog);
     this.feeQuotes = Objects.requireNonNull(feeQuotes);
     this.store = Objects.requireNonNull(store);
+    this.accounts = Objects.requireNonNull(accounts);
     this.billerInquiries = Objects.requireNonNull(billerInquiries);
     this.clock = Objects.requireNonNull(clock);
     this.quoteValidity = Objects.requireNonNull(quoteValidity);
@@ -47,7 +53,10 @@ public class BillInquiryService {
   }
 
   @Transactional
-  public BillInquiryResponse inquire(UUID customerId, BillInquiryRequest request) {
+  public BillInquiryResponse inquire(
+      UUID actorAccountId, String actorRole, UUID customerId, BillInquiryRequest request) {
+    Objects.requireNonNull(actorAccountId);
+    Objects.requireNonNull(actorRole);
     Objects.requireNonNull(customerId);
     if (request == null
         || request.billerCode() == null
@@ -56,6 +65,14 @@ public class BillInquiryService {
         || request.serviceCode().isBlank()
         || request.inputs() == null) {
       throw new InvalidInquiryException("Biller, service and inputs are required");
+    }
+    var customer =
+        accounts
+            .findById(customerId)
+            .filter(account -> "CUSTOMER".equals(account.role()))
+            .orElseThrow(CustomerNotFoundException::new);
+    if (!"ACTIVE".equals(customer.status()) || customer.restriction().isPresent()) {
+      throw new CustomerBlockedException();
     }
 
     CatalogResolution resolution =
@@ -96,7 +113,7 @@ public class BillInquiryService {
         new BillInquiryStore.BillInquiry(
             quoteId,
             customerId,
-            customerId,
+            actorAccountId,
             service.serviceId(),
             resolution.normalizedInputs(),
             quoted.billerReference(),
@@ -113,6 +130,7 @@ public class BillInquiryService {
         billAmount.toPlainString(),
         money(feeQuote.fee()).toPlainString(),
         money(feeQuote.total()).toPlainString(),
+        CURRENCY,
         expiresAt);
   }
 
@@ -129,6 +147,18 @@ public class BillInquiryService {
   public static class InquiryNotFoundException extends RuntimeException {
     public InquiryNotFoundException() {
       super("Biller service not found");
+    }
+  }
+
+  public static class CustomerNotFoundException extends RuntimeException {
+    public CustomerNotFoundException() {
+      super("Customer not found");
+    }
+  }
+
+  public static class CustomerBlockedException extends RuntimeException {
+    public CustomerBlockedException() {
+      super("Customer account is blocked");
     }
   }
 

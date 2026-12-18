@@ -49,7 +49,8 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest(
     properties = {
       "paylink.payments.dispatch-enabled=false",
-      "paylink.payments.dispatch-deadline=42s"
+      "paylink.payments.dispatch-deadline=42s",
+      "paylink.billers.inquiry.fixture-enabled=true"
     })
 @Testcontainers
 class PaymentDispatchRecoveryTest {

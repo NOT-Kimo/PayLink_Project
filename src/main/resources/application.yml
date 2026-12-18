@@ -57,7 +57,7 @@ paylink:
     retry-poll-interval: ${PAYLINK_PAYMENT_RETRY_POLL_INTERVAL:30s}
   billers:
     inquiry:
-      fixture-enabled: ${PAYLINK_BILLER_INQUIRY_FIXTURE_ENABLED:true}
+      fixture-enabled: ${PAYLINK_BILLER_INQUIRY_FIXTURE_ENABLED:false}
     fixture:
       bill-amount: ${PAYLINK_BILLER_FIXTURE_BILL_AMOUNT:350.00}
   registration:

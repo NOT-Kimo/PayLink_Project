@@ -1,18 +1,16 @@
 # Phase 2 Evidence Index
 
-**Snapshot:** 2026-12-18. `origin/main` is `1920037`, the merge commit for PR
-#61 (`feat/a3-callback-activation`, TopUpNet callback route active by default
-with HC6 end-to-end evidence), after PR #60 (`feat/demo-payment-flip`,
-`6c303eb`) and PR #58 (`feat/settlement-lookup`, production
-`JdbcPaymentLookup` with V11 reconciliation enabled by default, `27d6649`),
-after PR #57 (K6 data ownership ADR and rollback evidence, `55d3fa0`), PR #56
-(K5 completion / HC4 acceptance, `8220f38`), PR #55 (E4 timeout/retry worker,
-`f64ad9d`), PR #54 (E4 result resolution, `02a25a6`), PR #53 (E3 dispatch,
-`c2a2fce`), PR #52 (E6 docs, `ead4a00`) and PR #33 (`feat/payment-lifecycle`,
-`5f2c032`). The E4 Support payment view is on `feat/support-payment-view`
-(red `f0648f6`, green `95a12b4`, docs `d9ae8a0`, synced with `6c303eb` as
-`1c7cc2f` and with `1920037` in this merge). Commit links below are immutable
-GitHub links; local file links point to files present on the branch/main.
+**Snapshot:** 2026-12-18. `origin/main` is `56263e0`, merging PR #62
+(`feat/notification-broker-consumer` prep), PR #59 (`feat/demo-payment`) and
+PR #63 (`feat/support-payment-view`, E4 Support payment view; red `f0648f6`,
+green `95a12b4`, docs `d9ae8a0`), after PR #61 (`feat/a3-callback-activation`,
+HC6 proven, `1920037`), PR #60 (`feat/demo-payment-flip`, `6c303eb`), PR #58
+(`feat/settlement-lookup`, `27d6649`), PR #57 (`55d3fa0`), PR #56 (`8220f38`),
+PR #55 (`f64ad9d`), PR #54 (`02a25a6`), PR #53 (`c2a2fce`), PR #52 (`ead4a00`)
+and PR #33 (`5f2c032`). The E1/E2 gap slice is on `feat/e1-e2-gaps` (red
+`966b523`, green `1d8d63e`, synced with `56263e0` as `fb7c2ec`). Commit links
+below are immutable GitHub links; local file links point to files present on
+the branch/main.
 
 ## Tested heads and validation
 
@@ -28,6 +26,7 @@ GitHub links; local file links point to files present on the branch/main.
 | working tree on `feat/payment-unknown-retry` | E4 timeout to `Unknown` + status-query retry (base `bd894dc`, red `9aaf992`) | Focused `UnknownRetryTest,PaymentResolutionTest,PaymentDispatchApiTest,PaymentDispatchRecoveryTest`; full `verify -B` | 17/17 focused; **349/349** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Timeout/retry evidence](evidence.md) / prompt log |
 | working tree on `feat/settlement-lookup` | E4 settlement lookup + V11 enabled by default (base `f64ad9d`, red `d22db76`) | Focused `SettlementLookupTest,SettlementReportTest`; full `verify -B` | 20/20 focused; **353/353** full, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [Settlement lookup evidence](evidence.md) / prompt log |
 | working tree on `feat/support-payment-view` | E4 Support payment view (base `27d6649`, red `f0648f6`, green `95a12b4`, docs `d9ae8a0`, synced with `6c303eb` as `1c7cc2f` and with `1920037` in the merge) | Focused `SupportPaymentApiTest,PaymentStatusApiTest,SettlementReportTest`; full `verify -B` on the green tree, re-run on the `6c303eb` tree and on the merged `1920037` tree | 27/27 focused set; **362/362** full on the pre-PR-#61 tree, 0 failures/errors/skips; **363/363** on the merged `1920037` tree (PR #61 adds `TopUpCallbackEndToEndTest`); coverage met; `target/app.jar` built; BUILD SUCCESS all runs | [Support payment evidence](evidence.md) / prompt log |
+| working tree on `feat/e1-e2-gaps` | E1/E2 gaps (base `1920037`, red `966b523`, green `1d8d63e`, synced with `56263e0` as `fb7c2ec`) | Focused inquiry/agent/real-biller/audit/daily-limit set; full `verify -B` before merge and on the merged tree | Red 28 run, 9 failures, 2 errors (daily-limit proof passed 1/1); green focused 29/29; **367/367** full pre-merge, **380/380** full merged, 0 failures/errors/skips; coverage met; `target/app.jar` built; BUILD SUCCESS | [E1/E2 evidence](evidence.md) / prompt log |
 | `0227679` | PR #33 status read | Focused `PaymentStatusApiTest` + admission + replay; full `verify -B` | 18/18 focused; **310/310** full; coverage met; JAR built | PR #33 evidence / prompt log |
 | `8b9a9b1` | PR #33 state machine | Focused state machine + admission + replay; full `verify -B` | 16/16 focused; **304/304** full; coverage met; JAR built | PR #33 evidence / prompt log |
 | `a826c66` | PR #33 customer admission | Focused admission + replay; full `verify -B` | 12/12 focused; **256/256** full; coverage met; JAR built | PR #33 evidence / prompt log |
@@ -71,6 +70,7 @@ required flow is not implemented yet.
 | ElectroCo v2 | [`711ff4f`](https://github.com/NOT-Kimo/PayLink_Project/commit/711ff4f) | [`057043e`](https://github.com/NOT-Kimo/PayLink_Project/commit/057043e) | Mock 6 failed; green targeted 10/10 + 9/9, full 290/290 |
 | A3 callback activation (HC6) | [`6b3d6f2`](https://github.com/NOT-Kimo/PayLink_Project/commit/6b3d6f2) | [`0d59b97`](https://github.com/NOT-Kimo/PayLink_Project/commit/0d59b97) | Red 1 failed (expected 401, callbacks disabled returned 404); green 17/17 focused, mock 6/6, full 358/358 |
 | TopUpNet callback + V9 | — | [`6a9420a`](https://github.com/NOT-Kimo/PayLink_Project/commit/6a9420a) | `TopUpCallbackTest` 12/12, mock 6/6, full 281/281 (prompt log) |
+| E1/E2 gaps (currency, agent inquiry, real biller, velocity audit, daily-limit race) | [`966b523`](https://github.com/NOT-Kimo/PayLink_Project/commit/966b523) | [`1d8d63e`](https://github.com/NOT-Kimo/PayLink_Project/commit/1d8d63e) | Red 28 run, 9 failed, 2 errors (daily-limit proof 1/1); green focused 29/29, full 367/367 pre-merge and 380/380 merged |
 | K5 audit rollback proof | regression proof | [`8003b75`](https://github.com/NOT-Kimo/PayLink_Project/commit/8003b75), [`b2aad61`](https://github.com/NOT-Kimo/PayLink_Project/commit/b2aad61) | 5/5 cases, no production fix; full 274/274 and later 286/286 |
 
 ## Architecture and pattern notes (E6)
@@ -102,8 +102,10 @@ required flow is not implemented yet.
    are not implemented; only broker infrastructure exists.
 3. A complete new-biller acceptance test is still missing; ElectroCo v2 proves
    the integration-and-config-only change scope but not full onboarding.
-4. Velocity block updates account block fields but does not append an
-   `audit_events` row; an audited block remains follow-up.
+4. Velocity blocks now append an `ACCOUNT_VELOCITY_BLOCKED` audit row only when
+   applied, and concurrent same-day payments are proven against the daily limit
+   on `feat/e1-e2-gaps`; both remaining E1/E2 gaps are closed there (pending
+   merge).
 5. No latency or throughput benchmark has been measured; do not infer
    performance numbers from test durations.
 6. Hosted deployment/rollback is still not executed: no self-hosted
