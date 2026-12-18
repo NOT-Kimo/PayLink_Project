@@ -438,6 +438,15 @@ class PaymentAdmissionApiTest {
             """,
             customer.accountId(),
             "pay-velocity-01");
+    Map<String, Object> velocityAudit =
+        jdbc.queryForMap(
+            """
+            SELECT actor_type, actor_account_id, subject_type, reason, correlation_id,
+                   metadata::text AS metadata
+            FROM audit_events
+            WHERE action = 'ACCOUNT_VELOCITY_BLOCKED' AND subject_id = ?
+            """,
+            customer.accountId());
 
     assertAll(
         () -> assertEquals("ACCOUNT_BLOCKED", error.required("code").asString()),
@@ -464,7 +473,12 @@ class PaymentAdmissionApiTest {
         () -> assertThat(balance(customer.walletId(), "WALLET_HELD")).isEqualByComparingTo("0.00"),
         () -> assertEquals("COMPLETED", idempotency.get("status")),
         () -> assertEquals(403, idempotency.get("response_status")),
-        () -> assertEquals(paymentId, idempotency.get("payment_id")));
+        () -> assertEquals(paymentId, idempotency.get("payment_id")),
+        () -> assertEquals("CUSTOMER", velocityAudit.get("actor_type")),
+        () -> assertEquals(customer.accountId(), velocityAudit.get("actor_account_id")),
+        () -> assertEquals("ACCOUNT", velocityAudit.get("subject_type")),
+        () -> assertEquals("Payment admission", velocityAudit.get("reason")),
+        () -> assertTrue(velocityAudit.get("metadata").toString().contains("VELOCITY")));
   }
 
   @Test

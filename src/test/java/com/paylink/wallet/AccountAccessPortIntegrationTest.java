@@ -161,6 +161,22 @@ class AccountAccessPortIntegrationTest {
         () ->
             assertEquals(
                 Optional.of(blockedUntil), access.restriction().orElseThrow().expiresAt()));
+    Map<String, Object> audit =
+        jdbc.queryForMap(
+            """
+            SELECT actor_type, actor_account_id, subject_type, reason, correlation_id,
+                   metadata::text AS metadata
+            FROM audit_events
+            WHERE action = 'ACCOUNT_VELOCITY_BLOCKED' AND subject_id = ?
+            """,
+            customer.accountId());
+    assertAll(
+        () -> assertEquals("SYSTEM", audit.get("actor_type")),
+        () -> assertEquals(null, audit.get("actor_account_id")),
+        () -> assertEquals("ACCOUNT", audit.get("subject_type")),
+        () -> assertEquals("Velocity limit", audit.get("reason")),
+        () -> assertEquals(null, audit.get("correlation_id")),
+        () -> assertTrue(((String) audit.get("metadata")).contains("\"source\": \"VELOCITY\"")));
   }
 
   @Test
@@ -173,6 +189,12 @@ class AccountAccessPortIntegrationTest {
     accountAccess().applyVelocityBlock(customer.accountId(), blockExpiry(), systemAuditContext());
 
     assertEquals(before, restrictionColumns(customer.accountId()));
+    assertEquals(
+        0,
+        jdbc.queryForObject(
+            "SELECT count(*) FROM audit_events WHERE action = 'ACCOUNT_VELOCITY_BLOCKED' AND subject_id = ?",
+            Integer.class,
+            customer.accountId()));
   }
 
   @Test
@@ -193,6 +215,12 @@ class AccountAccessPortIntegrationTest {
             "SELECT is_blocked FROM accounts WHERE id = ?",
             Boolean.class,
             disabledCustomer.accountId()));
+    assertEquals(
+        0,
+        jdbc.queryForObject(
+            "SELECT count(*) FROM audit_events WHERE action = 'ACCOUNT_VELOCITY_BLOCKED' AND subject_id = ?",
+            Integer.class,
+            disabledCustomer.accountId()));
   }
 
   @Test
@@ -206,6 +234,12 @@ class AccountAccessPortIntegrationTest {
     assertFalse(
         jdbc.queryForObject(
             "SELECT is_blocked FROM accounts WHERE id = ?", Boolean.class, agent.accountId()));
+    assertEquals(
+        0,
+        jdbc.queryForObject(
+            "SELECT count(*) FROM audit_events WHERE action = 'ACCOUNT_VELOCITY_BLOCKED' AND subject_id = ?",
+            Integer.class,
+            agent.accountId()));
   }
 
   @Test

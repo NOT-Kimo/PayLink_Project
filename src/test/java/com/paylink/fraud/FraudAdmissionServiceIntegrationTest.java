@@ -142,7 +142,29 @@ class FraudAdmissionServiceIntegrationTest {
         () -> assertThat(row.get("blocked_by_account_id")).isNull(),
         () ->
             assertThat(((Timestamp) row.get("blocked_until")).toInstant())
-                .isEqualTo(expectedBlockedUntil));
+                .isEqualTo(expectedBlockedUntil),
+        () ->
+            assertThat(
+                    jdbc.queryForMap(
+                        """
+                        SELECT actor_type, actor_account_id, subject_type, reason, correlation_id,
+                               metadata::text AS metadata
+                        FROM audit_events
+                        WHERE action = 'ACCOUNT_VELOCITY_BLOCKED' AND subject_id = ?
+                        """,
+                        customerId))
+                .containsEntry("actor_type", "CUSTOMER")
+                .containsEntry("actor_account_id", customerId)
+                .containsEntry("subject_type", "ACCOUNT")
+                .containsEntry("reason", "Velocity limit exceeded")
+                .containsEntry("correlation_id", "fraud-admission-test")
+                .hasEntrySatisfying(
+                    "metadata",
+                    value ->
+                        assertThat((String) value)
+                            .contains("\"source\": \"VELOCITY\"")
+                            .contains("\"reasonCode\": \"VELOCITY_LIMIT\"")
+                            .contains(expectedBlockedUntil.toString())));
   }
 
   @Test
