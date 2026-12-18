@@ -2731,3 +2731,202 @@ and an adjustable clock, so HC2 is recorded as partial in the evidence
 index. Remaining E4 work: `PaymentLookupPort.listForSettlement`, the
 Support read endpoint, the `PaymentOutcome.v1` after-commit publisher,
 and enabling callbacks/reconciliation by default.
+
+## K6 - data ownership and rollback evidence
+
+On 2026-12-18, branch `docs/k6-ownership` (from `origin/main` at
+`8220f38e180626c8986496afd22f82c0fbb47f66`) added
+[ADR 0004 - data ownership](../adr/0004-data-ownership.md). The ADR compares
+one owner per table through public ports with shared writes/direct table
+access, chooses one owner per table, documents the money transaction boundary,
+the customer -> wallet and payment -> wallet/hold lock orders, physical
+foreign keys versus repository ownership, tested failure behavior, trade-offs
+and the two current boundary exceptions (`JdbcPaymentStore` writing
+`biller_attempts`; `JdbcSettlementStore` joining `billers` for report reads).
+
+### Migration evidence
+
+Java 21 (Temurin `21.0.13.1+2`, extracted to the temp OpenCode directory) was
+used for the targeted migration checks:
+
+```powershell
+$env:JAVA_HOME='C:\Users\PC\AppData\Local\Temp\opencode\paylink-jdk21\jdk-21.0.13.1+2'
+$env:Path="$env:JAVA_HOME\bin;$env:Path"
+.\mvnw.cmd "-Dtest=LedgerPaymentForeignKeyMigrationTest,PaymentMigrationTest,FeeAdminApiTest,NotificationStoreIntegrationTest" test -B
+```
+
+Observed result: **42 tests passed, 0 failures, 0 errors, 0 skipped**, `BUILD
+SUCCESS` in 1m42s (`k6-migration-tests-java21.log`):
+
+| Class | Tests |
+|---|---:|
+| `LedgerPaymentForeignKeyMigrationTest` | 16 passed |
+| `PaymentMigrationTest` | 6 passed |
+| `FeeAdminApiTest` | 12 passed |
+| `NotificationStoreIntegrationTest` | 8 passed |
+
+- Fresh database: Flyway applied V1 through V10 in version order; the log shows
+  `Migrating schema "public" to version "1 - init"` through `"10 -
+  notifications"`; the test asserts the exact history order `1,2,3,4,5,6,7,8,9,10`
+  and calls `flyway.validate()`.
+- Saved V1 upgrade: separate schema `k4_v8_upgrade_from_1` applied V1 only
+  (`migrationsExecuted == 1`), then upgraded through V2-V10 in order
+  (`Successfully applied 9 migrations ... now at version v10`), `validate()`
+  succeeded, and a repeat migrate applied zero changes (`Schema ... is up to
+  date. No migration necessary.`). Separate `z1_upgrade` and `z2_upgrade`
+  V1-to-V10 tests also validated and repeated with zero migrations. The V7
+  upgrade schema `k4_v8_upgrade_from_7` applied V8-V10, validated, preserved
+  existing valid links and repeated with zero changes.
+- Neither V1 nor any applied migration was changed: `git diff --exit-code
+  origin/main -- src/main/resources/db/migration` exited 0 (empty diff) and no
+  new migration was added by this branch.
+
+### Local rollback rehearsal
+
+**No hosted deployment occurred.** There is no registered
+`self-hosted`/`paylink-local` runner, no hosted deployment manifest and no
+`paylink-local` stack or volume on this host. The rehearsal below is a local
+disposable run only, using isolated Compose project
+`paylink-k6-rehearsal` (not the production-like `paylink-local` project).
+The commands and results were real; no hosted deploy is claimed.
+
+- Previous commit/image tag: `f64ad9d59382e462c7ce24dc8be2b536472a9a50`
+  (`f64ad9d`, main before PR #56).
+- Candidate commit/image tag: `8220f38e180626c8986496afd22f82c0fbb47f66`
+  (`8220f38`, current main app code; this docs branch changes only docs).
+- Configuration: temporary `.env` copied from the repository `.env.example`
+  (SHA-256 `a4510ccbdc0c663c5b7d22b4f7db4e349b17dfffcfa7d727e6dcf6fe21f60074`;
+  no new secrets committed), plus temporary `.release.env` selecting the image
+  tag. The base + `docker-compose.deploy.yml` override were used.
+- Images built locally by the deploy override (`docker compose ... build app
+  electroco aquaco topupnet`), not loaded from a hosted artifact:
+
+| Image | Previous `f64ad9d` image ID | Candidate `8220f38` image ID |
+|---|---|---|
+| `paylink-app` | `sha256:870eb267bc5ef9747826476ca40b2028190777cf5ce9fd6b5b068bdacca21c24` | `sha256:8e2d3495a7f82dd4d4cdb04b962895eb02eb1b81955f2ca952d32ec967613a5b` |
+| `paylink-electroco` | `sha256:0d7b1e795de92ee024a5c704515ffbde9e38be86f328d024430c1b4a69cff949` | `sha256:fb5895aa6e445d39cf5c4a5fbbd3ed256fb15b6ddad07729e1aaa7521dc62f6a` |
+| `paylink-aquaco` | `sha256:0610736f4968dfe2d1b2327c569640ba472f64a5af7b3ee5e70f7bf9990cd8e7` | `sha256:3b17be05bb7882ee92dbd3b69afd957419fc28369a3accc634ef46860fcfb8c9` |
+| `paylink-topupnet` | `sha256:92f8dcba042db9515ffc0849f56885c3468ace2c2571e73ec45fcbd7d1789b40` | `sha256:435f906acc04113b13b67e05d0df256dcee2f6565bb826e0c4f111a7870e6d47` |
+
+Pinned infrastructure images: `postgres:16-alpine`
+`sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf`;
+`rabbitmq:4-management-alpine`
+`sha256:edcee80e7b2a6c010fcd8b243e3b70b92fa1f2785abcaac73d54cee3f2028d3b`.
+
+Local Docker Desktop detail: the first `up` attempt failed because
+`rabbitmq:4-management-alpine` exited with
+`Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces`. A temporary
+override outside the repository added `tmpfs: /var/lib/rabbitmq` for the
+rehearsal only; after that all six services became healthy. This is a local
+Windows Docker Desktop workaround; no repository Compose file was changed.
+
+Steps and observed results:
+
+1. Started the previous `f64ad9d` stack on project `paylink-k6-rehearsal`
+   with volume `paylink-k6-rehearsal_pgdata`; all six services reported
+   healthy. Probes: `/actuator/health` returned `UP`; `/v3/api-docs` returned
+   OpenAPI `3.1.0`.
+2. Seeded one synthetic customer through the HTTP API: register
+   (`k6.rehearsal@example.test`, account
+   `0d09d960-eea2-44e6-a35a-704a1fb9dec6`, wallet
+   `2ca742a3-272c-4e01-a984-fe3830a17535`), login, card top-up `500.00`
+   (`demo-approved`, top-up `7ad0545f-ec74-4515-a41f-b8cc165079a3`).
+   `GET /api/v1/wallet` returned `500.00` available / `0.00` held and
+   `GET /api/v1/wallet/transactions` returned one `TOPUP` of `500.00`.
+3. Captured the before snapshot: Flyway versions/checksums 1-10, account and
+   wallet rows, ledger-derived balances, journal
+   `4bbb6690-8c8a-4169-942c-9d4222d03077` (`TOPUP`, key
+   `TOPUP:7ad0545f-ec74-4515-a41f-b8cc165079a3`), entries
+   `5c629802-a869-446a-bc6b-2ef18ac4223d` and
+   `d0d33883-3b32-4064-8017-b05c09c0caed`, audit
+   `bc41596b-c1d0-4ffa-836d-3ac2b3646077` (`TOPUP_COMPLETED`), idempotency
+   claim `4cc3efa9-a4cc-4a35-a560-46352c82d611`; counts
+   `journals=1, entries=2, topups=1, audits=1, idempotency=1, holds=0`.
+4. Deployed the candidate `8220f38` images with `up -d --no-build --wait`
+   retaining the same PostgreSQL volume. All six services became healthy;
+   `/actuator/health` returned `UP`, `/v3/api-docs` returned OpenAPI `3.1.0`;
+   the same synthetic login/wallet/transactions returned the same `500.00`
+   available, `0.00` held and the same top-up reference/time. Candidate DB
+   values for wallet/ledger/top-up/audit/idempotency were identical to the
+   before snapshot; Flyway remained at V10 with the same checksums.
+5. Rolled back by setting `PAYLINK_IMAGE_TAG=f64ad9d` and running
+   `up -d --no-build --wait` on the same project/volume (no volume removal).
+   All six services became healthy on the previous image tags; health `UP`,
+   OpenAPI `3.1.0`, wallet `500.00` / `0.00`, and the same transaction
+   reference/time. The full after-rollback DB snapshot was byte-identical to
+   the before snapshot (SHA-256
+   `060B78EE8450D8E3166A1654579F45922752BDACBCB32E7916C598493EE02616`,
+   diff count 0). Volume mount confirmed
+   `paylink-k6-rehearsal_pgdata -> /var/lib/postgresql/data`.
+6. Schema compatibility: candidate added no Flyway migration, so both commits
+   use V1-V10 and the previous `f64ad9d` application started healthy and
+   validated the same schema after rollback. No schema rollback was needed.
+   For a future breaking migration, Flyway is forward-only and rollback would
+   require an explicit, approved `pg_dump` backup before deploy and a rehearsed
+   restore; never improvise a restore during an incident.
+7. Cleanup: `docker compose ... down --remove-orphans` (without `-v`) removed
+   containers and the project network; the disposable volume
+   `paylink-k6-rehearsal_pgdata` was then removed explicitly with
+   `docker volume rm`; local rehearsal image tags were removed. No
+   `paylink-k6-rehearsal` container or volume remains. Logs/snapshots remain in
+   the OpenCode temp directory, not in the repository.
+
+### Pair-work notes
+
+**Wallet validation walkthrough prepared for ElSayed** (prepared notes; this
+AI session did not claim a live human pairing session):
+
+1. Start a disposable app/database, register a synthetic customer, login and
+   card top-up `500.00`; `GET /api/v1/wallet` must show `500.00` available /
+   `0.00` held.
+2. Create two quotes and submit two `352.50` payments concurrently through
+   `POST /api/v1/payments` with separate idempotency keys. Exactly one must
+   hold; the other must return `422 INSUFFICIENT_FUNDS` and persist `Rejected`.
+   While pending, wallet must show `147.50` available / `352.50` held.
+3. Confirm the winner through `PaymentResultPort`; the hold becomes
+   `CAPTURED`, one balanced `CAPTURE` journal exists, the wallet stays
+   `147.50` / `0.00`, replay returns `DUPLICATE`, and no negative balance or
+   duplicate journal exists. A refused payment instead releases the hold
+   through `HOLD_RELEASED` and returns the `352.50` to available.
+4. Lock choice: admission locks the customer before the funding wallet and
+   reads the ledger-derived balance only after the wallet lock; resolution
+   locks the payment before the funding wallet and hold. This serializes
+   competing admissions and keeps lock order consistent across admission,
+   resolution and top-up.
+5. One real AI correction from the evidence: in the K4 top-up tests, the
+   first run showed disabled and blocked agent-cash targets both wrongly
+   returning `201`; the store's target status/block check was added and the
+   test then passed. A separate test-helper correction stopped pre-rounding
+   `352.501` before the wallet call so the three-decimal rejection is actually
+   tested.
+
+**Exact links for Alaa:**
+
+- ADR: [ADR 0004 - data ownership](../adr/0004-data-ownership.md)
+- HC4: [hard case 4](../context/hard-cases.md),
+  [HC4 row in evidence-index](evidence-index.md#hard-cases-brief-section-27),
+  [Hc4ConcurrentPaymentAcceptanceTest](../../src/test/java/com/paylink/payment/Hc4ConcurrentPaymentAcceptanceTest.java),
+  [full HC4 acceptance](evidence.md#k5---combined-completion-measured-audit-completeness-and-funded-load-fixture)
+- Coverage: [Z4 build/coverage/API checks](evidence.md#z4---build-coverage-and-api-checks-hosted-build-gate),
+  [quality analysis](../design/quality-analysis.md),
+  [JaCoCo gate in pom.xml](../../pom.xml),
+  [CI coverage step](../../.github/workflows/ci.yml), and the K5 combined
+  result **1746/1879 domain lines (92.92%)**
+- Audit: [K5 measured audit completeness](evidence.md#k5---combined-completion-measured-audit-completeness-and-funded-load-fixture),
+  [K5 audit-insert failure rollback](evidence.md#k5---audit-insert-failure-rollback-initial-regression-proof),
+  [K5 top-up/release audit-insert failure](evidence.md#k5---top-up-and-release-audit-insert-failure-regression-proof),
+  [AuditCompletenessIntegrationTest](../../src/test/java/com/paylink/wallet/AuditCompletenessIntegrationTest.java),
+  [WalletAuditRollbackIntegrationTest](../../src/test/java/com/paylink/wallet/WalletAuditRollbackIntegrationTest.java),
+  [audit/idempotency ports in contracts](contracts.md#public-ports)
+
+### K6 blockers and status
+
+- **Hosted deploy/rollback remains blocked:** no `self-hosted`/`paylink-local`
+  runner, host `.env` or previous hosted manifest exists; this evidence is a
+  local disposable rehearsal only.
+- **Local Windows Docker Desktop RabbitMQ workaround:** recorded above; a
+  normal local Compose run on this host may need the same tmpfs/volume fix.
+- **Human pairing session:** the walkthrough and links are prepared; actual
+  human practice with ElSayed/Alaa remains to be signed off separately.
+- No payment/demo/notification code, CI workflow, shared Compose/YAML hotspot,
+  README or Flyway migration was edited.
