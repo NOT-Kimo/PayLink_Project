@@ -182,3 +182,11 @@ Append to `docs/phase-2/evidence.md` (Z5 section) and keep the job URL:
    50328439706) and `b77ea93` (run 50337132652) deployed automatically on
    `paylink-local-wsl`. The current manifest is `b77ea93` with V12/Stage B
    broker flags enabled by Compose.
+6. **A4 settlement input:** base Compose mounts the named volume
+   `settlement-files` at `/app/settlement-files` and sets
+   `PAYLINK_SETTLEMENT_DIR=/app/settlement-files`; the scan cron is
+   `PAYLINK_RECONCILIATION_CRON` (default nightly `0 0 1 * * *`, Africa/Cairo).
+   Copy a settlement CSV into the running app container with
+   `docker compose --project-name paylink-local ... cp <file> app:/app/settlement-files/`;
+   the named volume keeps the input across app-only redeploys and rollback.
+   See `docs/release/demo.md` for the optional A4 demo.

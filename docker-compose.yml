@@ -19,6 +19,8 @@ services:
     build: .
     ports:
       - "${SERVER_PORT:-8080}:${SERVER_PORT:-8080}"
+    volumes:
+      - settlement-files:/app/settlement-files
     depends_on:
       db:
         condition: service_healthy
@@ -73,6 +75,8 @@ services:
       PAYLINK_NOTIFICATIONS_BROKER_ENABLED: ${PAYLINK_NOTIFICATIONS_BROKER_ENABLED:-true}
       PAYLINK_RECONCILIATION_BROKER_ENABLED: ${PAYLINK_RECONCILIATION_BROKER_ENABLED:-true}
       PAYLINK_EVENTS_RELAY_ENABLED: ${PAYLINK_EVENTS_RELAY_ENABLED:-true}
+      PAYLINK_SETTLEMENT_DIR: ${PAYLINK_SETTLEMENT_DIR:-/app/settlement-files}
+      PAYLINK_RECONCILIATION_CRON: "${PAYLINK_RECONCILIATION_CRON:-0 0 1 * * *}"
 
   electroco:
     build: ./mock-billers/electroco
@@ -133,3 +137,4 @@ services:
 
 volumes:
   pgdata:
+  settlement-files:

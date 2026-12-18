@@ -1,11 +1,13 @@
 # Phase 2 Evidence Index
 
-**Snapshot:** 2026-12-18. `origin/main` is `e650609`, the merge commit for
-PR #74 (`docs/e5-evidence-cleanup`, docs cleanup `5ff5368`), after PR #73
+**Snapshot:** 2026-12-18. `origin/main` is `d8ede56`, the merge commit for
+PR #77 (`feat/k2-audit-indexes`, K2 V13 audit-index migration and RabbitMQ
+tmpfs compatibility), after PR #76 (`docs/z2-z3-stage-b-docs`), PR #75
+(`docs/e6-final-evidence-refresh`), PR #74
+(`docs/e5-evidence-cleanup`, docs cleanup `5ff5368`), after PR #73
 (`feat/payment-event-outbox`, E5 V12 transactional outbox, confirm/retry
 relay and Stage B broker consumers: red `b5491df`, green `ee6b189`, docs
-`6054289`, sync merges `5269f18` and `56c629f`, merge `b77ea93`; application
-code unchanged by the PR #74 docs merge), after PR #72
+`6054289`, sync merges `5269f18` and `56c629f`, merge `b77ea93`), after PR #72
 (`docs/z5-real-deployment`, real Z5 deployment and rollback evidence, docs
 `1855e16`, merge `39ead82`), PR #71 (`feat/agent-assisted-payment`,
 agent-assisted payment admission, red `ba054ad`, green `8593d5a`, sync
@@ -50,6 +52,26 @@ on `b77ea93` also passed `build` (8m23s) and `Deploy to local host` on
 `PL-612F68B4CE314A1BA5BDD6DDCE9FC5F1` `Completed`, wallet `147.50`/`0.00`,
 manifest recorded).
 
+**A4 Stage B finish (2026-12-18, local branch `feat/a4-stage-b-finish` awaiting
+approval):** base Compose mounts the named volume `settlement-files` at
+`/app/settlement-files`, sets `PAYLINK_SETTLEMENT_DIR=/app/settlement-files`
+and `PAYLINK_RECONCILIATION_CRON` (default nightly `0 0 1 * * *`), and ships
+the synthetic sample `docs/release/ELECTROCO-2026-12-14.csv.example`; demo
+guide, runbook and A4 evidence are updated. Disposable stack
+`paylink-a4-smoke` imported the sample through the cron scan (`PROCESSED`,
+`new=true`), published the `SettlementFileReady` outbox row (`attempt_count=1`),
+delivered it to the `paylink.reconciliation` consumer with empty DLQ, returned
+the Support report (`recordCount=1`, `discrepancyCount=1`,
+`MISSING_LOCAL_PAYMENT`/`OPEN`), and a replay scan returned `new=false` with
+all counts unchanged (`1/1/1/1`); stack and volumes removed.
+
+**PR #77 main update (2026-12-18):** `d8ede56` merges K2
+`V13__k2_audit_indexes.sql` (drops the redundant
+`idempotency_records_lookup_idx`, adds `audit_events (occurred_at DESC, id DESC)`
+and `actor_account_id` indexes) and the RabbitMQ `/var/lib/rabbitmq` tmpfs fix;
+V13 was validated on synced branch head `5766b52` with **414/414** local tests,
+Spotless clean, coverage met and `target/app.jar` built.
+
 **Z5 deployment update (2026-12-18):** on `main` `61dc73b`, run
 [50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454)
 deployed on the self-hosted runner `paylink-local-wsl` and the rollback drill
@@ -60,6 +82,7 @@ passed on `paylink-local`, completed by Mariam Azzam; see
 
 | Tested SHA | Tree / scope | Validation actually run | Result | Source |
 |---|---|---|---|---|
+| `d8ede56` (PR #77 merge; V13 validated on branch head `5766b52`, merged over PR #73–#76) | K2 V13 audit indexes (`V13__k2_audit_indexes.sql`) and RabbitMQ tmpfs compatibility; also the A4 Compose settlement-dir/sample work on local `feat/a4-stage-b-finish` (no Java change) | Branch full `.\mvnw.cmd verify -B` on `5766b52` (V12+V13); plain `docker compose` six-service health; A4 disposable `paylink-a4-smoke` live smoke | **414 tests, 0 failures, 0 errors, 0 skipped**, Spotless 327 files clean, coverage gate met, `target/app.jar` built (BUILD SUCCESS in 10m52s); A4 smoke imported `ELECTROCO-2026-12-14.csv` `PROCESSED`, outbox row published (`attempt_count=1`), broker consumer processed, DLQ empty, Support report returned 1 record/1 `MISSING_LOCAL_PAYMENT` discrepancy, replay `new=false` and counts stayed `1/1/1/1`; stack removed | [K2/A4 evidence](evidence.md) / prompt log |
 | `b77ea93` (`origin/main` merge of PR #73; tree equal to PR head `56c629f`, application code identical to tested `5269f18`) | E5 V12 transactional outbox (PDF E5 p.7): `outbox_events`, `OutboxPort` enqueue for `PaymentOutcome.v1` and `SettlementFileReady.v1`, confirm/retry relay, notification cutover and reconciliation broker consumer; red `b5491df`, green `ee6b189`, docs `6054289`, sync merges `5269f18` (PR #70/#71) and `56c629f` (PR #72 docs) | Red `OutboxDeliveryTest` 5 failures (missing V12); focused `OutboxDeliveryTest` 5/5; listener/config tests 9/9; merged focused set 19/19; full `.\mvnw.cmd verify -B` on merged tree `5269f18` and on the PR #72 docs-synced tree (Java 25.0.2, Docker/Testcontainers); `docker compose config --quiet`; disposable Compose smoke; hosted CI on PR #73 | Focused **19/19** merged; full **412 tests, 0 failures, 0 errors, 0 skipped** across 78 Surefire XML reports; Spotless 326 files clean; JaCoCo domain LINE **1,939 / 2,094 = 92.60%**; coverage gate met; `target/app.jar` built (71,337,559 bytes); **BUILD SUCCESS** in 7m01s (post-docs-sync run 412/412 in 7m49s); hosted PR CI **PASS** (runs 50335526838, 50335518579); main push run 50337132652 `build` **PASS** (8m23s) and `Deploy to local host` **PASS** (probe payment `PL-612F68B4CE314A1BA5BDD6DDCE9FC5F1` `Completed`, wallet `147.50`/`0.00`); Compose smoke: all six healthy, live payment `PL-FED42CFC639E47C3A232E6DB8C906E90` `Completed`, outbox row published (`attempt_count = 1`), SMS `SENT`, both queue consumers/bindings present | [E5 evidence](evidence.md#e5--transactional-outbox-relay-and-broker-cutover) / prompt log |
 | `61dc73b` | `origin/main` merge of PR #71 (`feat/agent-assisted-payment`); Z5 real deployment + rollback drill | GitHub Actions run [50313104454](https://github.com/NOT-Kimo/PayLink_Project/actions/runs/50313104454) `build` success; `Deploy to local host` success on `paylink-local-wsl`; rollback drill on the same `paylink-local` project/volume | Six healthy containers; health `UP`, OpenAPI `3.1.0`; ElectroCo v2 probe payment `PL-1A2E07D5E9144409AB0B195885767308` `Completed`, wallet `147.50`/`0.00`; rollback to `9c3abd6` and forward to `61dc73b` kept data counts `1/1/3/7/1/1/5/3/3` unchanged | [Z5 deployment evidence](evidence.md) / local runbook |
 | `70abf8c` (branch `feat/agent-assisted-payment`, merged as PR #71 `61dc73b`) | Agent-assisted payment (E3 p.5 / E2 p.4 step 03): `POST /api/v1/agent/customers/{customerId}/payments`, red `ba054ad`, green `8593d5a`, sync merge `70abf8c` with `origin/main` `e7302b7` | Focused `AgentPaymentApiTest` 5/5; customer-path regression 24/24; full `.\mvnw.cmd verify -B` on merged tree (Java 25.0.2, Docker/Testcontainers) | Focused **5/5** green (red: 4 failures, 1 error); regression **24/24**; full **398 tests, 0 failures, 0 errors, 0 skipped** across 75 Surefire XML reports; Spotless 312 files clean; JaCoCo domain LINE **1,906 / 2,061 = 92.48%**; coverage gate met; `target/app.jar` built (71,311,175 bytes); **BUILD SUCCESS** in 5m57s; hosted PR #71 CI **PASS** | [E3 agent-assisted evidence](evidence.md) / prompt log |
@@ -174,8 +197,12 @@ fallback.
    reconciliation broker consumer with DLQ. Compose enables
    `PAYLINK_EVENTS_RELAY_ENABLED`, `PAYLINK_NOTIFICATIONS_BROKER_ENABLED` and
    `PAYLINK_RECONCILIATION_BROKER_ENABLED` by default; non-Compose defaults
-   stay `false` and exercise Stage A fallback. Push-token destinations remain
-   fixture-only because the frozen `AccountContact` has no push token.
+   stay `false` and exercise Stage A fallback. Compose also mounts the
+   `settlement-files` volume at `/app/settlement-files` and scans it on
+   `PAYLINK_RECONCILIATION_CRON`; the A4 live Compose smoke (sample CSV ->
+   outbox -> broker consumer -> Support report, replay unchanged) passed on
+   2026-12-18. Push-token destinations remain fixture-only because the frozen
+   `AccountContact` has no push token.
 2. **Performance measured (local, Z6):** on a disposable local stack
    (`paylink-load-test`, app `b52732d`, 1,500 customers prepared through
    `PrepareWallets` with up to 4 payments each), `scripts/workload.py`
@@ -211,14 +238,17 @@ fallback.
    at `7a7e24c` is fixed in PR #70 (`9c3abd6`), with both full flows re-run
    live and notification rows observed `SENT`. README, AGENTS, ADRs 0002–0005,
    ER notes, State/Observer pattern notes, quality analysis, demo guide,
-   evidence and this index are aligned with `b77ea93` (E3/E5 included). The
-   final report PDF (`docs/release/final-report.pdf`) is still the A6 snapshot
-   from `1881eea` at `bff7178` and does not yet include PR #70–#73 or the real
-   deployment; regenerating it and recording the demo video remain release
-   actions. The CI domain-coverage step sums package counters and passed the
-   >70% gate; final local validation recorded 412 tests, domain coverage
-   **1,939 / 2,094 = 92.60%** (Spotless 326 files clean, `target/app.jar`
-   built).
+   evidence and this index are aligned with `d8ede56` (E3/E5/V13 included).
+   The committed report PDF on `main` (`docs/release/final-report.pdf`) is
+   still the A6 snapshot from `1881eea` at `bff7178` and does not yet include
+   PR #70–#77, V12/Stage B, V13 or the real deployment; a refreshed 13-page
+   draft is under separate edit approval and must be regenerated/verified
+   against the latest test and coverage numbers before committing. The CI
+   domain-coverage step sums package counters and passed the >70% gate; latest
+   recorded local validation is 412 tests at `b77ea93` (domain coverage
+   **1,939 / 2,094 = 92.60%**, Spotless 326 files clean, `target/app.jar`
+   built) and **414 tests** on the V12+V13 branch head `5766b52` merged in
+   `d8ede56` (Spotless 327 files clean, `target/app.jar` built).
 6. **Agent-assisted payment merged:** PR #71 (`feat/agent-assisted-payment`,
    red `ba054ad`, green `8593d5a`, docs `384c705`, merge `61dc73b`) adds
    `POST /api/v1/agent/customers/{customerId}/payments` with AGENT-only

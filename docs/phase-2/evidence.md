@@ -1302,8 +1302,11 @@ Implementation files:
 
 ## A4 - Settlement load and reconciliation report (FR-24, FR-25, HC7)
 
-On `feat/settlement-report`, `SettlementReportTest` covers the A4 acceptance
-criteria with PostgreSQL 16 Testcontainers and fakes for the payment ports:
+Merged in PR #36 (`aa7757e`); V11 persistence enabled by default in PR #58
+(`27d6649`); V12 Stage B outbox/consumer merged in PR #73 (`b77ea93`); latest
+`main` also includes V13 K2 indexes (`d8ede56`). On `feat/settlement-report`,
+`SettlementReportTest` covers the A4 acceptance criteria with PostgreSQL 16
+Testcontainers and fakes for the payment ports:
 
 - a valid complete UTF-8 CSV (`<BILLER>-<YYYY-MM-DD>.csv`, agreed header and
   strict amount/currency/status/date checks) is stored as `PROCESSED`, its rows
@@ -1328,17 +1331,35 @@ criteria with PostgreSQL 16 Testcontainers and fakes for the payment ports:
 resolution through `CatalogPort`, `PaymentLookupPort` and `PaymentResultPort`.
 `CatalogPort` gained `findBillerId(String)` so reconciliation resolves the
 biller ID through the catalog port instead of reading catalog tables.
-`V11__settlement_reconciliation.sql` lives in `db/reconciliation` and is gated
-by `paylink.reconciliation.persistence-enabled` (similar to V10 notifications)
-until V7-V10 land on `main`; the deferred `payments` foreign keys are left as
-plain UUID columns until V8 lands.
+`V11__settlement_reconciliation.sql` lives in `db/reconciliation` and is
+included in Flyway's default scan; `paylink.reconciliation.persistence-enabled`
+is on by default since PR #58 (`27d6649`), and V8 supplied the deferred
+payment/ledger foreign keys.
 
-Dependency note: `PaymentLookupPort`, `PaymentSnapshot`, `PaymentResultPort`
-and their DTOs are defined under `com.paylink.payment.api` matching
-`docs/phase-2/contracts.md`; ElSayed's real payment implementation will provide
-the production ports. Azzam's V12 Stage B outbox/broker binding is not wired;
-the event is Stage A in-app after commit, and the test fake proves only this
-module's call contract and after-commit publication.
+**Stage B completion (PR #73, `b77ea93`):**
+
+- `SettlementReconciliationService.importFile` appends the
+  `SettlementFileReady` outbox row (`settlement.file-ready.v1:<fileId>`) in the
+  same transaction as the stored file/records/discrepancies, and preserves the
+  Stage A after-commit in-app event.
+- The V12 outbox relay publishes the durable envelope to `paylink.events` with
+  routing key `settlement.file-ready.v1`.
+- `ReconciliationBrokerConfiguration` declares durable `paylink.reconciliation`
+  and `paylink.reconciliation.dlq` queues plus the `settlement.file-ready.v1`
+  binding; `SettlementFileReadyBrokerListener` validates the envelope and the
+  matching stored `PROCESSED` file through `CatalogPort`/`SettlementStore` and
+  acknowledges idempotently. Poison or mismatched envelopes reject to the DLQ,
+  and replayed messages/files add no report rows.
+- `OutboxDeliveryTest.settlementFileReadyIsStoredInOutboxAndReplayDoesNotDuplicateReportRows`
+  plus `SettlementFileReadyBrokerListenerTest` (7 cases) and
+  `ReconciliationBrokerConfigurationTest` (2 cases) cover this path.
+- Compose sets `PAYLINK_SETTLEMENT_DIR=/app/settlement-files`,
+  `PAYLINK_RECONCILIATION_CRON` (default nightly `0 0 1 * * *`,
+  Africa/Cairo), mounts the `settlement-files` named volume, and enables the
+  relay and reconciliation broker consumer by default. Copy
+  `docs/release/ELECTROCO-2026-12-14.csv.example` into the app container with
+  `docker compose cp` (or shorten the cron for a demo) to exercise the scan and
+  Support report.
 
 Implementation files:
 
@@ -1354,14 +1375,30 @@ Implementation files:
 - `src/main/java/com/paylink/reconciliation/api/ReconciliationReportController.java`
 - `src/main/java/com/paylink/reconciliation/domain/*.java`
 - `src/main/java/com/paylink/reconciliation/infrastructure/*.java`
+  (`SettlementFileReadyBrokerListener` and `ReconciliationBrokerConfiguration`
+  added in PR #73 for Stage B)
 - `src/main/resources/db/reconciliation/V11__settlement_reconciliation.sql`
+- `src/main/resources/db/migration/V12__outbox_events.sql` (shared V12 outbox)
 - `src/test/java/com/paylink/reconciliation/SettlementReportTest.java`
+- `src/test/java/com/paylink/reconciliation/infrastructure/SettlementFileReadyBrokerListenerTest.java`
+- `src/test/java/com/paylink/reconciliation/infrastructure/ReconciliationBrokerConfigurationTest.java`
+- `docs/release/ELECTROCO-2026-12-14.csv.example`
+- `docker-compose.yml` (`settlement-files` volume and A4 environment)
 
 | Date | Tested SHA | Command (Windows) | Result |
 |---|---|---|---|
 | 2026-12-17 | working tree (test-only) | `.\mvnw.cmd "-Dtest=SettlementReportTest" test -B` | Compilation failed: production classes and shared payment API symbols did not exist yet; no production code existed when the test was first written. |
 | 2026-12-17 | working tree (implementation) | `.\mvnw.cmd "-Dtest=SettlementReportTest" test -B` | 16 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
 | 2026-12-17 | working tree (implementation) | `.\mvnw.cmd verify -B` | 219 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS. |
+| 2026-12-18 | PR #73 merged tree (`b77ea93`, tested head `5269f18`/`56c629f`) | `OutboxDeliveryTest`, `SettlementFileReadyBrokerListenerTest`, `ReconciliationBrokerConfigurationTest` focused; full `.\mvnw.cmd verify -B` (E5 runs) | Red `OutboxDeliveryTest` 5 failures on missing V12; green 5/5 + listener/config 9/9, merged focused 19/19; full **412 tests, 0 failures, 0 errors, 0 skipped**, Spotless 326 files clean, domain coverage gate met. |
+| 2026-12-18 | `d8ede56` + A4 Compose/sample docs on `feat/a4-stage-b-finish` (working tree) | `docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.deploy.yml config --quiet`; disposable `paylink-a4-smoke` stack (`up -d --build --wait`, `PAYLINK_RECONCILIATION_CRON='*/10 * * * * *'`, synthetic Support account); copied `ELECTROCO-2026-12-14.csv.example` into `app:/app/settlement-files/ELECTROCO-2026-12-14.csv`; scanned, replayed, queried PostgreSQL/RabbitMQ/Support report | Both Compose configs valid; all six containers healthy; cron imported `ELECTROCO-2026-12-14.csv` as `PROCESSED` (`fileId=cc137e06-8542-45ea-856b-1e734d4bfcf0`, `new=true`); one `SettlementFileReady` outbox row published (`attempt_count=1`, event key `settlement.file-ready.v1:<fileId>`); reconciliation broker listener processed it; `paylink.reconciliation` had 1 consumer/0 messages and DLQ 0 with binding `paylink.events -> paylink.reconciliation` for `settlement.file-ready.v1`; Support report returned `PROCESSED`, `recordCount=1`, `matchedCount=0`, `discrepancyCount=1` (`MISSING_LOCAL_PAYMENT`/`OPEN`, biller reference `EL-SETTLE-0001`, 350.00, `CONFIRMED`); re-copying the same file produced `new=false` and counts stayed `1/1/1/1`; stack and volumes removed; focused A4/outbox rerun on the V13 tree passed **30/30** (`SettlementReportTest` 16, `OutboxDeliveryTest` 5, `SettlementFileReadyBrokerListenerTest` 7, `ReconciliationBrokerConfigurationTest` 2). |
+
+Live Compose A4 smoke details (2026-12-18): the sample CSV is deliberately a
+synthetic reference not present in the local database, so it exercises the
+`MISSING_LOCAL_PAYMENT` discrepancy path and Support report end to end. Copy a
+real `PL-...` payment reference into a settlement CSV to show a matched row
+instead. Existing Testcontainers tests still cover HC7 `STATUS_MISMATCH`,
+strict CSV rejection, conflicting versions and Support authorization.
 
 ## Z4 - Build, coverage and API checks (hosted build gate)
 

@@ -147,6 +147,44 @@ added agent-assisted payment and recorded the first real Z5 deployment
   Compose enables `PAYLINK_EVENTS_RELAY_ENABLED`,
   `PAYLINK_NOTIFICATIONS_BROKER_ENABLED` and
   `PAYLINK_RECONCILIATION_BROKER_ENABLED=true` by default.
+
+#### Optional: show A4 settlement import and Support report
+
+Compose mounts a named volume at `/app/settlement-files` and sets
+`PAYLINK_SETTLEMENT_DIR=/app/settlement-files`; the scan uses
+`PAYLINK_RECONCILIATION_CRON` (default `0 0 1 * * *`, Africa/Cairo). Copy the
+synthetic sample, or a CSV built from a real payment reference from this demo
+session, into the app container:
+
+```bash
+docker compose cp docs/release/ELECTROCO-2026-12-14.csv.example \
+  app:/app/settlement-files/ELECTROCO-2026-12-14.csv
+```
+
+For a short demo, override the cron before `docker compose up` (for example
+`PAYLINK_RECONCILIATION_CRON='*/10 * * * * *'`), wait for the log line
+`Settlement file ELECTROCO-2026-12-14.csv imported`, then show:
+
+- `settlement_files` / `settlement_records` / `reconciliation_discrepancies`
+  rows in PostgreSQL: the sample reference is not a local payment, so the
+  report shows one `MISSING_LOCAL_PAYMENT` discrepancy; replace the sample
+  reference with a real `PL-...` payment reference from the session to show a
+  matched row instead;
+- one `outbox_events` row with type `SettlementFileReady`, routing key
+  `settlement.file-ready.v1`, and `published_at` set after the relay publishes
+  it;
+- `rabbitmqctl list_queues name consumers messages` shows
+  `paylink.reconciliation` has one consumer and no ready/unacked messages (the
+  idempotent broker consumer validated and acknowledged the envelope; the DLQ
+  stays empty);
+- with a SUPPORT bearer token,
+  `GET /api/v1/support/reconciliation/reports?billerCode=ELECTROCO&settlementDate=2026-12-14`
+  returns the file status `PROCESSED`, counts and discrepancies.
+
+Explain that the broker consumer validates the already-committed `PROCESSED`
+file idempotently: replaying the same file or envelope creates no duplicate
+report rows.
+
 - Explain the rollback drill: on 2026-12-18 the same `paylink-local` project
   was rolled back from `61dc73b` to previous main `9c3abd6` using the retained
   tested image artifact, then rolled forward to `61dc73b`; PostgreSQL and
