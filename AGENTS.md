@@ -30,6 +30,7 @@ digital wallet. The system charges service fees and pays agent commissions.
 | Notifications       | `com.paylink.notification`   | SMS, email, push; retry; templates                                   |
 | Fraud Checks        | `com.paylink.fraud`          | Daily limit, velocity, blocked-account checks                        |
 | Reconciliation      | `com.paylink.reconciliation` | Nightly settlement-file comparison and difference report             |
+| Events / Outbox     | `com.paylink.events`         | Transactional outbox port, RabbitMQ relay and shared exchange        |
 
 ## Architecture
 
@@ -37,12 +38,16 @@ digital wallet. The system charges service fees and pays agent commissions.
 - Each module has `api/`, `domain/`, `infrastructure/` sub-packages.
 - Modules communicate only through public interfaces (ports), never
   by accessing another module's repositories or tables directly.
-- Notifications and Reconciliation evolve to event-driven in Phase 2.
-- The target database design has 24 tables. Start with
+- Notifications and Reconciliation use the Stage B transactional outbox and
+  RabbitMQ consumers on `feat/payment-event-outbox`; Stage A in-app delivery
+  remains the fallback when the broker flags are off.
+- The target database design has 24 business tables. Start with
   `docs/design/database/README.md`; `docs/design/database/er-diagram-notes.md`
   records ownership, constraints and deferred features. See
-  `docs/adr/0001-database-table-consolidation.md` for the approved consolidations;
-  the schema has not been implemented yet.
+  `docs/adr/0001-database-table-consolidation.md` for the approved
+  consolidations. Implemented migrations V1–V11 live in
+  `src/main/resources/db/migration` (plus `db/reconciliation`); V12 adds the
+  `outbox_events` infrastructure table on the E5 branch.
 
 ## Context files
 
